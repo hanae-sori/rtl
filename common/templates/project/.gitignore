@@ -1,0 +1,19 @@
+# Project-specific Git Ignore
+
+# Generated Vivado projects, HW exports, and SDK/Vitis workspaces
+/vivado/build/
+
+# Design sources below src/hdl/ and empty directories (.gitkeep):
+# the rules are in the workspace root .gitignore. A rule in this
+# file overrides the root below this directory, so this file holds
+# no src/hdl/ rule and no negation ('!') line (make git-commit
+# refuses a .gitignore with one).
+
+# Generated simulation outputs
+/obj_dir/
+/verilator_out/
+
+# Local assistant configuration (machine-specific, never tracked)
+CLAUDE.md
+CLAUDE.local.md
+.claude/

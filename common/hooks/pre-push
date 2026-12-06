@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# ============================================================
+# RTL Workspace pre-push hook
+# ============================================================
+# Block any push that updates main on a remote, including
+# pushes from other branches such as HEAD:main. Push a
+# development branch and open a pull request instead.
+# Activate with: make git-hooks-install
+#
+# Input lines: <local ref> <local sha> <remote ref> <remote sha>
+
+status=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    if [[ "$remote_ref" == refs/heads/main ]]; then
+        echo "[ERROR] Direct push to main is not allowed ($local_ref -> $remote_ref)." >&2
+        echo "        Push a development branch and open a pull request." >&2
+        status=1
+    fi
+done
+
+exit "$status"

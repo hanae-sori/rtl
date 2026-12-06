@@ -1,0 +1,78 @@
+# Vivado Rules
+
+## Supported Versions
+
+| Vivado | SW Tool | Role |
+|---|---|---|
+| 2019.1 | Xilinx SDK | Compatibility target |
+| 2023.1 | Vitis Classic | Reference version |
+| 2025.2 | Vitis Unified IDE | Compatibility target |
+
+- The supported list is defined in common/tcl/rtl_common.tcl.
+- Unsupported Vivado versions stop with an error.
+- Directory and file names never hold the dot of a version:
+  `<ver>` below is the version with `.` replaced by `_`
+  (2019_1, 2023_1, 2025_2). It is used in
+  `vivado/build/<ver>/`, `vivado/compat/<ver>.tcl`, and
+  `ip/hanaesori/<ver>/`. Tool
+  versions as values (`VIVADO_VERSION`, Tcl comparisons) keep
+  the dot.
+- Record verification status per project in
+  docs/COMPATIBILITY.md. Use NOT TESTED until a version is
+  actually verified.
+
+## Version Compatibility Structure
+
+- vivado/config.tcl: Version-independent project settings.
+- vivado/compat/<ver>.tcl: Version-specific overrides
+  (IP core versions, command differences). Sourced after
+  vivado/config.tcl. A missing file for the running version
+  stops with an error.
+- Keep one authoritative RTL source for all versions.
+
+## Build Directory Layout
+
+    vivado/build/<ver>/<TARGET>/
+
+- TARGET: BOARD for system projects, FPGA_PART for IP
+  projects.
+- Contents:
+  - <PROJECT_NAME>.xpr: Generated Vivado project.
+  - <PROJECT_NAME>.xsa: HW export (Vivado 2019.2 and later).
+  - <PROJECT_NAME>.hdf: HW export (Vivado 2019.1).
+  - <PROJECT_NAME>.sdk/: SDK/Vitis workspace. The same name
+    is used for SDK, Vitis Classic, and Vitis Unified.
+- vivado/build/ is generated and never committed.
+- make vivado-project never overwrites an existing project.
+  Remove the build directory manually to recreate it.
+
+## SDK/Vitis
+
+- Do not create vitis/, sw/, or vivado/sw/ directories.
+- Keep driver sources in the workspace `src/fw/<ip_name>/`
+  and application sources in `src/app/<project_name>/`; a
+  project's own src/drivers/ (IP project) and src/app/
+  (system project) hold only files of that project (see
+  DESIGN_RULES.md, Source Tree).
+- Generate workspaces only inside the build directory.
+- Implement SDK/Vitis automation in common/make,
+  common/tcl, and common/scripts.
+
+## Boards
+
+- Board settings: boards/<vendor>/<board>/config.tcl
+  (FPGA_PART, BOARD_PART, BOARD_PRESETS).
+- Project BOARD_MODE (vivado/config.tcl):
+  - part: FPGA part only (default).
+  - board_part: Board part and presets. Requires installed
+    board files and a non-empty BOARD_PART.
+
+## Shared Build System
+
+- Project Makefiles define PROJECT_NAME and include
+  common/make/ip.mk or common/make/project.mk.
+- Shared Make rules: common/make/.
+- Shared Vivado Tcl functions: common/tcl/.
+- Shared shell scripts: common/scripts/.
+- Do not copy shared logic into projects.
+- Execute Vivado only through common/scripts/run_vivado.sh.

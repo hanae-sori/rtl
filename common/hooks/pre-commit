@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# ============================================================
+# RTL Workspace pre-commit hook
+# ============================================================
+# Block direct commits on main. Commit on a development
+# branch (develop/develop_YYYYMMDD) and merge it into main
+# through a pull request.
+# Activate with: make git-hooks-install
+
+branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+
+if [[ "$branch" == main ]]; then
+    echo "[ERROR] Direct commits on main are not allowed." >&2
+    echo "        Create a development branch: make git-new-branch" >&2
+    exit 1
+fi
+
+exit 0

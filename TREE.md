@@ -1,0 +1,113 @@
+# RTL Workspace Directory Structure
+
+~~~text
+.
+├── .gitattributes
+├── .gitignore
+├── Makefile
+├── README.md
+├── TREE.md
+├── boards
+│   └── xilinx
+│       └── zedboard
+│           ├── BOARD.md
+│           ├── bd
+│           ├── config.tcl
+│           ├── constraints
+│           ├── docs
+│           └── presets
+├── common
+│   ├── hooks
+│   │   ├── pre-commit
+│   │   └── pre-push
+│   ├── make
+│   │   ├── common.mk
+│   │   ├── ip.mk
+│   │   └── project.mk
+│   ├── rules
+│   │   ├── DESIGN_RULES.md
+│   │   ├── IP_RULES.md
+│   │   ├── TB_RULES.md
+│   │   └── VIVADO_RULES.md
+│   ├── scripts
+│   │   ├── check_env.sh
+│   │   ├── check_hdl_tree.sh
+│   │   ├── create_env.sh
+│   │   ├── create_project.sh
+│   │   ├── git_workflow.sh
+│   │   ├── load_env.sh
+│   │   ├── print_tree.sh
+│   │   ├── project_info.sh
+│   │   ├── rtl_header.sh
+│   │   ├── run_lint.sh
+│   │   ├── run_verilator.sh
+│   │   ├── run_vivado.sh
+│   │   ├── test_check_hdl_tree.sh
+│   │   ├── test_create_project.sh
+│   │   ├── test_git_workflow.sh
+│   │   ├── test_lint.sh
+│   │   └── test_rtl_header.sh
+│   ├── tcl
+│   │   ├── create_project.tcl
+│   │   └── rtl_common.tcl
+│   └── templates
+│       ├── env.sh.example
+│       ├── ip_project
+│       │   ├── .gitignore
+│       │   ├── Makefile
+│       │   ├── README.md
+│       │   ├── docs
+│       │   ├── package
+│       │   ├── reports
+│       │   ├── src
+│       │   └── vivado
+│       └── project
+│           ├── .gitignore
+│           ├── Makefile
+│           ├── README.md
+│           ├── docs
+│           ├── reports
+│           ├── src
+│           └── vivado
+├── ip
+│   └── hanaesori
+├── ip_projects
+├── projects
+│   └── EVAL_AD7606BFMCZ
+│       ├── .gitignore
+│       ├── Makefile
+│       ├── README.md
+│       ├── TREE.md
+│       ├── docs
+│       │   ├── ARCHITECTURE.md
+│       │   ├── CHANGELOG.md
+│       │   ├── COMPATIBILITY.md
+│       │   ├── REGISTER_MAP.md
+│       │   ├── SPEC.md
+│       │   └── TEST_PLAN.md
+│       ├── reports
+│       │   ├── STA
+│       │   ├── lint
+│       │   ├── resource
+│       │   └── sim
+│       ├── src
+│       │   ├── app
+│       │   ├── constraints
+│       │   ├── hdl
+│       │   └── tb
+│       └── vivado
+│           ├── compat
+│           └── config.tcl
+└── src
+    ├── app
+    │   └── EVAL_AD7606BFMCZ
+    ├── fw
+    ├── hdl
+    │   ├── ai
+    │   ├── import
+    │   └── private
+    └── tb
+        └── common
+
+53 directories, 53 files
+~~~

@@ -1,0 +1,305 @@
+# ============================================================
+# RTL Workspace Git Ignore
+# ============================================================
+
+# ============================================================
+# Machine-specific Environment
+# ============================================================
+
+/local/
+
+.env
+.env.*
+!.env.example
+.env.example/
+
+# ============================================================
+# IP Development Projects
+# ============================================================
+# ip_projects/ is tracked like projects/; its generated paths
+# are listed in the Design Sources, Generated Vivado Projects,
+# and Reports sections. ip_projects/rtl_common/ is the former
+# place of the shared code and is never tracked.
+
+/ip_projects/rtl_common/
+
+# ============================================================
+# Design Sources
+# ============================================================
+# Every src/hdl/ directory, at any depth and in any letter case,
+# is ignored as a whole: git does not enter it, so a .gitignore
+# inside has no effect. Only the readable places are opened
+# again, one directory level at a time; every other entry on
+# the way is ignored as a whole as well. A .gitignore in any
+# other directory overrides this file below that directory: the
+# project .gitignore files hold no src/hdl/ rule and no negation
+# ('!') line, and make git-commit refuses a .gitignore below
+# src/hdl/ or one with a negation line outside the root (rule 2).
+# ip/hanaesori/ is exempt from this default deny: its re-include
+# in the Released IP Repository section comes later.
+# Keep this section before the generic patterns so that they
+# still apply. .gitkeep files come back at the end of this file
+# wherever git enters the directory.
+
+**/[Ss][Rr][Cc]/[Hh][Dd][Ll]/
+
+# Workspace src/hdl/: private/ keeps only its .gitkeep; import/
+# and ai/ track the language directories of each <name>/.
+!/src/hdl/
+/src/hdl/*
+!/src/hdl/private/
+/src/hdl/private/*
+!/src/hdl/import/
+!/src/hdl/ai/
+/src/hdl/import/*
+/src/hdl/ai/*
+!/src/hdl/import/*/
+!/src/hdl/ai/*/
+/src/hdl/import/*/*
+/src/hdl/ai/*/*
+!/src/hdl/import/*/v_src/
+!/src/hdl/import/*/vhd_src/
+!/src/hdl/ai/*/v_src/
+!/src/hdl/ai/*/vhd_src/
+
+# System projects: only the HDL files of block design modules
+# (instance/v_src/, instance/vhd_src/, also in subdirectories).
+# enc/ (generated) and every other entry stay ignored.
+!/projects/*/src/hdl/
+/projects/*/src/hdl/*
+!/projects/*/src/hdl/instance/
+/projects/*/src/hdl/instance/*
+!/projects/*/src/hdl/instance/v_src/
+!/projects/*/src/hdl/instance/vhd_src/
+/projects/*/src/hdl/instance/v_src/**
+/projects/*/src/hdl/instance/vhd_src/**
+!/projects/*/src/hdl/instance/v_src/**/
+!/projects/*/src/hdl/instance/vhd_src/**/
+!/projects/*/src/hdl/instance/v_src/**/*.[vV]
+!/projects/*/src/hdl/instance/v_src/**/*.[sS][vV]
+!/projects/*/src/hdl/instance/v_src/**/*.[vV][hH]
+!/projects/*/src/hdl/instance/v_src/**/*.[sS][vV][hH]
+!/projects/*/src/hdl/instance/vhd_src/**/*.[vV][hH][dD]
+!/projects/*/src/hdl/instance/vhd_src/**/*.[vV][hH][dD][lL]
+
+# IP projects: nothing below src/hdl/ but its .gitkeep (enc/ is
+# generated).
+!/ip_projects/*/src/hdl/
+/ip_projects/*/src/hdl/*
+
+# Project templates: the skeleton of the projects above, nothing
+# but .gitkeep files.
+!/common/templates/project/src/hdl/
+/common/templates/project/src/hdl/*
+!/common/templates/project/src/hdl/instance/
+/common/templates/project/src/hdl/instance/*
+!/common/templates/project/src/hdl/instance/v_src/
+!/common/templates/project/src/hdl/instance/vhd_src/
+/common/templates/project/src/hdl/instance/v_src/*
+/common/templates/project/src/hdl/instance/vhd_src/*
+!/common/templates/ip_project/src/hdl/
+/common/templates/ip_project/src/hdl/*
+
+# ============================================================
+# Local Assistant Configuration (machine-specific, never tracked)
+# ============================================================
+
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+.mcp.json
+
+# ============================================================
+# Credentials and License Files
+# ============================================================
+
+*.pem
+*.key
+*.lic
+
+# Additional credential patterns and Vivado WebTalk files
+# are listed in the Final Guard section at the end of file.
+
+# ============================================================
+# Generated Vivado Projects
+# ============================================================
+
+/projects/*/vivado/build/
+/ip_projects/*/vivado/build/
+
+# Encrypted RTL output: see Design Sources.
+
+**/.Xil/
+**/*.cache/
+**/*.runs/
+**/*.gen/
+**/*.hw/
+**/*.sim/
+**/*.ip_user_files/
+**/*.srcs/
+
+*.xpr
+*.jou
+*.str
+*.log
+
+# ============================================================
+# Generated FPGA Output Files
+# ============================================================
+
+*.bit
+*.bin
+*.ltx
+*.dcp
+
+# ============================================================
+# Xilinx SDK / Vitis Generated Workspaces
+# ============================================================
+
+**/*.sdk/
+**/.metadata/
+
+*.xsa
+*.hdf
+
+# ============================================================
+# C / C++ Build Outputs
+# ============================================================
+
+*.elf
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.exe
+
+# ============================================================
+# Verilator / XSIM Simulation
+# ============================================================
+
+**/obj_dir/
+**/verilator_out/
+**/xsim.dir/
+
+*.vcd
+*.fst
+*.wdb
+*.wcfg
+
+# ============================================================
+# Python
+# ============================================================
+
+**/__pycache__/
+**/.venv/
+**/.pytest_cache/
+
+*.pyc
+*.pyo
+
+# ============================================================
+# Reports
+# ============================================================
+
+/projects/*/reports/lint/*
+/projects/*/reports/sim/*
+/projects/*/reports/STA/*
+/projects/*/reports/resource/*
+/ip_projects/*/reports/lint/*
+/ip_projects/*/reports/sim/*
+/ip_projects/*/reports/STA/*
+/ip_projects/*/reports/resource/*
+
+# Keep verification summaries
+!/projects/*/reports/*/*.md
+!/ip_projects/*/reports/*/*.md
+
+# Lint summaries of IP projects quote messages about hand-written
+# code: they stay local.
+/ip_projects/*/reports/lint/*.md
+
+# ============================================================
+# Released IP Repository
+# ============================================================
+
+# Released IP files may contain generated files required
+# for Vivado IP Catalog and IP synthesis.
+
+!/ip/
+!/ip/hanaesori/
+!/ip/hanaesori/**/
+!/ip/hanaesori/**
+
+# Never include credentials in released IP repositories.
+/ip/hanaesori/**/*.key
+/ip/hanaesori/**/*.pem
+/ip/hanaesori/**/*.lic
+/ip/hanaesori/**/.env
+/ip/hanaesori/**/.env.*
+
+# ============================================================
+# Editor and Temporary Files
+# ============================================================
+
+*.swp
+*.swo
+*.tmp
+*~
+*.bak
+*.orig
+
+.DS_Store
+Thumbs.db
+
+# ============================================================
+# Preserve Empty Directories
+# ============================================================
+
+!.gitkeep
+.gitkeep/
+
+# ============================================================
+# Final Guard: Credentials, Licenses, Logs, Local Assistant
+# Configuration, Vivado Projects, and Vivado WebTalk
+# ============================================================
+# Keep this section at the end of the file.
+# Git applies the last matching pattern, so these rules
+# override every exception above, including the released
+# IP repository exception (!/ip/hanaesori/**).
+
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+.mcp.json
+*.log
+*.jou
+**/.Xil/
+
+**/*.cache/
+**/*.runs/
+**/*.gen/
+**/*.hw/
+**/*.sim/
+**/*.ip_user_files/
+**/*.srcs/
+*.xpr
+*.str
+
+*.pem
+*.key
+*.lic
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+.netrc
+wi_authentication_key
+.env
+.env.*
+!.env.example
+.env.example/
+
+*webtalk*
+usage_statistics_webtalk.*

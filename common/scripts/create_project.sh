@@ -1,0 +1,297 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+# ============================================================
+# RTL Workspace Project Generator
+# ============================================================
+# Creates a project from common/templates/<template>/ and
+# replaces @KEY@ placeholders (NAME, TYPE, BOARD, PART).
+# The project is assembled in a temporary directory and moved
+# into place only when complete. Existing projects are never
+# overwritten. Compatible with macOS Bash 3.2.
+#
+# Usage:
+#   create_project.sh ip <name> [fpga_part]
+#   create_project.sh project <name> <board>
+#
+# ip      : ip_projects/<name>/, and in the workspace source tree
+#           src/hdl/private/<name>/{v_src/include,vhd_src}/ and
+#           src/fw/<name>/. The names 'common' and 'rtl_common' are
+#           reserved (any letter case).
+# project : projects/<name>/ and src/app/<name>/.
+# An existing source directory is left untouched (nothing is added
+# below it) and reported. A failed run removes what it created,
+# except a source directory that got other content meanwhile: it
+# stays and is named in a warning.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RTL_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+
+TYPE="${1:-}"
+NAME="${2:-}"
+OPTION="${3:-}"
+
+DEFAULT_IP_PART="xc7z020clg484-1"
+
+# Pathspec modes of the caller would make git check-ignore fail;
+# the check below uses the default mode.
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS \
+    GIT_ICASE_PATHSPECS
+
+die() { echo "[ERROR] $*"; exit 1; }
+
+usage() {
+    echo "Usage: make ip NAME=<name> [PART=<fpga_part>]"
+    echo "       make project NAME=<name> BOARD=<board>"
+    exit 1
+}
+
+# Workspace source directories are created before the install.
+# SRC_DIRS: the directories that this run created, deepest first;
+# SRC_FILES: the .gitkeep files that it wrote. On a failure before
+# the install the files are removed and the directories removed
+# with rmdir (never rm -rf below src/). SRC_INFO: messages, printed
+# after the install.
+SRC_DIRS=()
+SRC_FILES=()
+SRC_INFO=()
+
+# Creates a directory (path relative to RTL_ROOT) and its missing
+# parents one by one, recording each in SRC_DIRS.
+make_dirs() {
+    local d="$1" missing=()
+    while [[ ! -e "$RTL_ROOT/$d" && ! -L "$RTL_ROOT/$d" ]]; do
+        missing=("$d" ${missing[@]+"${missing[@]}"})
+        [[ "$d" == */* ]] || break
+        d="${d%/*}"
+    done
+    for d in ${missing[@]+"${missing[@]}"}; do
+        mkdir "$RTL_ROOT/$d" || return 1
+        SRC_DIRS=("$RTL_ROOT/$d" ${SRC_DIRS[@]+"${SRC_DIRS[@]}"})
+    done
+}
+
+# Creates a workspace source directory with a .gitkeep file in
+# each listed subdirectory ('.' for the directory itself), or
+# records an existing one and leaves it untouched.
+# Args: path relative to RTL_ROOT, subdirectories.
+make_src_dir() {
+    local dir="$1" sub path
+    shift
+    if [[ -e "$RTL_ROOT/$dir" || -L "$RTL_ROOT/$dir" ]]; then
+        SRC_INFO+=("[INFO] Source directory exists, left untouched: $dir/")
+        return 0
+    fi
+    for sub in "$@"; do
+        path="$dir"
+        if [[ "$sub" != . ]]; then
+            path="$dir/$sub"
+        fi
+        { make_dirs "$path" && : > "$RTL_ROOT/$path/.gitkeep"; } ||
+            die "Cannot create source directory: $dir/"
+        SRC_FILES+=("$RTL_ROOT/$path/.gitkeep")
+    done
+    SRC_INFO+=("[INFO] Source directory created: $dir/")
+}
+
+list_boards() {
+    local file
+    for file in "$RTL_ROOT"/boards/*/*/config.tcl; do
+        [[ -f "$file" ]] || continue
+        file="${file%/config.tcl}"
+        echo "  ${file##*/}"
+    done
+}
+
+# ============================================================
+# Argument validation
+# ============================================================
+
+if [[ ! "$NAME" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
+    echo "[ERROR] Invalid project name: '$NAME'"
+    usage
+fi
+
+BOARD=""
+PART=""
+
+case "$TYPE" in
+    ip)
+        # Reserved names, any letter case (case-insensitive file
+        # systems): common for shared code (src/hdl/<kind>/common/),
+        # rtl_common because the root .gitignore ignores
+        # ip_projects/rtl_common/ as a whole.
+        case "$(printf '%s' "$NAME" | LC_ALL=C tr 'A-Z' 'a-z')" in
+            common)
+                die "Reserved IP name: '$NAME' (src/hdl/<kind>/common/ holds shared code)." ;;
+            rtl_common)
+                die "Reserved IP name: '$NAME' (ip_projects/rtl_common/ is the former place of the shared code and is never tracked)." ;;
+        esac
+        DEST="$RTL_ROOT/ip_projects/$NAME"
+        TEMPLATE="$RTL_ROOT/common/templates/ip_project"
+        PART="${OPTION:-$DEFAULT_IP_PART}"
+        [[ "$PART" =~ ^[a-z0-9][a-z0-9-]*$ ]] ||
+            die "Invalid FPGA part: '$PART'"
+        ;;
+    project)
+        DEST="$RTL_ROOT/projects/$NAME"
+        TEMPLATE="$RTL_ROOT/common/templates/project"
+        BOARD="$OPTION"
+        if [[ -z "$BOARD" ]]; then
+            echo "[ERROR] BOARD is required. Available boards:"
+            list_boards
+            usage
+        fi
+        if [[ ! "$BOARD" =~ ^[a-zA-Z0-9_-]+$ ]] ||
+           ! ls "$RTL_ROOT"/boards/*/"$BOARD"/config.tcl >/dev/null 2>&1; then
+            echo "[ERROR] Board not found: '$BOARD'. Available boards:"
+            list_boards
+            exit 1
+        fi
+        ;;
+    *)
+        usage
+        ;;
+esac
+
+[[ -d "$TEMPLATE" ]] || die "Template not found: $TEMPLATE"
+
+if [[ -e "$DEST" || -L "$DEST" ]]; then
+    die "Project already exists: $DEST"
+fi
+
+# A project that the repository would ignore as a whole (for
+# example NAME=obj_dir) is refused. Only in git mode, as in
+# print_tree.sh: the workspace root is the top of its repository.
+top="$(git -C "$RTL_ROOT" rev-parse --show-toplevel 2>/dev/null)" || top=""
+if [[ -n "$top" && "$(cd "$top" && pwd -P)" == "$(cd "$RTL_ROOT" && pwd -P)" ]]; then
+    rel="${DEST#"$RTL_ROOT"/}/Makefile"
+    status=0
+    git -C "$RTL_ROOT" check-ignore -q --no-index "$rel" || status=$?
+    case "$status" in
+        0) die "Name '$NAME' would be ignored as a whole by the .gitignore rules ($rel); choose another name." ;;
+        1) ;;
+        *) die "Cannot check the ignore rules for: $rel" ;;
+    esac
+fi
+
+command -v tree >/dev/null 2>&1 || die "tree command not found."
+
+# ============================================================
+# Template rendering
+# ============================================================
+
+render() {
+    local line
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line//@NAME@/$NAME}"
+        line="${line//@TYPE@/$TYPE}"
+        line="${line//@BOARD@/$BOARD}"
+        line="${line//@PART@/$PART}"
+        printf '%s\n' "$line"
+    done < "$1"
+}
+
+echo "[INFO] Creating ${TYPE}: ${NAME}"
+
+PARENT="$(dirname "$DEST")"
+
+# Parent directories that this run creates (deepest first). On exit
+# they are removed again while empty, so that a failed run leaves
+# nothing behind; a directory that existed before is never removed.
+NEW_DIRS=()
+dir="$PARENT"
+while [[ ! -e "$dir" && ! -L "$dir" ]]; do
+    NEW_DIRS+=("$dir")
+    dir="$(dirname "$dir")"
+done
+
+STAGE=""
+cleanup() {
+    local d
+    if [[ -n "$STAGE" ]]; then
+        rm -rf "$STAGE"
+    fi
+    for d in ${SRC_FILES[@]+"${SRC_FILES[@]}"}; do
+        rm -f "$d"
+    done
+    for d in ${SRC_DIRS[@]+"${SRC_DIRS[@]}"}; do
+        rmdir "$d" 2>/dev/null ||
+            echo "[WARNING] Source directory not removed (not empty): ${d#"$RTL_ROOT"/}/"
+    done
+    for d in ${NEW_DIRS[@]+"${NEW_DIRS[@]}"}; do
+        rmdir "$d" 2>/dev/null || break
+    done
+}
+trap cleanup EXIT
+
+mkdir -p "$PARENT"
+STAGE="$(mktemp -d "$PARENT/.${NAME}.XXXXXX")"
+
+while IFS= read -r rel; do
+    rel="${rel#./}"
+    mkdir -p "$STAGE/$(dirname "$rel")"
+    render "$TEMPLATE/$rel" > "$STAGE/$rel"
+done < <(cd "$TEMPLATE" && find . -type f | sort)
+
+if grep -rnE '@[A-Z][A-Z_]*@' "$STAGE"; then
+    die "Unresolved template placeholders (see above)."
+fi
+
+# ============================================================
+# TREE.md
+# ============================================================
+
+# TREE.md lists only what the repository can track (print_tree.sh,
+# same rule as 'make tree'); it lists itself.
+touch "$STAGE/TREE.md"
+{
+    echo "# ${NAME} Directory Structure"
+    echo
+    echo '~~~text'
+    "$SCRIPT_DIR/print_tree.sh" "$STAGE"
+    echo '~~~'
+} > "$STAGE/TREE.md"
+
+# ============================================================
+# Workspace source directories
+# ============================================================
+
+if [[ "$TYPE" == ip ]]; then
+    make_src_dir "src/hdl/private/$NAME" v_src/include vhd_src
+    make_src_dir "src/fw/$NAME" .
+else
+    make_src_dir "src/app/$NAME" .
+fi
+
+# ============================================================
+# Install
+# ============================================================
+
+# mktemp creates the stage with mode 700; apply the umask mode.
+chmod "$(printf '%03o' $(( 0777 & ~0$(umask) )))" "$STAGE"
+
+# Only messages follow the move.
+if [[ -e "$DEST" || -L "$DEST" ]]; then
+    die "Project already exists: $DEST"
+fi
+mv "$STAGE" "$DEST"
+STAGE=""
+SRC_DIRS=()
+SRC_FILES=()
+
+printf '%s\n' ${SRC_INFO[@]+"${SRC_INFO[@]}"}
+
+echo
+echo "========================================"
+echo "Project created successfully."
+echo "Type     : $TYPE"
+echo "Name     : $NAME"
+if [[ "$TYPE" == ip ]]; then
+    echo "FPGA Part: $PART"
+else
+    echo "Board    : $BOARD"
+fi
+echo "Path     : $DEST"
+echo "========================================"

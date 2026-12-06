@@ -1,0 +1,75 @@
+# ============================================================
+# RTL Workspace Git Attributes
+# ============================================================
+# Normalize line endings to LF so that Linux and macOS
+# share identical source files.
+
+* text=auto eol=lf
+
+# ============================================================
+# Shell, Make, and Tcl
+# ============================================================
+
+*.sh      text eol=lf
+*.bash    text eol=lf
+*.mk      text eol=lf
+Makefile  text eol=lf
+*.tcl     text eol=lf
+*.xdc     text eol=lf
+
+# ============================================================
+# HDL Sources
+# ============================================================
+
+*.v       text eol=lf
+*.vh      text eol=lf
+*.sv      text eol=lf
+*.svh     text eol=lf
+*.vhd     text eol=lf
+*.vhdl    text eol=lf
+
+# ============================================================
+# Software Sources
+# ============================================================
+
+*.c       text eol=lf
+*.h       text eol=lf
+*.cpp     text eol=lf
+*.hpp     text eol=lf
+*.py      text eol=lf
+
+# ============================================================
+# Documents and Configuration
+# ============================================================
+
+*.md      text eol=lf
+*.txt     text eol=lf
+*.json    text eol=lf
+*.yaml    text eol=lf
+*.yml     text eol=lf
+*.xml     text eol=lf
+*.example text eol=lf
+
+# ============================================================
+# Windows Scripts
+# ============================================================
+
+*.bat     text eol=crlf
+*.cmd     text eol=crlf
+
+# ============================================================
+# Binary Files
+# ============================================================
+
+*.bit     binary
+*.bin     binary
+*.dcp     binary
+*.xsa     binary
+*.elf     binary
+*.pdf     binary
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.zip     binary
+*.xlsx    binary
+*.docx    binary

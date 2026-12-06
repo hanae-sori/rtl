@@ -1,0 +1,47 @@
+# ============================================================
+# RTL Workspace Shared Project Make Rules
+# ============================================================
+# Included through common/make/ip.mk or common/make/project.mk.
+# The project Makefile defines PROJECT_NAME (IP projects also
+# HDL_TOP and HDL_FILES for make lint).
+# Add shared targets here instead of copying them into projects.
+
+SHELL := /bin/bash
+
+.DEFAULT_GOAL := help
+
+ifndef PROJECT_NAME
+$(error PROJECT_NAME is not defined in the project Makefile)
+endif
+
+ifndef PROJECT_TYPE
+$(error Include common/make/ip.mk or common/make/project.mk, not common.mk)
+endif
+
+PROJECT_DIR := $(abspath $(dir $(firstword $(MAKEFILE_LIST))))
+RTL_ROOT    := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))../..)
+SCRIPT_DIR  := $(RTL_ROOT)/common/scripts
+TCL_DIR     := $(RTL_ROOT)/common/tcl
+
+.PHONY: help info vivado-project
+
+help:
+	@echo "================================================"
+	@echo " $(PROJECT_NAME) ($(PROJECT_TYPE) project)"
+	@echo "================================================"
+	@echo " make info            : Show project settings and build paths"
+	@echo " make vivado-project  : Create the Vivado project"
+ifeq ($(PROJECT_TYPE),ip)
+	@echo " make lint [LINT_DEFINES=\"..\"]"
+	@echo "                      : Verilator lint of HDL_FILES (reports/lint/)"
+endif
+	@echo "================================================"
+
+info:
+	@"$(SCRIPT_DIR)/project_info.sh" \
+		"$(PROJECT_DIR)" "$(PROJECT_TYPE)" "$(PROJECT_NAME)"
+
+vivado-project:
+	@"$(SCRIPT_DIR)/run_vivado.sh" -mode batch \
+		-source "$(TCL_DIR)/create_project.tcl" \
+		-tclargs "$(PROJECT_DIR)" "$(PROJECT_TYPE)" "$(PROJECT_NAME)"
