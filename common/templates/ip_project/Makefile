@@ -4,12 +4,18 @@
 
 PROJECT_NAME := @NAME@
 
+# Workspace sources of this IP (make ip KIND=, CATEGORY=):
+# src/hdl/<HDL_KIND>/v_src/<HDL_CATEGORY>/@NAME@/ and
+# src/hdl/<HDL_KIND>/vhd_src/<HDL_CATEGORY>/@NAME@/.
+HDL_KIND     := @KIND@
+HDL_CATEGORY := @CATEGORY@
+
 # Lint (make lint): top module and ordered .sv file list
 # (explicit files, no globs; project-relative or absolute,
 # inside the workspace; .sv only). Use '=' for HDL_FILES:
 # $(RTL_SRC_DIR) is set by ip.mk, included below.
 # HDL_TOP   := <top_module>
-# HDL_FILES  = $(RTL_SRC_DIR)/hdl/private/@NAME@/v_src/<top_module>.sv \
-#              $(RTL_SRC_DIR)/hdl/private/common/v_src/rst_sync.sv
+# HDL_FILES  = $(RTL_SRC_DIR)/hdl/@KIND@/v_src/@CATEGORY@/@NAME@/<top_module>.sv \
+#              $(RTL_SRC_DIR)/hdl/private/v_src/common/rst_sync.sv
 
 include $(dir $(abspath $(lastword $(MAKEFILE_LIST))))../../common/make/ip.mk

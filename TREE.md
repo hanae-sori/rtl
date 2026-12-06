@@ -35,6 +35,8 @@
 │   │   ├── create_env.sh
 │   │   ├── create_project.sh
 │   │   ├── git_workflow.sh
+│   │   ├── hdl_categories.sh
+│   │   ├── hdl_categories.txt
 │   │   ├── load_env.sh
 │   │   ├── print_tree.sh
 │   │   ├── project_info.sh
@@ -108,5 +110,5 @@
     └── tb
         └── common
 
-52 directories, 53 files
+52 directories, 55 files
 ~~~

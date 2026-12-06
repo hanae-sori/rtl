@@ -12,12 +12,15 @@ through symbolic links.
 
     src/
     ├── hdl/
-    │   ├── private/<name>/     # same layout below every kind:
-    │   │   ├── v_src/          #   .v .sv
-    │   │   │   └── include/    #   .vh .svh
-    │   │   └── vhd_src/        #   .vhd .vhdl
-    │   ├── import/<name>/
-    │   └── ai/<name>/
+    │   ├── private/                        # same layout below every kind:
+    │   │   ├── v_src/
+    │   │   │   ├── <category>/<ip_name>/   #   .v .sv
+    │   │   │   │   └── include/            #   .vh .svh
+    │   │   │   └── common/                 #   shared code, in private/ only
+    │   │   └── vhd_src/
+    │   │       └── <category>/<ip_name>/   #   .vhd .vhdl
+    │   ├── import/
+    │   └── ai/
     ├── fw/<ip_name>/           # driver sources of one IP
     ├── app/<project_name>/     # application of one system project
     └── tb/common/              # shared simulation helpers
@@ -26,8 +29,25 @@ through symbolic links.
     ├── enc/                    # generated, not tracked
     └── instance/               # system projects only: v_src/, vhd_src/
 
-`<name>` is an IP name, or `common` for code shared by several
-IPs (a reserved name).
+`<category>` places an IP from the SoC point of view: `cpu`,
+`bus`, `peripheral`, or `mem`. The list is the file
+`common/scripts/hdl_categories.txt`: one name per line, lower
+case letters, digits, and `_`; a regular file, not a symbolic
+link. `common/scripts/hdl_categories.sh` is its only reader;
+the generator, `make check-hdl-tree`, and `make lint` use it
+and stop when it refuses the list. The names of the tree
+(`common`, `private`, `import`, `ai`, `v_src`, `vhd_src`,
+`include`, `enc`, `instance`, `rtl_common`, `src`, `hdl`) are
+not allowed as a category. A new category is added to the
+list, to this paragraph, to `README.md` (Source Tree), and to
+the rows of the regression tests that pin the list on purpose
+(`test_create_project.sh`, `test_check_hdl_tree.sh`).
+`common` at the place of a category holds code shared by
+several IPs; it exists in `private/` only (`v_src/common/`,
+`vhd_src/common/`), is listed as misplaced below `import/`
+and `ai/`, and is reserved as an IP name. An IP name is used
+once in the workspace, whatever its kind and category
+(checked through `ip_projects/<ip_name>/`).
 
 | Directory | Content | Written by |
 |---|---|---|
@@ -37,10 +57,12 @@ IPs (a reserved name).
 | `<project>/src/hdl/enc/` | Encrypted output of `private/` code and, beside it, the plain wrapper `<top>_wrapper.v` of the encrypted top module (`enc/v_src/`) | Tool (generated, not tracked); the wrapper also by hand |
 | `<project>/src/hdl/instance/` | Simple modules for block design Add Module, in system projects | User or AI assistant |
 
-- `v_src/` holds `.v` and `.sv` files; their headers (`.vh`,
-  `.svh`) go to `v_src/include/`. `vhd_src/` holds `.vhd`
-  (and `.vhdl`) files. Subdirectories below a language
-  directory are allowed.
+- `v_src/` holds `.v` and `.sv` files; the headers (`.vh`,
+  `.svh`) of an IP go to its `include/`
+  (`v_src/<category>/<ip_name>/include/`). `vhd_src/` holds
+  `.vhd` (and `.vhdl`) files. Subdirectories below an IP
+  directory are allowed. A project's `enc/` and `instance/`
+  have `v_src/` and `vhd_src/` without the category level.
 - Project directories: an IP project (`ip_projects/<ip_name>/`)
   has `src/drivers/`, `src/hdl/`, and `src/tb/`; a system
   project (`projects/<project_name>/`) has `src/app/`,
@@ -52,19 +74,30 @@ IPs (a reserved name).
   in the same way; the project's own `src/drivers/` and
   `src/app/` are for files that exist only for that project.
   The testbench of an IP stays in its project (`src/tb/`).
-- `make ip` creates `src/hdl/private/<ip_name>/` (with
-  `v_src/include/` and `vhd_src/`) and `src/fw/<ip_name>/`;
-  `make project` creates `src/app/<project_name>/`. Create
-  `import/<name>/` and `ai/<name>/` when they are needed.
-  Put the licence and notice files of imported code into its
-  `v_src/` or `vhd_src/`: only the language directories are
-  tracked.
+- `make ip NAME=<ip_name> CATEGORY=<category> [KIND=<kind>]`
+  creates `src/hdl/<kind>/v_src/<category>/<ip_name>/include/`,
+  `src/hdl/<kind>/vhd_src/<category>/<ip_name>/`, and
+  `src/fw/<ip_name>/`; `<kind>` is `private` (default),
+  `import`, or `ai`, and `CATEGORY` is required; both come
+  from the `make` command line only (a `KIND` or `CATEGORY`
+  value that `make` takes from the environment is refused;
+  values given through `MAKEFLAGS` or `GNUMAKEFLAGS` in the
+  environment, which `make` treats as command-line values,
+  and values set in a makefile named in `MAKEFILES` are not
+  refused). `KIND=import` and
+  `KIND=ai` create tracked places: never put hand-written
+  design code there.
+  `make project` creates `src/app/<project_name>/`.
+  Put the licence and notice files of imported code into the
+  IP's directory below `v_src/` or `vhd_src/`: only the
+  language directories are tracked.
 - Tracking: hand-written design code (`private/`, and every
   HDL file outside the tree) is not tracked in this
   repository, so it is never uploaded to GitHub. Every
   `src/hdl` directory is ignored by default. Tracked below
   the workspace `src/hdl`: the language directories of
-  `import/<name>/` and `ai/<name>/` and the `.gitkeep` of
+  `import/` and `ai/` (`v_src/`, `vhd_src/`, with everything
+  in them) and the `.gitkeep` of
   `import/` and `ai/` (`private/` is ignored as a whole and
   is not in the repository: a new clone has none, `make ip`
   creates it); below a system project's `src/hdl`: the
@@ -92,7 +125,9 @@ IPs (a reserved name).
   six extensions `.v .sv .vh .svh .vhd .vhdl`) that are
   outside the tree, also one in the wrong language directory,
   by name only: below the workspace `src/hdl` everything
-  outside `<kind>/<name>/v_src/` and `<kind>/<name>/vhd_src/`;
+  outside `<kind>/v_src/` and `<kind>/vhd_src/` or, there, not
+  below `<category>/<ip_name>/` or, in `private/` only,
+  `common/` (a category that is not in the list included);
   below a system project's `src/hdl` everything outside the
   language directories of `enc/` and `instance/`; below an IP
   project's `src/hdl` everything outside those of `enc/`.
@@ -144,7 +179,8 @@ IPs (a reserved name).
 - Never run `encrypt` on the original file, and never put an
   unencrypted copy of `private/` code into `enc/`. Make the
   copy in a separate work directory below
-  `src/hdl/private/<name>/`, run `encrypt` on that copy, and
+  `src/hdl/private/` (outside `v_src/` and `vhd_src/`), run
+  `encrypt` on that copy, and
   check the exit status, that the result is not empty, that
   it differs from the copy before encryption (kept in the
   work directory), and that no non-blank line of that copy
@@ -158,16 +194,16 @@ IPs (a reserved name).
 
 Code shared by several IPs has the reserved name `common`:
 
-    src/hdl/private/common/v_src/include/rtl_defs.svh  # macros
-    src/hdl/private/common/v_src/include/rtl_func.svh  # common functions
-    src/hdl/private/common/v_src/rst_sync.sv           # reset synchronizer
+    src/hdl/private/v_src/common/include/rtl_defs.svh  # macros
+    src/hdl/private/v_src/common/include/rtl_func.svh  # common functions
+    src/hdl/private/v_src/common/rst_sync.sv           # reset synchronizer
     src/tb/common/include/sim.svh                      # simulation-only macros
     src/tb/common/sv/sim_setuphold_check.sv            # testbench setup/hold checker
 
 - Include paths (Verilator `-I`, xvlog `-i`, Vivado
-  `include_dirs`): `src/hdl/private/common/v_src/include`,
-  then the `v_src/include` of the IP in `private/`, `import/`,
-  and `ai/` (`src/hdl/<kind>/<ip_name>/v_src/include`).
+  `include_dirs`): `src/hdl/private/v_src/common/include`,
+  then the `include` of the IP
+  (`src/hdl/<kind>/v_src/<category>/<ip_name>/include`).
 - Add `rst_sync.sv` to the file list of designs that use it.
 - Design files never include `sim.svh`. Simulation flows
   compile it first; it defines `RTL_SIM` and the delay hooks.
@@ -473,9 +509,9 @@ module dev_phy #(
 
 - Do not declare functions in the middle of a module body.
 - Common functions:
-  `src/hdl/private/common/v_src/include/rtl_func.svh`.
+  `src/hdl/private/v_src/common/include/rtl_func.svh`.
 - Module-specific functions:
-  `src/hdl/<kind>/<name>/v_src/include/<module>_func.svh`.
+  `src/hdl/<kind>/v_src/<category>/<ip_name>/include/<module>_func.svh`.
 - Include function headers inside the module, just before
   `endmodule`. Functions may still be called earlier, also in
   ANSI port widths:

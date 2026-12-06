@@ -29,7 +29,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-unset NAME BOARD PART VERSION VIVADO_VERSION MAKEFLAGS MAKEOVERRIDES MFLAGS
+unset NAME BOARD PART VERSION VIVADO_VERSION CATEGORY KIND MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 
 WS="$TMP/ws"
@@ -87,6 +87,52 @@ expect_grep() {
 expect_file() {
     echo "missing: $2" >"$OUT"
     if [[ -f "$2" ]]; then report ok "$1"; else report fail "$1"; fi
+}
+
+# expect_listed_refusal <name> <words> <command...>: the command
+# fails and its output holds every word of <words> (as a word).
+expect_listed_refusal() {
+    local name="$1" words="$2" wd miss=""
+    shift 2
+    if "$@" >"$OUT" 2>&1; then
+        report fail "$name (unexpected success)"
+        return
+    fi
+    for wd in $words; do
+        grep -qw -- "$wd" "$OUT" || miss="$miss $wd"
+    done
+    if [[ -n "$miss" ]]; then
+        echo "not in the message:$miss" >>"$OUT"
+        report fail "$name (message without:$miss)"
+    else
+        report ok "$name"
+    fi
+}
+
+# B2, B3: a CATEGORY refusal names CATEGORY and shows the list; a
+# KIND refusal names KIND and shows the kinds.
+expect_cat_refused() {
+    local name="$1"; shift
+    expect_listed_refusal "$name" "CATEGORY cpu bus peripheral mem" "$@"
+}
+expect_kind_refused() {
+    local name="$1"; shift
+    expect_listed_refusal "$name" "KIND private import ai" "$@"
+}
+
+# check_hdl_vars <label> <Makefile> <ip> <kind> <category> (A3): the
+# Makefile defines HDL_KIND and HDL_CATEGORY once each with ':=',
+# and the HDL_FILES example names the same kind and category.
+check_hdl_vars() {
+    local label="$1" mf="$2" ip="$3" k="$4" c="$5"
+    expect_eq "$label: Makefile defines HDL_KIND := $k once (A3)" "HDL_KIND := $k" \
+        "$(grep -E '^[[:space:]]*(export[[:space:]]+|override[[:space:]]+)?HDL_KIND[[:space:]]*([:?+!]|::)?=' "$mf" |
+            sed -E 's/[[:space:]]*:=[[:space:]]*/ := /; s/[[:space:]]+$//')"
+    expect_eq "$label: Makefile defines HDL_CATEGORY := $c once (A3)" "HDL_CATEGORY := $c" \
+        "$(grep -E '^[[:space:]]*(export[[:space:]]+|override[[:space:]]+)?HDL_CATEGORY[[:space:]]*([:?+!]|::)?=' "$mf" |
+            sed -E 's/[[:space:]]*:=[[:space:]]*/ := /; s/[[:space:]]+$//')"
+    expect_grep "$label: HDL_FILES example in src/hdl/$k/v_src/$c/$ip (A3)" \
+        "^# HDL_FILES .*\\\$\\(RTL_SRC_DIR\\)/hdl/($k|\\\$\\(HDL_KIND\\))/v_src/($c|\\\$\\(HDL_CATEGORY\\))/$ip/" "$mf"
 }
 
 mk() { make -C "$WS" --no-print-directory "$@"; }
@@ -358,6 +404,15 @@ EOF
         "$pv_priv"
     expect_eq "repository: the same count finds the tracked src/hdl/import/ (control, SR-006)" "yes" \
         "$pv_ctl"
+    # A5: nothing of the earlier layout src/hdl/{import,ai}/<name>/
+    # {v_src,vhd_src}/ is tracked (a count, any letter case).
+    if [[ "$pv_rc" == 0 ]]; then
+        pv_old="$(tracked_below 'src/hdl/(import|ai)/[^/]+/(v_src|vhd_src)')"
+    else
+        pv_old="$pv_priv"
+    fi
+    expect_eq "repository: paths tracked in the earlier layout src/hdl/{import,ai}/<name>/<lang>/ (count, A5)" \
+        "0" "$pv_old"
 else
     echo "[NOT TESTED] Tracked skeleton of the repository: not a git work tree."
 fi
@@ -368,14 +423,15 @@ fi
 
 IP="$WS/ip_projects/t_ip"
 SRC0="$(src_files)"
-expect_ok "make ip creates project" mk ip NAME=t_ip
+expect_ok "make ip creates project" mk ip NAME=t_ip CATEGORY=peripheral
 expect_eq "ip file list matches template" "$(expected_list ip_project "$WS")" "$(file_list "$IP")"
 check_layout "ip" ip "$IP"
 expect_grep "ip Makefile name" '^PROJECT_NAME := t_ip$' "$IP/Makefile"
 expect_grep "ip Makefile includes ip.mk two levels up" \
     '^include \$\(dir \$\(abspath \$\(lastword \$\(MAKEFILE_LIST\)\)\)\)\.\./\.\./common/make/ip\.mk$' "$IP/Makefile"
-expect_grep "ip Makefile HDL_FILES example in the workspace src/hdl/private/<ip>" \
-    '^# HDL_FILES .*\$\(RTL_SRC_DIR\)/hdl/private/t_ip/v_src/' "$IP/Makefile"
+# A3: HDL_KIND (default private) and HDL_CATEGORY in the Makefile,
+# once each; the HDL_FILES example uses the same values.
+check_hdl_vars "ip (KIND default)" "$IP/Makefile" t_ip private peripheral
 check_ip_tracking "ip" "$IP/.gitignore"
 expect_grep "ip default FPGA part" '^set FPGA_PART xc7z020clg484-1$' "$IP/vivado/config.tcl"
 expect_grep "ip default VLNV name" '^set IP_NAME    t_ip$' "$IP/package/config.tcl"
@@ -384,21 +440,74 @@ mkdir "$TMP/mode_ref"
 expect_eq "ip directory mode follows umask" \
     "$(ls -ld "$TMP/mode_ref" | cut -c1-10)" "$(ls -ld "$IP" | cut -c1-10)"
 
-# Workspace source directories of the IP (requirements L5).
-expect_eq "ip workspace sources: exactly private/<ip> and fw/<ip>" \
-    "$(lines ./fw/t_ip/.gitkeep ./hdl/private/t_ip/v_src/include/.gitkeep \
-        ./hdl/private/t_ip/vhd_src/.gitkeep)" "$(src_added "$SRC0")"
-expect_eq "ip workspace sources: no import, ai, or app directory" "" \
-    "$(ls -d "$WS/src/hdl/import/t_ip" "$WS/src/hdl/ai/t_ip" "$WS/src/app/t_ip" 2>/dev/null)"
+# Workspace source directories of the IP (requirements L5; B1, B5,
+# A2): below the default kind private, v_src/<category>/<ip>/include/
+# and vhd_src/<category>/<ip>/, each with an empty .gitkeep, and
+# src/fw/<ip>/ without a category level.
+expect_eq "ip workspace sources: exactly private/{v_src,vhd_src}/peripheral/<ip> and fw/<ip> (A2)" \
+    "$(lines ./fw/t_ip/.gitkeep ./hdl/private/v_src/peripheral/t_ip/include/.gitkeep \
+        ./hdl/private/vhd_src/peripheral/t_ip/.gitkeep)" "$(src_added "$SRC0")"
+expect_eq "ip workspace sources: directories below src/hdl are exactly the new layout (B1, A2)" \
+    "$(lines ./ai ./import ./private ./private/v_src ./private/v_src/peripheral \
+        ./private/v_src/peripheral/t_ip ./private/v_src/peripheral/t_ip/include ./private/vhd_src \
+        ./private/vhd_src/peripheral ./private/vhd_src/peripheral/t_ip)" \
+    "$(cd "$WS/src/hdl" && find . -mindepth 1 -type d | LC_ALL=C sort)"
+expect_eq "ip workspace sources: the .gitkeep files are empty" "" \
+    "$(find "$WS/src" -name .gitkeep -size +0)"
+expect_eq "ip workspace sources: no earlier-layout, import, ai, or app directory" "" \
+    "$(ls -d "$WS/src/hdl/private/t_ip" "$WS/src/hdl/import/t_ip" "$WS/src/hdl/ai/t_ip" \
+        "$WS/src/hdl/import/v_src" "$WS/src/hdl/ai/v_src" "$WS/src/app/t_ip" \
+        "$WS/src/fw/peripheral" 2>/dev/null)"
 
-expect_ok "make ip with PART" mk ip NAME=t_ip2 PART=xc7a35tcpg236-1
+expect_ok "make ip with PART" mk ip NAME=t_ip2 CATEGORY=bus PART=xc7a35tcpg236-1
+expect_eq "default KIND (private): no notice about tracked and uploaded sources (D10)" "" \
+    "$(grep -i 'upload' "$OUT")"
 expect_grep "ip custom FPGA part" '^set FPGA_PART xc7a35tcpg236-1$' \
     "$WS/ip_projects/t_ip2/vivado/config.tcl"
-expect_file "ip with PART: workspace sources created" "$WS/src/hdl/private/t_ip2/vhd_src/.gitkeep"
+expect_file "ip with PART: workspace sources created" "$WS/src/hdl/private/vhd_src/bus/t_ip2/.gitkeep"
+
+# D10: notice_words <output>: "yes" for each of the words tracked,
+# upload, and KIND=private found in the output of make ip.
+notice_words() {
+    local w r=""
+    for w in tracked upload KIND=private; do
+        if grep -qiF -- "$w" "$1"; then r="$r yes"; else r="$r no($w)"; fi
+    done
+    printf '%s' "${r# }"
+}
+# B3, A2, A3: KIND chooses the kind directory, CATEGORY the
+# category directory; every kind (KIND=private given explicitly as
+# well) and every category of the list.
+for kc in import:cpu ai:mem private:cpu import:peripheral ai:bus private:mem; do
+    k="${kc%%:*}"; c="${kc#*:}"; n="t_${k}_${c}"
+    S0="$(src_files)"
+    expect_ok "make ip KIND=$k CATEGORY=$c" mk ip NAME="$n" CATEGORY="$c" KIND="$k"
+    cp "$OUT" "$TMP/kind_out.txt"
+    if [[ "$k" == private ]]; then
+        expect_eq "KIND=$k: no notice about tracked and uploaded sources (D10)" "" \
+            "$(grep -i 'upload' "$TMP/kind_out.txt")"
+    else
+        expect_eq "KIND=$k: notice that the sources are tracked and uploaded, KIND=private named (D10)" \
+            "yes yes yes" "$(notice_words "$TMP/kind_out.txt")"
+    fi
+    expect_eq "KIND=$k CATEGORY=$c: exactly $k/{v_src,vhd_src}/$c/<ip> and fw/<ip> created (A2)" \
+        "$(lines "./fw/$n/.gitkeep" "./hdl/$k/v_src/$c/$n/include/.gitkeep" \
+            "./hdl/$k/vhd_src/$c/$n/.gitkeep")" "$(src_added "$S0")"
+    expect_eq "KIND=$k CATEGORY=$c: project file list matches template" \
+        "$(expected_list ip_project "$WS")" "$(file_list "$WS/ip_projects/$n")"
+    check_hdl_vars "KIND=$k CATEGORY=$c" "$WS/ip_projects/$n/Makefile" "$n" "$k" "$c"
+done
+expect_eq "every kind and category: the .gitkeep files are empty" "" \
+    "$(find "$WS/src" -name .gitkeep -size +0)"
 
 BEFORE="$(tree_checksum "$IP")"
 SRCB="$(tree_checksum "$WS/src")"
-expect_fail "existing project is not overwritten" "already exists" mk ip NAME=t_ip
+expect_fail "existing project is not overwritten" "already exists" mk ip NAME=t_ip CATEGORY=peripheral
+# B5: the IP name is unique whatever its kind and category.
+expect_fail "existing project with another KIND and CATEGORY is not overwritten (B5)" "already exists" \
+    mk ip NAME=t_ip CATEGORY=mem KIND=ai
+expect_fail "existing project with another CATEGORY is not overwritten (B5)" "already exists" \
+    mk ip NAME=t_import_cpu CATEGORY=bus KIND=import
 expect_eq "existing project unchanged" "$BEFORE" "$(tree_checksum "$IP")"
 expect_eq "existing project: workspace src unchanged" "$SRCB" "$(tree_checksum "$WS/src")"
 
@@ -407,78 +516,252 @@ expect_eq "existing project: workspace src unchanged" "$SRCB" "$(tree_checksum "
 mkdir -p "$WS/ip_projects/t_pre/docs"
 echo "keep" > "$WS/ip_projects/t_pre/docs/note.md"
 SRCB="$(tree_checksum "$WS/src")"
-expect_fail "existing project directory stops make ip" "already exists" mk ip NAME=t_pre
+expect_fail "existing project directory stops make ip" "already exists" mk ip NAME=t_pre CATEGORY=bus
+expect_fail "existing project directory stops make ip KIND=ai" "already exists" \
+    mk ip NAME=t_pre CATEGORY=cpu KIND=ai
 expect_eq "stopped make ip creates no workspace source directory" "$SRCB" "$(tree_checksum "$WS/src")"
 
-# Existing source directories: left untouched and reported.
-mkdir -p "$WS/src/hdl/private/t_src/v_src/include" "$WS/src/hdl/private/t_src/vhd_src" \
-    "$WS/src/fw/t_src"
-echo "dummy fixture text" > "$WS/src/hdl/private/t_src/v_src/x.sv"
+# Existing source directories: each left untouched and reported (A2).
+VS="src/hdl/private/v_src/bus/t_src"
+HS="src/hdl/private/vhd_src/bus/t_src"
+mkdir -p "$WS/$VS/include" "$WS/$HS" "$WS/src/fw/t_src"
+echo "dummy fixture text" > "$WS/$VS/x.sv"
+echo "dummy fixture text" > "$WS/$HS/y.vhd"
 echo "dummy fixture text" > "$WS/src/fw/t_src/drv.c"
-PRIVB="$(tree_checksum "$WS/src/hdl/private/t_src")"
+VSB="$(tree_checksum "$WS/$VS")"
+HSB="$(tree_checksum "$WS/$HS")"
 FWB="$(tree_checksum "$WS/src/fw/t_src")"
-expect_ok "make ip with existing source directories" mk ip NAME=t_src
+expect_ok "make ip with existing source directories" mk ip NAME=t_src CATEGORY=bus
 cp "$OUT" "$TMP/src_exist.txt"
 expect_file "existing source directories: project created" "$WS/ip_projects/t_src/Makefile"
-expect_eq "existing src/hdl/private/<ip> untouched" "$PRIVB" "$(tree_checksum "$WS/src/hdl/private/t_src")"
+expect_eq "existing $VS untouched (A2)" "$VSB" "$(tree_checksum "$WS/$VS")"
+expect_eq "existing $HS untouched (A2)" "$HSB" "$(tree_checksum "$WS/$HS")"
 expect_eq "existing src/fw/<ip> untouched" "$FWB" "$(tree_checksum "$WS/src/fw/t_src")"
-expect_grep "existing src/hdl/private/<ip> reported" '(exist|untouched).*src/hdl/private/t_src/?$' \
-    "$TMP/src_exist.txt"
-expect_grep "existing src/fw/<ip> reported" '(exist|untouched).*src/fw/t_src/?$' "$TMP/src_exist.txt"
+# D1: today's message form, one line per directory.
+expect_grep "existing $VS reported (A2, D1)" \
+    "^\[INFO\] Source directory exists, left untouched: (.*/)?$VS/\$" "$TMP/src_exist.txt"
+expect_grep "existing $HS reported (A2, D1)" \
+    "^\[INFO\] Source directory exists, left untouched: (.*/)?$HS/\$" "$TMP/src_exist.txt"
+expect_grep "existing src/fw/<ip> reported (D1)" \
+    '^\[INFO\] Source directory exists, left untouched: (.*/)?src/fw/t_src/$' "$TMP/src_exist.txt"
 
-# Only src/fw/<ip> exists: src/hdl/private/<ip> is created.
+# Only src/fw/<ip> exists: both HDL source directories are created.
 mkdir -p "$WS/src/fw/t_part"
 echo "dummy fixture text" > "$WS/src/fw/t_part/drv.c"
 FWB="$(tree_checksum "$WS/src/fw/t_part")"
 SRC1="$(src_files)"
-expect_ok "make ip with only src/fw/<ip> existing" mk ip NAME=t_part
-expect_eq "missing src/hdl/private/<ip> created, src/fw/<ip> untouched" \
-    "$(lines ./hdl/private/t_part/v_src/include/.gitkeep ./hdl/private/t_part/vhd_src/.gitkeep)" \
+expect_ok "make ip with only src/fw/<ip> existing" mk ip NAME=t_part CATEGORY=cpu
+expect_eq "missing private/{v_src,vhd_src}/cpu/<ip> created, src/fw/<ip> untouched (A2)" \
+    "$(lines ./hdl/private/v_src/cpu/t_part/include/.gitkeep ./hdl/private/vhd_src/cpu/t_part/.gitkeep)" \
     "$(src_added "$SRC1")"
 expect_eq "src/fw/<ip> with content unchanged" "$FWB" "$(tree_checksum "$WS/src/fw/t_part")"
 
-# Existing src/hdl/private/<ip> without vhd_src/: the directory is
-# left untouched as a whole.
-mkdir -p "$WS/src/hdl/private/t_half/v_src"
-echo "dummy fixture text" > "$WS/src/hdl/private/t_half/v_src/y.sv"
-PRIVB="$(tree_checksum "$WS/src/hdl/private/t_half")"
-expect_ok "make ip with a partial src/hdl/private/<ip>" mk ip NAME=t_half
-expect_eq "partial src/hdl/private/<ip> gets no file" "$PRIVB" \
-    "$(tree_checksum "$WS/src/hdl/private/t_half")"
-expect_file "partial src/hdl/private/<ip>: src/fw/<ip> created" "$WS/src/fw/t_half/.gitkeep"
+# Existing v_src/<category>/<ip>/ without include/: left untouched as
+# a whole; the missing vhd_src/<category>/<ip>/ and src/fw/<ip>/ are
+# created (A2).
+mkdir -p "$WS/src/hdl/private/v_src/mem/t_half"
+echo "dummy fixture text" > "$WS/src/hdl/private/v_src/mem/t_half/y.sv"
+VSB="$(tree_checksum "$WS/src/hdl/private/v_src/mem/t_half")"
+SRC1="$(src_files)"
+expect_ok "make ip with a partial src/hdl/private/v_src/<category>/<ip>" mk ip NAME=t_half CATEGORY=mem
+cp "$OUT" "$TMP/half_out.txt"
+expect_eq "partial v_src/<category>/<ip> gets no file (A2)" "$VSB" \
+    "$(tree_checksum "$WS/src/hdl/private/v_src/mem/t_half")"
+expect_eq "partial v_src/<category>/<ip>: no include/ added (D1)" "no" \
+    "$(is_dir "$WS/src/hdl/private/v_src/mem/t_half/include")"
+expect_grep "partial v_src/<category>/<ip> reported as existing (D1)" \
+    '^\[INFO\] Source directory exists, left untouched: (.*/)?src/hdl/private/v_src/mem/t_half/$' \
+    "$TMP/half_out.txt"
+expect_eq "partial v_src/<category>/<ip>: vhd_src/<category>/<ip> and src/fw/<ip> created (A2)" \
+    "$(lines ./fw/t_half/.gitkeep ./hdl/private/vhd_src/mem/t_half/.gitkeep)" "$(src_added "$SRC1")"
 
-# Reserved name common (shared code), in any letter case.
+# A directory of the same IP name in another kind or category is not
+# a source directory of the run: left untouched, the chosen ones
+# are created (A2).
+mkdir -p "$WS/src/hdl/ai/v_src/bus/t_kx/include" "$WS/src/hdl/private/v_src/cpu/t_kx"
+echo "dummy fixture text" > "$WS/src/hdl/ai/v_src/bus/t_kx/a.sv"
+echo "dummy fixture text" > "$WS/src/hdl/private/v_src/cpu/t_kx/b.sv"
+OKB="$(tree_checksum "$WS/src/hdl/ai/v_src/bus/t_kx"; tree_checksum "$WS/src/hdl/private/v_src/cpu/t_kx")"
+SRC1="$(src_files)"
+expect_ok "make ip with the IP name present in another kind and category" mk ip NAME=t_kx CATEGORY=bus
+expect_eq "other kind and category of the same name untouched (A2)" "$OKB" \
+    "$(tree_checksum "$WS/src/hdl/ai/v_src/bus/t_kx"; tree_checksum "$WS/src/hdl/private/v_src/cpu/t_kx")"
+expect_eq "the chosen kind and category created (A2)" \
+    "$(lines ./fw/t_kx/.gitkeep ./hdl/private/v_src/bus/t_kx/include/.gitkeep \
+        ./hdl/private/vhd_src/bus/t_kx/.gitkeep)" "$(src_added "$SRC1")"
+
+# Reserved name common (shared code), in any letter case (A7).
 SRCB="$(tree_checksum "$WS/src")"
-expect_fail "IP name common rejected" "[Rr]eserved" mk ip NAME=common
-expect_fail "IP name Common rejected" "[Rr]eserved" mk ip NAME=Common
-expect_fail "IP name COMMON rejected" "[Rr]eserved" mk ip NAME=COMMON
+IPB="$(tree_checksum "$WS/ip_projects")"
+expect_fail "IP name common rejected" "[Rr]eserved" mk ip NAME=common CATEGORY=cpu
+expect_fail "IP name Common rejected" "[Rr]eserved" mk ip NAME=Common CATEGORY=bus
+expect_fail "IP name COMMON rejected" "[Rr]eserved" mk ip NAME=COMMON CATEGORY=mem
+expect_fail "IP name common rejected with KIND=ai (A7)" "[Rr]eserved" mk ip NAME=common CATEGORY=peripheral KIND=ai
+expect_fail "IP name cOmmon rejected with KIND=import (A7)" "[Rr]eserved" mk ip NAME=cOmmon CATEGORY=cpu KIND=import
 expect_eq "reserved IP names: no project created" "" \
-    "$(ls -d "$WS/ip_projects/common" "$WS/ip_projects/Common" "$WS/ip_projects/COMMON" 2>/dev/null)"
+    "$(ls -d "$WS/ip_projects/common" "$WS/ip_projects/Common" "$WS/ip_projects/COMMON" \
+        "$WS/ip_projects/cOmmon" 2>/dev/null)"
+expect_eq "reserved IP names: ip_projects/ unchanged" "$IPB" "$(tree_checksum "$WS/ip_projects")"
 expect_eq "reserved IP names: workspace src unchanged" "$SRCB" "$(tree_checksum "$WS/src")"
-expect_ok "IP name with common as a prefix accepted" mk ip NAME=common_ip
-expect_file "IP name common_ip: own source directory" "$WS/src/hdl/private/common_ip/vhd_src/.gitkeep"
+expect_ok "IP name with common as a prefix accepted" mk ip NAME=common_ip CATEGORY=cpu
+expect_file "IP name common_ip: own source directory" "$WS/src/hdl/private/vhd_src/cpu/common_ip/.gitkeep"
 
 # Reserved IP name rtl_common (former place of the shared code,
-# never tracked; LD-001), in any letter case. System projects may
+# never tracked; LD-001), in any letter case (A7). System projects may
 # use the name.
 IPB="$(tree_checksum "$WS/ip_projects")"
 SRCB="$(tree_checksum "$WS/src")"
 for n in rtl_common RTL_Common RTL_COMMON; do
-    expect_fail "IP name $n rejected" "Reserved IP name: '$n'" mk ip NAME="$n"
+    expect_fail "IP name $n rejected" "Reserved IP name: '$n'" mk ip NAME="$n" CATEGORY=bus
 done
+expect_fail "IP name rtl_common rejected with KIND=ai (A7)" "Reserved IP name: 'rtl_common'" \
+    mk ip NAME=rtl_common CATEGORY=mem KIND=ai
 expect_eq "reserved IP name rtl_common: ip_projects/ unchanged" "$IPB" "$(tree_checksum "$WS/ip_projects")"
 expect_eq "reserved IP name rtl_common: workspace src unchanged" "$SRCB" "$(tree_checksum "$WS/src")"
-expect_ok "IP name with rtl_common as a prefix accepted" mk ip NAME=rtl_common_x
+expect_ok "IP name with rtl_common as a prefix accepted" mk ip NAME=rtl_common_x CATEGORY=bus
 expect_file "IP name rtl_common_x: project created" "$WS/ip_projects/rtl_common_x/Makefile"
 
 SRCB="$(tree_checksum "$WS/src")"
-expect_fail "invalid name rejected" "Invalid project name" mk ip NAME=1bad
-expect_fail "empty name rejected" "Invalid project name" mk ip
-expect_fail "name with a path rejected" "Invalid project name" mk ip NAME=../t_up
-expect_fail "invalid part rejected" "Invalid FPGA part" mk ip NAME=t_badpart PART='Bad Part'
+expect_fail "invalid name rejected" "Invalid project name" mk ip NAME=1bad CATEGORY=cpu
+expect_fail "empty name rejected" "Invalid project name" mk ip CATEGORY=cpu
+expect_fail "name with a path rejected" "Invalid project name" mk ip NAME=../t_up CATEGORY=cpu
+expect_fail "invalid part rejected" "Invalid FPGA part" mk ip NAME=t_badpart CATEGORY=cpu PART='Bad Part'
 expect_eq "rejected projects not created" "" \
     "$(ls -d "$WS/ip_projects/1bad" "$WS/ip_projects/t_badpart" "$WS/t_up" 2>/dev/null)"
 expect_eq "rejected projects: workspace src unchanged" "$SRCB" "$(tree_checksum "$WS/src")"
+
+# ============================================================
+# CATEGORY and KIND Refusals (B2, B3)
+# ============================================================
+# CATEGORY is required and one of the list in
+# common/scripts/hdl_categories.txt, lower case; KIND is private,
+# import, or ai, lower case. A refusal exits non-zero, shows the
+# allowed list, and creates nothing.
+
+IPB="$(tree_checksum "$WS/ip_projects")"
+SRCB="$(tree_checksum "$WS/src")"
+expect_cat_refused "CATEGORY missing" mk ip NAME=t_nocat
+expect_cat_refused "CATEGORY missing with KIND=ai" mk ip NAME=t_nocat KIND=ai
+expect_cat_refused "CATEGORY empty" mk ip NAME=t_nocat CATEGORY=
+for c in dsp common include v_src x CPU Cpu Bus PERIPHERAL Mem cpux cp periph ../cpu cpu/x ./cpu \
+    'cpu bus' 'cpu,bus' '*' 'c?u'; do
+    expect_cat_refused "CATEGORY='$c' refused (B2)" mk ip NAME=t_badcat CATEGORY="$c"
+done
+expect_cat_refused "CATEGORY=dsp refused with KIND=import (B2)" mk ip NAME=t_badcat CATEGORY=dsp KIND=import
+for k in instance enc review common include v_src Private PRIVATE AI Ai Import priv ../private private/x \
+    'ai import' '*'; do
+    expect_kind_refused "KIND='$k' refused (B3)" mk ip NAME=t_badkind CATEGORY=cpu KIND="$k"
+done
+if mk ip NAME=t_badboth CATEGORY=dsp KIND=enc >"$OUT" 2>&1; then
+    report fail "CATEGORY=dsp KIND=enc refused (unexpected success)"
+else
+    report ok "CATEGORY=dsp KIND=enc refused"
+fi
+expect_eq "CATEGORY and KIND refusals: no project created" "" \
+    "$(ls -d "$WS/ip_projects/t_nocat" "$WS/ip_projects/t_badcat" "$WS/ip_projects/t_badkind" \
+        "$WS/ip_projects/t_badboth" 2>/dev/null)"
+expect_eq "CATEGORY and KIND refusals: ip_projects/ unchanged" "$IPB" "$(tree_checksum "$WS/ip_projects")"
+expect_eq "CATEGORY and KIND refusals: workspace src unchanged (no directory, no parent)" "$SRCB" \
+    "$(tree_checksum "$WS/src")"
+expect_ok "CATEGORY and KIND refusals: no temporary stage directories left" no_stage_left
+
+# D2: KIND given empty equals KIND omitted (private); CATEGORY given
+# empty equals CATEGORY missing (refused above, also with KIND).
+expect_cat_refused "CATEGORY empty with KIND=ai (D2)" mk ip NAME=t_nocat CATEGORY= KIND=ai
+expect_cat_refused "CATEGORY empty with KIND empty (D2)" mk ip NAME=t_nocat CATEGORY= KIND=
+expect_eq "CATEGORY empty: no project created (D2)" "" "$(ls -d "$WS/ip_projects/t_nocat" 2>/dev/null)"
+expect_ok "KIND empty equals KIND omitted: make ip NAME=t_kempty CATEGORY=cpu KIND= (D2)" \
+    mk ip NAME=t_kempty CATEGORY=cpu KIND=
+check_hdl_vars "KIND empty (D2)" "$WS/ip_projects/t_kempty/Makefile" t_kempty private cpu
+expect_eq "KIND empty: private v_src/cpu/<ip>/include and vhd_src/cpu/<ip> created (D2)" "yes yes" \
+    "$(is_dir "$WS/src/hdl/private/v_src/cpu/t_kempty/include") $(is_dir "$WS/src/hdl/private/vhd_src/cpu/t_kempty")"
+expect_eq "KIND empty: nothing below import/ or ai/ for the IP (D2)" "" \
+    "$(ls -d "$WS"/src/hdl/import/*/*/t_kempty "$WS"/src/hdl/ai/*/*/t_kempty 2>/dev/null)"
+
+# ============================================================
+# KIND and CATEGORY from the Command Line Only (D10)
+# ============================================================
+# make ip takes KIND and CATEGORY from its command line only: a value
+# from the environment is refused (a message saying that the variable
+# comes from the environment, nothing created), also a valid one and
+# also under make -e; values on the command line of make ip, or on that
+# of a make that calls make ip, are taken.
+
+# CR-B-204: under make -e an exported variable of the caller's shell
+# would replace the root Makefile's own assignments (SHELL excepted,
+# make never takes it from the environment); the rows remove them.
+MK_ENV_UNSET=(-u RTL_ROOT -u COMMON_DIR -u SCRIPT_DIR -u LOCAL_DIR -u ENV_FILE -u GIT_PATH_VARS
+    -u GIT_ROOT -u GIT -u GIT_WORKFLOW)
+# env_refused <name> <variable> <ip name> <env VAR=value...> -- <make args...>
+env_refused() {
+    local name="$1" var="$2" n="$3" ipb srcb
+    shift 3
+    local ev=()
+    while [[ "$1" != -- ]]; do ev+=("$1"); shift; done
+    shift
+    ipb="$(tree_checksum "$WS/ip_projects")"
+    srcb="$(tree_checksum "$WS/src")"
+    expect_fail "$name: refused, message says $var comes from the environment (D10)" \
+        "($var) comes from the environment" \
+        env "${MK_ENV_UNSET[@]}" "${ev[@]}" make -C "$WS" --no-print-directory ip NAME="$n" "$@"
+    expect_eq "$name: no project created (D10)" "" "$(ls -d "$WS/ip_projects/$n" 2>/dev/null)"
+    expect_eq "$name: ip_projects/ unchanged (D10)" "$ipb" "$(tree_checksum "$WS/ip_projects")"
+    expect_eq "$name: src/ unchanged, nothing below src/hdl/ai (D10)" "$srcb:" \
+        "$(tree_checksum "$WS/src"):$(ls -d "$WS"/src/hdl/ai/*/*/"$n" 2>/dev/null)"
+}
+env_refused "KIND=ai in the environment, CATEGORY=cpu on the command line" KIND t_env_k \
+    KIND=ai -- CATEGORY=cpu
+env_refused "KIND=private in the environment, CATEGORY=cpu on the command line" KIND t_env_kp \
+    KIND=private -- CATEGORY=cpu
+env_refused "CATEGORY=cpu in the environment, KIND=ai on the command line" CATEGORY t_env_c \
+    CATEGORY=cpu -- KIND=ai
+env_refused "CATEGORY=cpu in the environment, no KIND" CATEGORY t_env_c2 CATEGORY=cpu --
+env_refused "KIND=ai and CATEGORY=cpu in the environment" "KIND|CATEGORY" t_env_kc \
+    KIND=ai CATEGORY=cpu --
+# An empty value from the environment still comes from the
+# environment.
+env_refused "KIND empty in the environment, CATEGORY=cpu on the command line" KIND t_env_ke \
+    KIND= -- CATEGORY=cpu
+env_refused "CATEGORY empty in the environment, KIND=ai on the command line" CATEGORY t_env_ce \
+    CATEGORY= -- KIND=ai
+# make -e: origin "environment override".
+env_refused "make -e, KIND=ai in the environment, CATEGORY=cpu on the command line" KIND t_env_ek \
+    KIND=ai -- -e CATEGORY=cpu
+env_refused "make -e, CATEGORY=cpu in the environment, KIND=ai on the command line" CATEGORY t_env_ec \
+    CATEGORY=cpu -- -e KIND=ai
+# Controls: the same values on the command line.
+expect_ok "KIND=ai CATEGORY=cpu on the command line accepted (D10)" mk ip NAME=t_cl_kc CATEGORY=cpu KIND=ai
+expect_eq "KIND=ai CATEGORY=cpu on the command line: ai/{v_src,vhd_src}/cpu/<ip> created (D10)" "yes yes" \
+    "$(is_dir "$WS/src/hdl/ai/v_src/cpu/t_cl_kc/include") $(is_dir "$WS/src/hdl/ai/vhd_src/cpu/t_cl_kc")"
+expect_ok "KIND=ai on the command line wins over KIND=import in the environment (D10)" \
+    env KIND=import make -C "$WS" --no-print-directory ip NAME=t_cl_win CATEGORY=cpu KIND=ai
+expect_eq "command line wins: ai/v_src/cpu/<ip> created, nothing below import (D10)" "yes:" \
+    "$(is_dir "$WS/src/hdl/ai/v_src/cpu/t_cl_win/include"):$(ls -d "$WS"/src/hdl/import/*/*/t_cl_win 2>/dev/null)"
+check_hdl_vars "command line wins (D10)" "$WS/ip_projects/t_cl_win/Makefile" t_cl_win ai cpu
+# make ip called from another make: the values on the command line of
+# the calling make (passed through MAKEFLAGS), and on the command line
+# of the recipe.
+cat > "$TMP/outer.mk" <<'EOF'
+sub_flags:
+	@$(MAKE) -C "$(OUTER_WS)" --no-print-directory ip NAME=t_sub_f
+sub_args:
+	@$(MAKE) -C "$(OUTER_WS)" --no-print-directory ip NAME=t_sub_a CATEGORY=mem KIND=import
+EOF
+expect_ok "make ip from another make with CATEGORY=cpu KIND=ai on that make's command line (D10)" \
+    make -f "$TMP/outer.mk" --no-print-directory sub_flags OUTER_WS="$WS" CATEGORY=cpu KIND=ai
+expect_eq "make ip from another make (command line of the caller): ai/{v_src,vhd_src}/cpu/<ip> created (D10)" \
+    "yes yes" "$(is_dir "$WS/src/hdl/ai/v_src/cpu/t_sub_f/include") $(is_dir "$WS/src/hdl/ai/vhd_src/cpu/t_sub_f")"
+expect_ok "make ip from another make with CATEGORY and KIND on the recipe's command line (D10)" \
+    make -f "$TMP/outer.mk" --no-print-directory sub_args OUTER_WS="$WS"
+expect_eq "make ip from another make (recipe command line): import/{v_src,vhd_src}/mem/<ip> created (D10)" \
+    "yes yes" "$(is_dir "$WS/src/hdl/import/v_src/mem/t_sub_a/include") $(is_dir "$WS/src/hdl/import/vhd_src/mem/t_sub_a")"
+# D13 (documented limit): values in a MAKEFLAGS taken from the
+# environment count as the command line; make ip accepts them and still
+# prints the tracked-kind notice for KIND=ai.
+expect_ok "D13 limit: KIND=ai CATEGORY=cpu in an environment MAKEFLAGS accepted as the command line" \
+    env MAKEFLAGS="KIND=ai CATEGORY=cpu" make -C "$WS" --no-print-directory ip NAME=t_env_mf
+expect_eq "D13 limit: MAKEFLAGS KIND=ai prints the notice that the sources are tracked and uploaded (D10, D13)" \
+    "yes yes yes:yes" "$(notice_words "$OUT"):$(is_dir "$WS/src/hdl/ai/v_src/cpu/t_env_mf/include")"
 
 # ============================================================
 # System Project
@@ -581,7 +864,11 @@ expect_file "system project rtl_common created" "$WS/projects/rtl_common/Makefil
 
 echo 'value @UNKNOWN_KEY@' > "$WS/common/templates/ip_project/bad.txt"
 SRCB="$(tree_checksum "$WS/src")"
-expect_fail "unresolved placeholder rejected" "Unresolved template placeholders" mk ip NAME=t_bad
+expect_fail "unresolved placeholder rejected" "Unresolved template placeholders" mk ip NAME=t_bad CATEGORY=cpu
+expect_fail "unresolved placeholder rejected (KIND=ai)" "Unresolved template placeholders" \
+    mk ip NAME=t_bad CATEGORY=mem KIND=ai
+expect_fail "unresolved placeholder rejected (KIND=import, new category directory)" \
+    "Unresolved template placeholders" mk ip NAME=t_bad CATEGORY=bus KIND=import
 rm -f "$WS/common/templates/ip_project/bad.txt"
 expect_eq "failed project not created" "" "$(ls -d "$WS/ip_projects/t_bad" 2>/dev/null)"
 expect_eq "failed make ip: workspace src unchanged" "$SRCB" "$(tree_checksum "$WS/src")"
@@ -612,15 +899,28 @@ dry_adds() { git -C "$1" add -A -n | sed -n "s/^add '\(.*\)'\$/\1/p" | LC_ALL=C 
 WSN="$TMP/ws_noip"
 m5_ws "$WSN" no
 SRCB="$(tree_checksum "$WSN/src")"
-expect_fail "no ip_projects/: invalid name rejected" "Invalid project name" mk_in "$WSN" ip NAME=1bad
-expect_fail "no ip_projects/: reserved name rejected" "[Rr]eserved" mk_in "$WSN" ip NAME=common
+expect_fail "no ip_projects/: invalid name rejected" "Invalid project name" mk_in "$WSN" ip NAME=1bad CATEGORY=cpu
+expect_fail "no ip_projects/: reserved name rejected" "[Rr]eserved" mk_in "$WSN" ip NAME=common CATEGORY=cpu
+# B3: refusals in a workspace without ip_projects/ and without
+# src/hdl/private/ leave no project and no parent directory.
+expect_cat_refused "no ip_projects/: CATEGORY missing" mk_in "$WSN" ip NAME=t_m5
+expect_cat_refused "no ip_projects/: CATEGORY unknown" mk_in "$WSN" ip NAME=t_m5 CATEGORY=dsp
+expect_cat_refused "no ip_projects/: CATEGORY unknown with KIND=ai" mk_in "$WSN" ip NAME=t_m5 CATEGORY=dsp KIND=ai
+expect_kind_refused "no ip_projects/: KIND unknown" mk_in "$WSN" ip NAME=t_m5 CATEGORY=cpu KIND=enc
+expect_kind_refused "no ip_projects/: KIND in upper case" mk_in "$WSN" ip NAME=t_m5 CATEGORY=cpu KIND=AI
 echo 'value @UNKNOWN_KEY@' > "$WSN/common/templates/ip_project/bad.txt"
-expect_fail "no ip_projects/: failed make ip" "Unresolved template placeholders" mk_in "$WSN" ip NAME=t_m5
+expect_fail "no ip_projects/: failed make ip" "Unresolved template placeholders" \
+    mk_in "$WSN" ip NAME=t_m5 CATEGORY=cpu
+expect_fail "no ip_projects/: failed make ip KIND=ai" "Unresolved template placeholders" \
+    mk_in "$WSN" ip NAME=t_m5 CATEGORY=mem KIND=ai
 rm -f "$WSN/common/templates/ip_project/bad.txt"
 expect_eq "no ip_projects/: failed runs leave no ip_projects/" "" "$(ls -d "$WSN/ip_projects" 2>/dev/null)"
 expect_eq "no ip_projects/: failed runs leave the workspace src unchanged" "$SRCB" \
     "$(tree_checksum "$WSN/src")"
-expect_ok "no ip_projects/: make ip" mk_in "$WSN" ip NAME=t_m5
+expect_eq "no ip_projects/: failed runs leave no src/hdl/private/ and no language directory (B3)" "" \
+    "$(ls -d "$WSN/src/hdl/private" "$WSN/src/hdl/ai/v_src" "$WSN/src/hdl/ai/vhd_src" \
+        "$WSN/src/fw/t_m5" 2>/dev/null)"
+expect_ok "no ip_projects/: make ip" mk_in "$WSN" ip NAME=t_m5 CATEGORY=cpu
 expect_eq "no ip_projects/: created with the project only" "t_m5" "$(ls -A "$WSN/ip_projects")"
 expect_eq "no ip_projects/: project file list matches template" \
     "$(expected_list ip_project "$WSN")" "$(file_list "$WSN/ip_projects/t_m5")"
@@ -634,19 +934,24 @@ expect_ok "fixture: ip_projects/.gitkeep would be tracked" grep -qxF ip_projects
 KEEPB="$(tree_checksum "$WSK/ip_projects")"
 SRCB="$(tree_checksum "$WSK/src")"
 echo 'value @UNKNOWN_KEY@' > "$WSK/common/templates/ip_project/bad.txt"
-expect_fail "only .gitkeep: failed make ip" "Unresolved template placeholders" mk_in "$WSK" ip NAME=t_m5
+expect_fail "only .gitkeep: failed make ip" "Unresolved template placeholders" \
+    mk_in "$WSK" ip NAME=t_m5 CATEGORY=cpu
 rm -f "$WSK/common/templates/ip_project/bad.txt"
 expect_eq "only .gitkeep: failed make ip leaves ip_projects/ unchanged" "$KEEPB" \
     "$(tree_checksum "$WSK/ip_projects")"
 expect_eq "only .gitkeep: failed make ip leaves the workspace src unchanged" "$SRCB" \
     "$(tree_checksum "$WSK/src")"
-expect_ok "only .gitkeep: make ip" mk_in "$WSK" ip NAME=t_m5
-# R3: make ip creates src/hdl/private/<ip>/ in a workspace that has
-# no src/hdl/private/, and git status shows nothing below it.
-expect_eq "make ip without src/hdl/private/: v_src/include/ and vhd_src/ created (R3)" "yes yes" \
-    "$(is_dir "$WSK/src/hdl/private/t_m5/v_src/include") $(is_dir "$WSK/src/hdl/private/t_m5/vhd_src")"
+expect_ok "only .gitkeep: make ip" mk_in "$WSK" ip NAME=t_m5 CATEGORY=cpu
+# R3: make ip creates src/hdl/private/{v_src,vhd_src}/<category>/<ip>/
+# in a workspace that has no src/hdl/private/, and git status shows
+# nothing below it.
+expect_eq "make ip without src/hdl/private/: v_src/cpu/<ip>/include/ and vhd_src/cpu/<ip>/ created (R3, A2)" \
+    "yes yes" \
+    "$(is_dir "$WSK/src/hdl/private/v_src/cpu/t_m5/include") $(is_dir "$WSK/src/hdl/private/vhd_src/cpu/t_m5")"
 expect_eq "make ip without src/hdl/private/: git status lists nothing below src/hdl/private/ (R3)" "" \
     "$(git -C "$WSK" status --short --untracked-files=all | grep -F 'src/hdl/private')"
+expect_ignored "make ip KIND=private: its .gitkeep files are ignored (A5)" "$WSK" yes \
+    src/hdl/private/v_src/cpu/t_m5/include/.gitkeep src/hdl/private/vhd_src/cpu/t_m5/.gitkeep
 expect_eq "only .gitkeep: .gitkeep kept, project added" "$(lines .gitkeep t_m5)" \
     "$(ls -A "$WSK/ip_projects" | LC_ALL=C sort)"
 expect_eq "only .gitkeep: .gitkeep still empty" "0" "$(wc -c <"$WSK/ip_projects/.gitkeep" | tr -d ' ')"
@@ -659,6 +964,22 @@ expect_eq "git add -A (dry run): IP workspace sources tracked as skeleton only" 
     "$(grep -v '^ip_projects/' "$TMP/m5_new.txt")"
 # The IP project rows compare with the clean copy below.
 
+# A5: make ip KIND=ai and KIND=import create .gitkeep files that git
+# tracks (git add -A, dry run; check-ignore); git-commit accepts them
+# (test_git_workflow.sh).
+for kc in ai:mem import:bus; do
+    k="${kc%%:*}"; c="${kc#*:}"; n="t_g${k}"
+    dry_adds "$WSK" >"$TMP/m5_k0.txt"
+    expect_ok "only .gitkeep: make ip KIND=$k CATEGORY=$c" mk_in "$WSK" ip NAME="$n" CATEGORY="$c" KIND="$k"
+    dry_adds "$WSK" >"$TMP/m5_k1.txt"
+    expect_eq "git add -A (dry run): make ip KIND=$k adds its two .gitkeep files and src/fw/<ip> (A5)" \
+        "$(lines "src/fw/$n/.gitkeep" "src/hdl/$k/v_src/$c/$n/include/.gitkeep" \
+            "src/hdl/$k/vhd_src/$c/$n/.gitkeep")" \
+        "$(LC_ALL=C comm -13 "$TMP/m5_k0.txt" "$TMP/m5_k1.txt" | grep -v '^ip_projects/')"
+    expect_ignored "make ip KIND=$k: its .gitkeep files are not ignored (A5)" "$WSK" no \
+        "src/hdl/$k/v_src/$c/$n/include/.gitkeep" "src/hdl/$k/vhd_src/$c/$n/.gitkeep"
+done
+
 # A failure after the project is installed leaves nothing behind
 # (CR-003): a regular file where the workspace source directory
 # of the project must be made.
@@ -669,6 +990,7 @@ fail_clean() {
     m5_ws "$d" yes
     mkdir -p "$d/projects"
     rm -rf "${d:?}/$f"
+    mkdir -p "$(dirname "$d/$f")"
     echo "dummy fixture text" > "$d/$f"
     pb="$(tree_checksum "$d/ip_projects"; tree_checksum "$d/projects")"
     sb="$(tree_checksum "$d/src")"
@@ -679,8 +1001,21 @@ fail_clean() {
     expect_eq "$label: no stage directory left" "" \
         "$(find "$d/ip_projects" "$d/projects" "$d/src" -name '.*' ! -name .gitkeep)"
 }
-fail_clean "src/fw a regular file (make ip)" "$TMP/ws_fwfile" src/fw ip NAME=t_fw
-fail_clean "src/hdl/private a regular file (make ip)" "$TMP/ws_pvfile" src/hdl/private ip NAME=t_pv
+fail_clean "src/fw a regular file (make ip)" "$TMP/ws_fwfile" src/fw ip NAME=t_fw CATEGORY=cpu
+fail_clean "src/hdl/private a regular file (make ip)" "$TMP/ws_pvfile" src/hdl/private ip NAME=t_pv CATEGORY=cpu
+# A2: the language directories and the category level of the new
+# layout. Whichever of v_src/ and vhd_src/ the run makes first, one
+# of the two rows fails after the other tree was made.
+fail_clean "src/hdl/private/v_src a regular file (make ip, A2)" "$TMP/ws_vfile" src/hdl/private/v_src \
+    ip NAME=t_vf CATEGORY=bus
+fail_clean "src/hdl/private/vhd_src a regular file (make ip, A2)" "$TMP/ws_hfile" src/hdl/private/vhd_src \
+    ip NAME=t_hf CATEGORY=bus
+fail_clean "src/hdl/private/vhd_src/<category> a regular file (make ip, A2)" "$TMP/ws_cfile" \
+    src/hdl/private/vhd_src/mem ip NAME=t_cf CATEGORY=mem
+fail_clean "src/hdl/ai a regular file (make ip KIND=ai, A2)" "$TMP/ws_aifile" src/hdl/ai \
+    ip NAME=t_ai CATEGORY=cpu KIND=ai
+fail_clean "src/hdl/import/vhd_src a regular file (make ip KIND=import, A2)" "$TMP/ws_ihfile" \
+    src/hdl/import/vhd_src ip NAME=t_ih CATEGORY=peripheral KIND=import
 fail_clean "src/app a regular file (make project)" "$TMP/ws_appfile" src/app \
     project NAME=t_ap BOARD=zedboard
 
@@ -688,9 +1023,10 @@ fail_clean "src/app a regular file (make project)" "$TMP/ws_appfile" src/app \
 # run removes only what it wrote: a directory that meanwhile got
 # another file stays (with its parents), with a warning; the other
 # directories it made are removed. A mkdir shim lets the first
-# source directory of the second kind (src/hdl/private/<ip> or
-# src/fw/<ip>) fail, after dropping a file into the directory last
-# made of the first kind (as a concurrent run would).
+# source directory of the second kind (the HDL directories
+# src/hdl/private/{v_src,vhd_src}/cpu/<ip>, or src/fw/<ip>) fail,
+# after dropping a file into the directory last made of the first
+# kind (as a concurrent run would).
 WSR="$TMP/ws_sr10"
 m5_ws "$WSR" yes
 mkdir -p "$WSR/projects" "$TMP/shim_mkdir"
@@ -699,7 +1035,8 @@ cat >"$TMP/shim_mkdir/mkdir" <<EOF
 #!/bin/sh
 for a in "\$@"; do last="\$a"; done
 case "\$last" in
-    *src/hdl/private/t_sr|*src/hdl/private/t_sr/*) kind=hdl ;;
+    *src/hdl/private/v_src/cpu/t_sr|*src/hdl/private/v_src/cpu/t_sr/*) kind=hdl ;;
+    *src/hdl/private/vhd_src/cpu/t_sr|*src/hdl/private/vhd_src/cpu/t_sr/*) kind=hdl ;;
     *src/fw/t_sr|*src/fw/t_sr/*) kind=fw ;;
     *) exec "$REAL_MKDIR" "\$@" ;;
 esac
@@ -720,7 +1057,7 @@ chmod +x "$TMP/shim_mkdir/mkdir"
 PB10="$(tree_checksum "$WSR/ip_projects"; tree_checksum "$WSR/projects")"
 expect_fail "make ip fails when a source directory cannot be made (SR2-010)" \
     "Cannot create source directory" env PATH="$TMP/shim_mkdir:$PATH" \
-    make -C "$WSR" --no-print-directory ip NAME=t_sr
+    make -C "$WSR" --no-print-directory ip NAME=t_sr CATEGORY=cpu
 cp "$OUT" "$TMP/sr10_out.txt"
 expect_ok "fixture: the shim dropped a file into a directory of the run" test -s "$TMP/sr10_drop"
 SR10_DROP="$(cat "$TMP/sr10_drop" 2>/dev/null)"
@@ -846,7 +1183,7 @@ else
 fi
 mk_skeleton "$WSC"
 write_env "$WSC"
-expect_ok "clean copy: make ip" make -C "$WSC" --no-print-directory ip NAME=t_ip
+expect_ok "clean copy: make ip" make -C "$WSC" --no-print-directory ip NAME=t_ip CATEGORY=peripheral
 expect_eq "clean copy: ip file list matches its template" \
     "$(expected_list ip_project "$WSC")" "$(file_list "$WSC/ip_projects/t_ip")"
 
@@ -903,8 +1240,13 @@ tg clone -q "$WST" "$WTC"
 mkdir -p "$WTC/local"
 write_env "$WTC"
 expect_eq "clean clone: no src/hdl/private/ (R1)" "" "$(ls -d "$WTC/src/hdl/private" 2>/dev/null)"
-# Ignored directories and files of the full checkout only.
+# Ignored directories and files of the full checkout only: also the
+# new layout of src/hdl/private/, the earlier layout below import/
+# and ai/, and files directly below a kind (A5).
 for f in src/hdl/private/x/v_src/x.sv src/hdl/private/x/v_src/include/x.svh \
+    src/hdl/private/v_src/cpu/x/x.sv src/hdl/private/v_src/common/include/x.svh \
+    src/hdl/private/vhd_src/mem/x/x.vhd src/hdl/import/old/v_src/o.sv src/hdl/ai/old/vhd_src/o.vhd \
+    src/hdl/import/o.sv src/hdl/ai/o.v \
     ip_projects/rtl_common/hdl/y.sv ip_projects/old_ip/src/hdl/z.sv \
     ip_projects/old_ip/vivado/build/2023_1/xc7z020clg484-1/old_ip.xpr \
     projects/t_gone/vivado/build/2023_1/zedboard/t_gone.xpr local/logs/vivado/v.log \
@@ -924,16 +1266,17 @@ expect_ok "make tree in the clean clone" mk_in "$WTC" tree
 expect_eq "make tree: TREE.md equals the clean clone (CR-008)" \
     "$(cat "$WTC/TREE.md")" "$(cat "$WST/TREE.md")"
 expect_eq "make tree: no ignored-only directory named" "" \
-    "$(grep -E '── (empty_dir|old_ip|rtl_common|t_gone|x)$' "$WST/TREE.md")"
+    "$(grep -E '── (empty_dir|old_ip|old|rtl_common|t_gone|x|o\.sv|o\.v)$' "$WST/TREE.md")"
 expect_eq "make tree: src/hdl/private/ not named (R1)" "" "$(grep -E '── private$' "$WST/TREE.md")"
 
-expect_ok "make ip with ignored template directories present" mk_in "$WST" ip NAME=t_tr
-expect_ok "make ip in the clean clone" mk_in "$WTC" ip NAME=t_tr
+expect_ok "make ip with ignored template directories present" mk_in "$WST" ip NAME=t_tr CATEGORY=cpu
+expect_ok "make ip in the clean clone" mk_in "$WTC" ip NAME=t_tr CATEGORY=cpu
 # R3: in the clean clone (no src/hdl/private/) make ip creates
-# src/hdl/private/<ip>/, git status shows nothing below it, and
-# make tree does not name it.
-expect_eq "clean clone: make ip creates src/hdl/private/<ip>/v_src/include/ and vhd_src/ (R3)" "yes yes" \
-    "$(is_dir "$WTC/src/hdl/private/t_tr/v_src/include") $(is_dir "$WTC/src/hdl/private/t_tr/vhd_src")"
+# src/hdl/private/{v_src,vhd_src}/<category>/<ip>/, git status shows
+# nothing below it, and make tree does not name it.
+expect_eq "clean clone: make ip creates src/hdl/private/{v_src/cpu/<ip>/include,vhd_src/cpu/<ip>}/ (R3, A2)" \
+    "yes yes" \
+    "$(is_dir "$WTC/src/hdl/private/v_src/cpu/t_tr/include") $(is_dir "$WTC/src/hdl/private/vhd_src/cpu/t_tr")"
 expect_eq "clean clone: git status after make ip lists nothing below src/hdl/private/ (R3)" "" \
     "$(tg -C "$WTC" status --short --untracked-files=all | grep -F 'src/hdl/private')"
 expect_ok "clean clone: make tree after make ip (R3)" mk_in "$WTC" tree
@@ -1024,20 +1367,208 @@ for p in ip_projects/obj_dir projects/verilator_out ip_projects/verilator_out pr
 done
 IGB="$(tree_checksum "$WSI/ip_projects"; tree_checksum "$WSI/projects")"
 SRCB="$(tree_checksum "$WSI/src")"
-expect_fail "make ip NAME=obj_dir refused (CR2-004)" "$IGN_MSG" mk_in "$WSI" ip NAME=obj_dir
+expect_fail "make ip NAME=obj_dir refused (CR2-004)" "$IGN_MSG" mk_in "$WSI" ip NAME=obj_dir CATEGORY=cpu
 expect_fail "make project NAME=verilator_out refused (CR2-004)" "$IGN_MSG" \
     mk_in "$WSI" project NAME=verilator_out BOARD=zedboard
-expect_fail "make ip NAME=verilator_out refused (CR2-004)" "$IGN_MSG" mk_in "$WSI" ip NAME=verilator_out
+expect_fail "make ip NAME=verilator_out refused (CR2-004)" "$IGN_MSG" mk_in "$WSI" ip NAME=verilator_out CATEGORY=cpu
 expect_fail "make project NAME=obj_dir refused (CR2-004)" "$IGN_MSG" \
     mk_in "$WSI" project NAME=obj_dir BOARD=zedboard
 expect_eq "ignored project names: ip_projects/ and projects/ unchanged" "$IGB" \
     "$(tree_checksum "$WSI/ip_projects"; tree_checksum "$WSI/projects")"
 expect_eq "ignored project names: workspace src unchanged" "$SRCB" "$(tree_checksum "$WSI/src")"
-expect_ok "ordinary IP name accepted in the git workspace" mk_in "$WSI" ip NAME=t_ok
+expect_ok "ordinary IP name accepted in the git workspace" mk_in "$WSI" ip NAME=t_ok CATEGORY=cpu
 expect_file "ordinary IP name: project created" "$WSI/ip_projects/t_ok/Makefile"
 expect_ok "ordinary project name accepted in the git workspace" \
     mk_in "$WSI" project NAME=t_oks BOARD=zedboard
 expect_file "ordinary project name: project created" "$WSI/projects/t_oks/Makefile"
+
+# ============================================================
+# Category List (one place, B2)
+# ============================================================
+# make ip reads the categories from common/scripts/
+# hdl_categories.txt (one name per line). Only the copy in a
+# temporary workspace is changed.
+
+WSCAT="$TMP/ws_cat"
+m5_ws "$WSCAT" yes
+CATF="$WSCAT/common/scripts/hdl_categories.txt"
+cp "$CATF" "$TMP/cats.orig" 2>/dev/null || : > "$TMP/cats.orig"
+expect_eq "category list: hdl_categories.txt holds exactly cpu, bus, peripheral, mem (B2)" \
+    "$(lines bus cpu mem peripheral)" "$(grep -v '^[[:space:]]*$' "$TMP/cats.orig" | LC_ALL=C sort)"
+expect_eq "category list: a non-empty file with one lower-case name per line (B2)" "non-empty:" \
+    "$([[ -s "$CATF" ]] && echo non-empty):$(grep -vE '^[a-z]+$' "$TMP/cats.orig")"
+SRCB="$(tree_checksum "$WSCAT/src")"
+expect_cat_refused "category list: dsp refused while not in the list" \
+    mk_in "$WSCAT" ip NAME=t_dsp CATEGORY=dsp
+expect_eq "category list: refused dsp created nothing" "$SRCB" "$(tree_checksum "$WSCAT/src")"
+{ grep . "$TMP/cats.orig"; echo dsp; } > "$CATF"
+expect_listed_refusal "category list: the refusal shows the list of the file, dsp included (B2)" \
+    "CATEGORY cpu bus peripheral mem dsp" mk_in "$WSCAT" ip NAME=t_x CATEGORY=xyz
+expect_ok "category list: dsp added to the list, make ip accepts it (one place, B2)" \
+    mk_in "$WSCAT" ip NAME=t_dsp CATEGORY=dsp
+expect_eq "category list: CATEGORY=dsp creates v_src/dsp/<ip>/include and vhd_src/dsp/<ip> (B2)" "yes yes" \
+    "$(is_dir "$WSCAT/src/hdl/private/v_src/dsp/t_dsp/include") $(is_dir "$WSCAT/src/hdl/private/vhd_src/dsp/t_dsp")"
+check_hdl_vars "category list: CATEGORY=dsp" "$WSCAT/ip_projects/t_dsp/Makefile" t_dsp private dsp
+grep -vx 'mem' "$TMP/cats.orig" > "$CATF"
+SRCB="$(tree_checksum "$WSCAT/src")"
+expect_cat_refused "category list: mem removed from the list, make ip refuses it (one place, B2)" \
+    mk_in "$WSCAT" ip NAME=t_mem CATEGORY=mem
+expect_eq "category list: refused mem created no project" "" "$(ls -d "$WSCAT/ip_projects/t_mem" 2>/dev/null)"
+expect_eq "category list: refused mem created nothing below src/" "$SRCB" "$(tree_checksum "$WSCAT/src")"
+cp "$TMP/cats.orig" "$CATF"
+
+# D6: a list that is missing, unreadable, or holds no name stops
+# make ip with a non-zero exit and a message naming the file; make
+# ip creates nothing. Blank lines are ignored.
+IPB="$(tree_checksum "$WSCAT/ip_projects")"
+SRCB="$(tree_checksum "$WSCAT/src")"
+# d6_refused <name>: make ip CATEGORY=cpu is refused with the list
+# file named, and nothing is created.
+d6_refused() {
+    expect_fail "$1: make ip refused, message names the file (D6)" 'hdl_categories\.txt' \
+        mk_in "$WSCAT" ip NAME=t_d6 CATEGORY=cpu
+    expect_eq "$1: no 'Unknown CATEGORY', 'Allowed categories', or 'CATEGORY is required' after the list refusal (D6, CR-B-103)" "" \
+        "$(grep -E 'Unknown CATEGORY|Allowed categories|CATEGORY is required' "$OUT")"
+    expect_eq "$1: no project created (D6)" "" "$(ls -d "$WSCAT/ip_projects/t_d6" 2>/dev/null)"
+    expect_eq "$1: ip_projects/ unchanged (D6)" "$IPB" "$(tree_checksum "$WSCAT/ip_projects")"
+    expect_eq "$1: src/ unchanged (D6)" "$SRCB" "$(tree_checksum "$WSCAT/src")"
+}
+rm -f "$CATF"
+d6_refused "category list missing"
+cp "$TMP/cats.orig" "$CATF"
+chmod 000 "$CATF"
+if [[ -r "$CATF" ]]; then
+    echo "[NOT TESTED] category list unreadable (D6): the file stays readable for this user."
+else
+    d6_refused "category list unreadable"
+fi
+chmod 644 "$CATF"
+: > "$CATF"
+d6_refused "category list empty file"
+printf '\n\n\n' > "$CATF"
+d6_refused "category list with blank lines only"
+printf '  \n\t\n \t \n' > "$CATF"
+d6_refused "category list with white-space-only lines"
+# Blank lines among the names are ignored.
+# shellcheck disable=SC2046
+printf '\n%s\n\n%s\n\n\n%s\n%s\n\n' $(grep . "$TMP/cats.orig") > "$CATF"
+expect_listed_refusal "category list with blank lines: the refusal lists the four names (D6)" \
+    "CATEGORY cpu bus peripheral mem" mk_in "$WSCAT" ip NAME=t_x CATEGORY=xyz
+expect_ok "category list with blank lines: make ip CATEGORY=mem accepted (D6)" \
+    mk_in "$WSCAT" ip NAME=t_blank CATEGORY=mem
+expect_eq "category list with blank lines: v_src/mem/<ip>/include and vhd_src/mem/<ip> created (D6)" "yes yes" \
+    "$(is_dir "$WSCAT/src/hdl/private/v_src/mem/t_blank/include") $(is_dir "$WSCAT/src/hdl/private/vhd_src/mem/t_blank")"
+cp "$TMP/cats.orig" "$CATF"
+
+# D9: refused lists. d9_list <file> <case> writes the list file for
+# one case; the four valid names come first, the bad line last.
+# Every bad line holds the marker qzxv (any letter case), which must
+# never appear in the output; a reserved name must not appear quoted.
+D9_CASES="link dir cr upper pct star slash space common private import ai src hdl v_src vhd_src include
+enc instance rtl_common"
+d9_list() {
+    local f="$1"
+    rm -rf "$f"
+    case "$2" in
+        link) printf '%s\n' cpu bus peripheral mem qzxv_link >"$TMP/d9_target"
+              ln -s "$TMP/d9_target" "$f" ;;
+        dir) mkdir "$f"; printf '%s\n' cpu bus peripheral mem >"$f/x" ;;
+        cr) printf '%s\n' cpu bus peripheral mem >"$f"; printf 'qzxv_cr\r\n' >>"$f" ;;
+        upper) printf '%s\n' cpu bus peripheral mem QZXV_UP >"$f" ;;
+        pct) printf '%s\n' cpu bus peripheral mem 'qzxv%pct' >"$f" ;;
+        star) printf '%s\n' cpu bus peripheral mem 'qzxv*star' >"$f" ;;
+        slash) printf '%s\n' cpu bus peripheral mem 'qzxv/slash' >"$f" ;;
+        space) printf '%s\n' cpu bus peripheral mem 'qzxv space' >"$f" ;;
+        *) printf '%s\n' cpu bus peripheral mem "$2" >"$f" ;;
+    esac
+}
+# d9_problems <output file> <exit status> <case>: the D9 problems of
+# one refused run, none when the output is empty.
+d9_problems() {
+    [[ "$2" != 0 ]] || echo "exit 0"
+    grep -qF 'hdl_categories.txt' "$1" || echo "list file not named"
+    if grep -qi 'qzxv' "$1"; then echo "content of the list printed"; fi
+    if grep -qF "'$3'" "$1"; then echo "reserved name '$3' printed"; fi
+}
+# Each case through make ip CATEGORY=cpu: a non-zero exit, the list
+# file named, nothing created, no content of the list.
+D9N=0
+for c in $D9_CASES; do
+    D9N=$((D9N+1))
+    d9_list "$CATF" "$c"
+    IPB="$(tree_checksum "$WSCAT/ip_projects")"
+    SRCB="$(tree_checksum "$WSCAT/src")"
+    RC=0
+    mk_in "$WSCAT" ip NAME="t_d9_$D9N" CATEGORY=cpu >"$TMP/d9_ip.txt" 2>&1 || RC=$?
+    D9P="$(d9_problems "$TMP/d9_ip.txt" "$RC" "$c")"
+    if grep -qE 'Unknown CATEGORY|Allowed categories|CATEGORY is required' "$TMP/d9_ip.txt"; then
+        D9P="$D9P generator-category-refusal"
+    fi
+    [[ "$(tree_checksum "$WSCAT/ip_projects")" == "$IPB" ]] || D9P="$D9P ip_projects-changed"
+    [[ "$(tree_checksum "$WSCAT/src")" == "$SRCB" ]] || D9P="$D9P src-changed"
+    { echo "problems: $D9P"; cat "$TMP/d9_ip.txt"; } >"$OUT"
+    if [[ -z "$D9P" ]]; then
+        report ok "category list refused ($c): make ip fails closed, file named, nothing created, no content, no CATEGORY refusal (D9)"
+    else
+        report fail "category list refused ($c): make ip fails closed, file named, nothing created, no content, no CATEGORY refusal (D9)"
+    fi
+done
+rm -rf "$CATF"
+cp "$TMP/cats.orig" "$CATF"
+
+# D9: the one reader, common/scripts/hdl_categories.sh (no
+# arguments): the validated names on stdout, one per line, in file
+# order; a refused list: nothing on stdout, a non-zero exit, a
+# message naming the file and never the content of a line.
+RDR="$WSCAT/common/scripts/hdl_categories.sh"
+# rdr_run: run the reader from another directory; RC, $TMP/r_out, $TMP/r_err.
+rdr_run() { RC=0; (cd "$TMP" && "$RDR") >"$TMP/r_out" 2>"$TMP/r_err" || RC=$?; }
+rdr_run
+expect_eq "reader: the list prints exactly its names in file order, exit 0 (D9)" \
+    "0:$(grep . "$TMP/cats.orig")" "$RC:$(cat "$TMP/r_out")"
+expect_eq "reader: the list prints cpu, bus, peripheral, mem (B2, D9)" "$(lines cpu bus peripheral mem)" \
+    "$(cat "$TMP/r_out")"
+# shellcheck disable=SC2046
+printf '\n%s\n\n  \n%s\n\t\n%s\n%s\n\n' $(grep . "$TMP/cats.orig") > "$CATF"
+rdr_run
+expect_eq "reader: blank and white-space-only lines ignored (D6, D9)" \
+    "0:$(grep . "$TMP/cats.orig")" "$RC:$(cat "$TMP/r_out")"
+printf '%s\n' zeta alpha m_2 > "$CATF"
+rdr_run
+expect_eq "reader: names printed in file order, not sorted (D9)" "0:$(lines zeta alpha m_2)" \
+    "$RC:$(cat "$TMP/r_out")"
+printf 'cpu\nbus\nperipheral\nmem' > "$CATF"
+rdr_run
+expect_eq "reader: a last line without a final newline is read, the four names printed (CR-B-104)" \
+    "0:$(lines cpu bus peripheral mem)" "$RC:$(cat "$TMP/r_out")"
+cp "$TMP/cats.orig" "$CATF"
+for c in missing unreadable empty blank $D9_CASES; do
+    case "$c" in
+        missing) rm -f "$CATF" ;;
+        unreadable) cp "$TMP/cats.orig" "$CATF"; chmod 000 "$CATF"
+            if [[ -r "$CATF" ]]; then
+                chmod 644 "$CATF"
+                echo "[NOT TESTED] reader with an unreadable list: the file stays readable for this user."
+                continue
+            fi ;;
+        empty) : >"$CATF" ;;
+        blank) printf '\n  \n\t\n\n' >"$CATF" ;;
+        *) d9_list "$CATF" "$c" ;;
+    esac
+    rdr_run
+    [[ "$c" != unreadable ]] || chmod 644 "$CATF"
+    cat "$TMP/r_out" "$TMP/r_err" >"$TMP/r_all"
+    D9P="$(d9_problems "$TMP/r_all" "$RC" "$c")"
+    [[ ! -s "$TMP/r_out" ]] || D9P="$D9P stdout-not-empty"
+    { echo "problems: $D9P"; echo "--- stdout"; cat "$TMP/r_out"; echo "--- stderr"; cat "$TMP/r_err"; } >"$OUT"
+    if [[ -z "$D9P" ]]; then
+        report ok "reader: list refused ($c): non-zero exit, nothing on stdout, file named, no content (D9)"
+    else
+        report fail "reader: list refused ($c): non-zero exit, nothing on stdout, file named, no content (D9)"
+    fi
+    rm -rf "$CATF"
+    cp "$TMP/cats.orig" "$CATF"
+done
 
 # ============================================================
 # Summary

@@ -12,7 +12,7 @@ SCRIPT_DIR := $(COMMON_DIR)/scripts
 LOCAL_DIR  := $(RTL_ROOT)/local
 ENV_FILE   := $(LOCAL_DIR)/env.sh
 
-export NAME BOARD PART MSG FORCE
+export NAME BOARD PART CATEGORY KIND MSG FORCE
 
 # ============================================================
 # Git Environment Isolation
@@ -62,10 +62,14 @@ help:
 	@echo " make project NAME=<name> BOARD=<board>"
 	@echo "                          : Create FPGA system project projects/<name>/"
 	@echo "                            and src/app/<name>/"
-	@echo " make ip NAME=<name> [PART=<fpga_part>]"
-	@echo "                          : Create IP project ip_projects/<name>/ and"
-	@echo "                            src/hdl/private/<name>/, src/fw/<name>/"
-	@echo "                            (default part: xc7z020clg484-1)"
+	@echo " make ip NAME=<name> CATEGORY=<category> [KIND=<kind>] [PART=<fpga_part>]"
+	@echo "                          : Create IP project ip_projects/<name>/,"
+	@echo "                            src/hdl/<kind>/v_src/<category>/<name>/,"
+	@echo "                            src/hdl/<kind>/vhd_src/<category>/<name>/,"
+	@echo "                            and src/fw/<name>/"
+	@echo "                            (categories: common/scripts/hdl_categories.txt;"
+	@echo "                            kinds: private (default), import, ai;"
+	@echo "                            default part: xc7z020clg484-1)"
 	@echo " make rtl-header MODULE=<name> FILE=<path> [CLOCK=\"..\"]"
 	@echo "                          : Print RTL file header to stdout (no file written)"
 	@echo " make test-generator      : Run project generator regression test"
@@ -110,8 +114,16 @@ help:
 project:
 	@"$(SCRIPT_DIR)/create_project.sh" project "$$NAME" "$$BOARD"
 
+# CATEGORY and KIND come from the command line only (also through
+# the MAKEFLAGS of a calling make): a value from the environment,
+# for example a leftover export, stops make ip before the generator
+# runs. Limit: make counts a definition in MAKEFLAGS or GNUMAKEFLAGS
+# from the environment as command line, and one in a makefile named
+# by MAKEFILES as a file; those pass.
 ip:
-	@"$(SCRIPT_DIR)/create_project.sh" ip "$$NAME" "$$PART"
+	@$(if $(filter environment,$(firstword $(origin CATEGORY))),$(error CATEGORY comes from the environment: make ip takes CATEGORY and KIND from its command line only; unset CATEGORY in the shell or give CATEGORY=<category> on the make command line))
+	@$(if $(filter environment,$(firstword $(origin KIND))),$(error KIND comes from the environment: make ip takes CATEGORY and KIND from its command line only; unset KIND in the shell or give KIND=<kind> on the make command line))
+	@"$(SCRIPT_DIR)/create_project.sh" ip "$$NAME" "$$PART" "$$CATEGORY" "$$KIND"
 
 test-generator:
 	@"$(SCRIPT_DIR)/test_create_project.sh"

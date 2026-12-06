@@ -37,7 +37,7 @@ TMP="$(cd -P "$TMP" && pwd -P)" || exit 1
 
 # Isolate the test from the caller's environment and from a
 # parent make (a sub-make prints directory messages).
-unset MODULE FILE CLOCK RTL_ENGINEER MAKELEVEL MAKEFLAGS MFLAGS MAKEOVERRIDES
+unset MODULE FILE CLOCK RTL_ENGINEER MAKELEVEL MAKEFLAGS MFLAGS MAKEOVERRIDES GNUMAKEFLAGS MAKEFILES
 
 WS="$TMP/ws"
 TOOL="$WS/common/scripts/rtl_header.sh"
@@ -226,7 +226,9 @@ mkdir -p "$WS/local" "$PRV" "$IPD" "$PJD" "$WS/projects/p 2/src/hdl" \
          "$WS/ip_projects/demo ip/src" "$WS/src/hdl/private/demo ip/v_src" \
          "$WS/src/hdl/private2/x" "$WS/src/hdl/Private/demo_ip/v_src" \
          "$WS/src/hdl/import/demo_ip/v_src" "$WS/src/hdl/ai/demo_ip/v_src/include" \
-         "$WS/src/tb/common/sv" "$WS/ip_projects/demo_ip/src/tb" "$VPD"
+         "$WS/src/tb/common/sv" "$WS/ip_projects/demo_ip/src/tb" "$VPD" \
+         "$WS/src/hdl/private/v_src/cpu/demo_ip/include" "$WS/src/hdl/private/v_src/common/include" \
+         "$WS/src/hdl/ai/v_src/mem/demo_ip/include" "$WS/src/hdl/import/v_src/bus/demo_ip"
 chmod 700 "$WS/local"
 write_env "$NAME_VALUE"
 
@@ -351,6 +353,20 @@ expect_block "src/hdl/import path prints <engineer>" foo "$PH" "$DEF_CLOCK" \
     "$TOOL" foo "$WS/src/hdl/import/demo_ip/v_src/foo.sv"
 expect_block "src/hdl/ai path prints <engineer>" foo "$PH" "$DEF_CLOCK" \
     "$TOOL" foo "$WS/src/hdl/ai/demo_ip/v_src/include/foo.svh"
+# Change B layout src/hdl/<kind>/<lang>/<category>/<ip>/ (one level
+# deeper): the rule is "below src/hdl/private/", whatever the depth.
+expect_block "src/hdl/private/v_src/<category>/<ip> path prints the name (B1)" foo "$NAME_VALUE" "$DEF_CLOCK" \
+    "$TOOL" foo "$WS/src/hdl/private/v_src/cpu/demo_ip/foo.sv"
+expect_block "src/hdl/private/v_src/<category>/<ip>/include path prints the name (B1)" foo "$NAME_VALUE" "$DEF_CLOCK" \
+    "$TOOL" foo "$WS/src/hdl/private/v_src/cpu/demo_ip/include/foo.svh"
+expect_block "src/hdl/private/v_src/common/include path prints the name (B4)" foo "$NAME_VALUE" "$DEF_CLOCK" \
+    "$TOOL" foo "$WS/src/hdl/private/v_src/common/include/foo.svh"
+expect_block "src/hdl/ai/v_src/<category>/<ip> path prints <engineer> (B1)" foo "$PH" "$DEF_CLOCK" \
+    "$TOOL" foo "$WS/src/hdl/ai/v_src/mem/demo_ip/foo.sv"
+expect_block "src/hdl/ai/v_src/<category>/<ip>/include path prints <engineer> (B1)" foo "$PH" "$DEF_CLOCK" \
+    "$TOOL" foo "$WS/src/hdl/ai/v_src/mem/demo_ip/include/foo.svh"
+expect_block "src/hdl/import/v_src/<category>/<ip> path prints <engineer> (B1)" foo "$PH" "$DEF_CLOCK" \
+    "$TOOL" foo "$WS/src/hdl/import/v_src/bus/demo_ip/foo.sv"
 expect_block "src/tb/common path prints <engineer>" foo "$PH" "$DEF_CLOCK" \
     "$TOOL" foo "$WS/src/tb/common/sv/foo.sv"
 expect_block "IP testbench below ip_projects prints <engineer>" foo "$PH" "$DEF_CLOCK" \
@@ -502,6 +518,10 @@ expect_block "make rtl-header empty CLOCK" foo "$PH" "$DEF_CLOCK" \
     mk rtl-header MODULE=foo FILE="$PJD/foo.sv" CLOCK=
 expect_block "make rtl-header from the root, relative FILE (no extra lines)" foo "$NAME_VALUE" "$DEF_CLOCK" \
     in_dir "$WS" make rtl-header MODULE=foo FILE=src/hdl/private/demo_ip/v_src/foo.sv
+expect_block "make rtl-header from the root, src/hdl/private/v_src/<category>/<ip> FILE (B1)" foo "$NAME_VALUE" "$DEF_CLOCK" \
+    in_dir "$WS" make rtl-header MODULE=foo FILE=src/hdl/private/v_src/cpu/demo_ip/foo.sv
+expect_block "make rtl-header from the root, src/hdl/ai/v_src/<category>/<ip> FILE (B1)" foo "$PH" "$DEF_CLOCK" \
+    in_dir "$WS" make rtl-header MODULE=foo FILE=src/hdl/ai/v_src/mem/demo_ip/foo.sv
 expect_block "make rtl-header FILE with a space" foo "$PH" "$DEF_CLOCK" \
     mk rtl-header MODULE=foo FILE="$WS/projects/p 2/src/hdl/foo.sv"
 expect_block "make rtl-header from the root, ip_projects FILE" foo "$PH" "$DEF_CLOCK" \

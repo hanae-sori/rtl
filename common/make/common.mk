@@ -3,7 +3,7 @@
 # ============================================================
 # Included through common/make/ip.mk or common/make/project.mk.
 # The project Makefile defines PROJECT_NAME (IP projects also
-# HDL_TOP and HDL_FILES for make lint).
+# HDL_KIND, HDL_CATEGORY, HDL_TOP and HDL_FILES for make lint).
 # Add shared targets here instead of copying them into projects.
 
 SHELL := /bin/bash
