@@ -14,8 +14,12 @@ set -uo pipefail
 # Compatible with macOS Bash 3.2.
 #
 # Scanned trees and the places where HDL is in place:
-# - workspace src/hdl: <kind>/<name>/v_src/** and
-#   <kind>/<name>/vhd_src/**, kind private, import, or ai;
+# - workspace src/hdl: <kind>/v_src/<category>/<ip_name>/**,
+#   <kind>/vhd_src/<category>/<ip_name>/**, and the shared code
+#   private/v_src/common/** and private/vhd_src/common/** (D8:
+#   not below import/ or ai/); kind private, import, or ai;
+#   category one of the names in common/scripts/hdl_categories.txt
+#   (B1, B2, B4, A6);
 # - projects/<project>/src/hdl: enc/v_src/**, enc/vhd_src/**,
 #   instance/v_src/**, instance/vhd_src/**;
 # - ip_projects/<ip>/src/hdl: enc/v_src/**, enc/vhd_src/** only
@@ -41,7 +45,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-unset MAKEFLAGS MAKEOVERRIDES MFLAGS
+unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 
 WS="$TMP/ws"
 CHK="$WS/common/scripts/check_hdl_tree.sh"
@@ -197,27 +201,44 @@ expect_out "earlier skeleton with src/hdl/private/.gitkeep: summary only" "$(sum
 # Correct Tree
 # ============================================================
 
-for d in "$WH/private/t_ip/v_src/include" "$WH/private/t_ip/vhd_src" \
+# The .gitkeep skeleton that make ip creates for each kind (A2).
+for d in "$WH/private/v_src/peripheral/t_ip/include" "$WH/private/vhd_src/peripheral/t_ip" \
+    "$WH/import/v_src/bus/t_ip/include" "$WH/import/vhd_src/bus/t_ip" \
+    "$WH/ai/v_src/cpu/t_ip/include" "$WH/ai/vhd_src/cpu/t_ip" \
     "$PS/instance/v_src" "$PS/instance/vhd_src" "$PI"; do
     mkdir -p "$WS/$d"
     : > "$WS/$d/.gitkeep"
 done
 
-GOOD="$WH/private/t_ip/v_src/p_top.sv
-$WH/private/t_ip/v_src/include/p_defs.svh
-$WH/private/t_ip/v_src/deep/a/b/c/p_deep.v
-$WH/private/t_ip/vhd_src/p_ent.vhd
-$WH/private/t_ip/vhd_src/sub/p_pkg.vhdl
-$WH/private/common/v_src/c_sync.sv
-$WH/private/common/v_src/include/c_defs.svh
-$WH/import/t_ip/v_src/i_mod.v
-$WH/import/t_ip/v_src/include/i_defs.vh
-$WH/import/t_ip/vhd_src/i_ent.vhd
-$WH/ai/t_ip/v_src/a_mod.sv
-$WH/ai/t_ip/v_src/include/a_defs.svh
-$WH/ai/t_ip/vhd_src/a_ent.vhdl
-$WH/ai/t_ip/v_src/sp dir/a b.sv
-$WH/ai/common/v_src/a_c.sv
+# B1, B4, A6: every kind, every category of the list, both
+# language directories, headers in <ip_name>/include/,
+# subdirectories below <ip_name>/ (also one named like a
+# category), and the shared code in private/v_src/common/ and
+# private/vhd_src/common/ at any depth (D8).
+GOOD="$WH/private/v_src/peripheral/t_ip/p_top.sv
+$WH/private/v_src/peripheral/t_ip/include/p_defs.svh
+$WH/private/v_src/peripheral/t_ip/deep/a/b/c/p_deep.v
+$WH/private/vhd_src/peripheral/t_ip/p_ent.vhd
+$WH/private/vhd_src/peripheral/t_ip/sub/p_pkg.vhdl
+$WH/private/v_src/cpu/t_core/k_top.sv
+$WH/private/v_src/bus/t_xbar/include/x_defs.vh
+$WH/private/v_src/mem/t_ram/r_top.v
+$WH/private/v_src/common/c_sync.sv
+$WH/private/v_src/common/include/c_defs.svh
+$WH/private/v_src/common/sub/c_deep.v
+$WH/private/vhd_src/common/c_pkg.vhd
+$WH/import/v_src/bus/t_ip/i_mod.v
+$WH/import/v_src/bus/t_ip/include/i_defs.vh
+$WH/import/vhd_src/bus/t_ip/i_ent.vhd
+$WH/import/v_src/mem/t_mem/m_top.sv
+$WH/import/vhd_src/peripheral/t_uart/u_ent.vhdl
+$WH/ai/v_src/cpu/t_ip/a_mod.sv
+$WH/ai/v_src/cpu/t_ip/include/a_defs.svh
+$WH/ai/vhd_src/mem/t_ip/a_ent.vhdl
+$WH/ai/v_src/cpu/t_ip/sp dir/a b.sv
+$WH/ai/v_src/cpu/t_ip/other/x.sv
+$WH/ai/v_src/cpu/t_ip/bus/y.sv
+$WH/private/vhd_src/common/sub/c_deep.vhdl
 $PS/enc/v_src/t_top_wrapper.v
 $PS/enc/v_src/e_top.sv
 $PS/enc/v_src/include/e_defs.svh
@@ -237,6 +258,9 @@ IGNORED="$WH/private/t_ip/README.md
 $WH/private/t_ip/notes.txt
 $WH/top.sv.bak
 $WH/private/t_ip/v_src/x.sv.orig
+$WH/private/v_src/peripheral/t_ip/x.sv.orig
+$WH/ai/v_src/dsp/t_ip/README.md
+$WH/import/v_src/LICENSE
 $WH/include/defs.svh.orig
 $WH/misc/data.mem
 $WH/xsv
@@ -261,8 +285,8 @@ mkdir -p "$WS/$WH/private/t_ip/dir.sv" "$WS/$PS/dir.v"
 : > "$WS/$PS/dir.v/.gitkeep"
 
 # Unreadable file in place: names only, no error.
-mk_file "$WH/private/t_ip/v_src/p_noread.sv"
-chmod 000 "$WS/$WH/private/t_ip/v_src/p_noread.sv"
+mk_file "$WH/private/v_src/peripheral/t_ip/p_noread.sv"
+chmod 000 "$WS/$WH/private/v_src/peripheral/t_ip/p_noread.sv"
 
 run_chk
 expect_rc "correct tree: exit 0" 0
@@ -277,38 +301,225 @@ expect_rc "make check-hdl-tree on correct tree: exit 0" 0
 expect_line "make check-hdl-tree on correct tree: summary" "$(summary_line 0)"
 
 # ============================================================
+# Category List (one place, B2)
+# ============================================================
+# The categories are read from common/scripts/hdl_categories.txt
+# (one name per line). Only the copy in the temporary workspace
+# is changed.
+
+CATS="$WS/common/scripts/hdl_categories.txt"
+cp "$CATS" "$TMP/cats.orig" 2>/dev/null || : > "$TMP/cats.orig"
+expect_eq "category list: hdl_categories.txt holds exactly cpu, bus, peripheral, mem (B2)" \
+    "$(printf '%s\n' bus cpu mem peripheral)" "$(grep -v '^[[:space:]]*$' "$TMP/cats.orig" | LC_ALL=C sort)"
+
+# A scratch category added to the list is accepted (the check reads
+# the file); without it the same file is listed.
+mk_file "$WH/ai/v_src/dsp/t_ip/d_top.sv"
+run_chk
+expect_out "category list: dsp not in the list, its file listed" \
+    "MISPLACED: $WH/ai/v_src/dsp/t_ip/d_top.sv"$'\n'"$(summary_line 1)"
+{ grep . "$TMP/cats.orig"; echo dsp; } > "$CATS"
+run_chk
+expect_rc "category list: dsp added to the list, exit 0 (one place, B2)" 0
+expect_out "category list: dsp added to the list, summary only (one place, B2)" "$(summary_line 0)"
+# A category removed from the list is refused: every file below it
+# is listed, nothing else (the dsp fixture is removed first).
+rm -f "$WS/$WH/ai/v_src/dsp/t_ip/d_top.sv"
+grep -vx 'mem' "$TMP/cats.orig" > "$CATS"
+run_chk
+MEM_BAD="$(printf '%s\n' "$GOOD" | grep -E "^$WH/[a-z]+/(v_src|vhd_src)/mem/" | LC_ALL=C sort)"
+expect_eq "fixture: the correct tree holds files below mem/ of three kinds" "3" \
+    "$(printf '%s\n' "$MEM_BAD" | grep -c .)"
+expect_rc "category list: mem removed from the list, exit 1 (one place, B2)" 1
+expect_out "category list: mem removed from the list, exactly its files listed (one place, B2)" \
+    "$(printf '%s\n' "$MEM_BAD" | sed 's/^/MISPLACED: /')"$'\n'"$(summary_line "$(printf '%s\n' "$MEM_BAD" | grep -c .)")"
+cp "$TMP/cats.orig" "$CATS"
+run_chk
+expect_out "category list restored: summary only" "$(summary_line 0)"
+
+# D6: a list that is missing, unreadable, or holds no name stops the
+# check with exit 2 and a message naming the file, no MISPLACED line
+# and no summary line (CR-B-103). Blank lines are ignored.
+# refused_problems <output file> <exit status>: the problems of a run
+# that must stop on the list (none: empty output).
+refused_problems() {
+    [[ "$2" == 2 ]] || echo "exit $2, not 2"
+    if grep -q '^MISPLACED:' "$1"; then echo "MISPLACED line printed"; fi
+    if grep -qF '[INFO] HDL tree:' "$1"; then echo "summary line printed"; fi
+}
+# d6_case <name>: the run on the correct tree fails closed.
+d6_case() {
+    local p
+    run_chk
+    p="$(refused_problems "$RUN" "$RC")"
+    grep -qF 'hdl_categories.txt' "$RUN" || p="$p list file not named"
+    msg_run "expected exit 2, the list file named, no MISPLACED line, no summary line" "problems: $p"
+    if [[ -z "$p" ]]; then
+        report ok "category list $1: exit 2, file named, no MISPLACED line, no summary line (D6)"
+    else
+        report fail "category list $1: exit 2, file named, no MISPLACED line, no summary line (D6)"
+    fi
+}
+rm -f "$CATS"
+d6_case missing
+make -C "$WS" --no-print-directory check-hdl-tree >"$RUN" 2>&1; RC=$?
+D6P="$(refused_problems "$RUN" "$RC")"
+grep -qF 'hdl_categories.txt' "$RUN" || D6P="$D6P list file not named"
+msg_run "expected exit 2, the list file named, no MISPLACED line, no summary line" "problems: $D6P"
+if [[ -z "$D6P" ]]; then
+    report ok "make check-hdl-tree, category list missing: exit 2, file named, no MISPLACED line, no summary line (D6)"
+else
+    report fail "make check-hdl-tree, category list missing: exit 2, file named, no MISPLACED line, no summary line (D6)"
+fi
+cp "$TMP/cats.orig" "$CATS"
+chmod 000 "$CATS"
+if [[ -r "$CATS" ]]; then
+    echo "[NOT TESTED] category list unreadable (D6): the file stays readable for this user."
+else
+    d6_case unreadable
+fi
+chmod 644 "$CATS"
+: > "$CATS"
+d6_case "empty file"
+printf '\n\n\n' > "$CATS"
+d6_case "with blank lines only"
+printf '  \n\t\n \t \n' > "$CATS"
+d6_case "with white-space-only lines"
+# shellcheck disable=SC2046
+printf '\n%s\n\n%s\n\n\n%s\n%s\n\n' $(grep . "$TMP/cats.orig") > "$CATS"
+run_chk
+expect_rc "category list with blank lines among the names: exit 0 (D6)" 0
+expect_out "category list with blank lines among the names: summary only (D6)" "$(summary_line 0)"
+cp "$TMP/cats.orig" "$CATS"
+
+# D9: refused lists. d9_list <file> <case> writes the list file for
+# one case; the four valid names come first, the bad line last.
+# Every bad line holds the marker qzxv (any letter case), which must
+# never appear in the output; a reserved name must not appear quoted.
+D9_CASES="link dir cr upper pct star slash space common private import ai src hdl v_src vhd_src include
+enc instance rtl_common"
+d9_list() {
+    local f="$1"
+    rm -rf "$f"
+    case "$2" in
+        link) printf '%s\n' cpu bus peripheral mem qzxv_link >"$TMP/d9_target"
+              ln -s "$TMP/d9_target" "$f" ;;
+        dir) mkdir "$f"; printf '%s\n' cpu bus peripheral mem >"$f/x" ;;
+        cr) printf '%s\n' cpu bus peripheral mem >"$f"; printf 'qzxv_cr\r\n' >>"$f" ;;
+        upper) printf '%s\n' cpu bus peripheral mem QZXV_UP >"$f" ;;
+        pct) printf '%s\n' cpu bus peripheral mem 'qzxv%pct' >"$f" ;;
+        star) printf '%s\n' cpu bus peripheral mem 'qzxv*star' >"$f" ;;
+        slash) printf '%s\n' cpu bus peripheral mem 'qzxv/slash' >"$f" ;;
+        space) printf '%s\n' cpu bus peripheral mem 'qzxv space' >"$f" ;;
+        *) printf '%s\n' cpu bus peripheral mem "$2" >"$f" ;;
+    esac
+}
+# d9_problems <output file> <exit status> <case>: the D9 problems of
+# one refused run, none when the output is empty.
+d9_problems() {
+    [[ "$2" != 0 ]] || echo "exit 0"
+    grep -qF 'hdl_categories.txt' "$1" || echo "list file not named"
+    if grep -qi 'qzxv' "$1"; then echo "content of the list printed"; fi
+    if grep -qF "'$3'" "$1"; then echo "reserved name '$3' printed"; fi
+}
+# Each case through make check-hdl-tree on the correct tree: exit 2,
+# the list file named, no MISPLACED line, no summary line, no content
+# of the list.
+for c in $D9_CASES; do
+    d9_list "$CATS" "$c"
+    make -C "$WS" --no-print-directory check-hdl-tree >"$RUN" 2>&1; RC=$?
+    D9P="$(d9_problems "$RUN" "$RC" "$c") $(refused_problems "$RUN" "$RC")"
+    D9P="${D9P# }"
+    msg_run "problems: $D9P"
+    if [[ -z "$D9P" ]]; then
+        report ok "category list refused ($c): make check-hdl-tree fails closed (exit 2, no MISPLACED or summary line), file named, no content (D9)"
+    else
+        report fail "category list refused ($c): make check-hdl-tree fails closed (exit 2, no MISPLACED or summary line), file named, no content (D9)"
+    fi
+done
+rm -rf "$CATS"
+cp "$TMP/cats.orig" "$CATS"
+run_chk
+expect_out "category list restored after the D9 cases: summary only" "$(summary_line 0)"
+
+# ============================================================
 # Misplaced Files (one at a time)
 # ============================================================
 
 # Workspace src/hdl.
 misplaced_case "workspace: directly below src/hdl" "$WH/top.sv"
 misplaced_case "workspace: directly in a kind" "$WH/private/x.sv"
-misplaced_case "workspace: directly in an IP directory" "$WH/private/t_ip/x.sv"
-misplaced_case "workspace: directly in common" "$WH/private/common/c.sv"
-misplaced_case "workspace: include without v_src" "$WH/private/t_ip/include/x.svh"
-misplaced_case "workspace: other directory in an IP directory" "$WH/ai/t_ip/other/x.sv"
-misplaced_case "workspace: language directory directly in a kind" "$WH/private/v_src/x.sv"
-misplaced_case "workspace: include directly in a kind" "$WH/import/v_src/include/x.svh"
-misplaced_case "workspace: enc is not a workspace kind" "$WH/enc/t_ip/v_src/e.sv"
-misplaced_case "workspace: instance is not a workspace kind" "$WH/instance/t_ip/v_src/n.v"
-misplaced_case "workspace: former kind name review/" "$WH/review/t_ip/v_src/r.sv"
+misplaced_case "workspace: directly in an IP directory of the earlier layout <kind>/<name>/" \
+    "$WH/private/t_ip/x.sv"
+misplaced_case "workspace: directly in <kind>/common/ (no language directory)" "$WH/private/common/c.sv"
+misplaced_case "workspace: include without a language directory" "$WH/private/t_ip/include/x.svh"
+misplaced_case "workspace: other directory in an IP directory of the earlier layout" "$WH/ai/t_ip/other/x.sv"
+# The earlier layout <kind>/<name>/{v_src,vhd_src}/ (before change B)
+# and the earlier place of the shared code (B1, B4, A6).
+misplaced_case "workspace: earlier layout <kind>/<name>/v_src/ (A6)" "$WH/private/t_ip/v_src/p_old.sv"
+misplaced_case "workspace: earlier layout <kind>/<name>/v_src/include/ (A6)" \
+    "$WH/import/t_ip/v_src/include/i_old.vh"
+misplaced_case "workspace: earlier layout <kind>/<name>/vhd_src/ (A6)" "$WH/ai/t_ip/vhd_src/a_old.vhd"
+misplaced_case "workspace: earlier shared place private/common/v_src/ (B4, A6)" \
+    "$WH/private/common/v_src/c_old.sv"
+misplaced_case "workspace: earlier shared place private/common/v_src/include/ (B4, A6)" \
+    "$WH/private/common/v_src/include/c_old.svh"
+# Missing levels below the language directory (A6).
+misplaced_case "workspace: file directly in <kind>/v_src/ (A6)" "$WH/private/v_src/x.sv"
+misplaced_case "workspace: file directly in <kind>/vhd_src/ (A6)" "$WH/ai/vhd_src/x.vhd"
+misplaced_case "workspace: file directly in <kind>/v_src/<category>/ (A6)" "$WH/private/v_src/cpu/x.sv"
+misplaced_case "workspace: file directly in <kind>/vhd_src/<category>/ (A6)" "$WH/import/vhd_src/mem/x.vhd"
+misplaced_case "workspace: header directly in <kind>/v_src/<category>/ (A6)" "$WH/ai/v_src/bus/h.svh"
+misplaced_case "workspace: include at the category position (A6)" "$WH/import/v_src/include/x.svh"
+# Categories outside the list (B2, A6).
+misplaced_case "workspace: unknown category dsp (A6)" "$WH/ai/v_src/dsp/t_ip/x.sv"
+misplaced_case "workspace: unknown category in vhd_src (A6)" "$WH/import/vhd_src/dsp/t_ip/x.vhd"
+misplaced_case "workspace: category in upper case CPU (B2)" "$WH/private/v_src/CPU/t_ip/x.sv"
+misplaced_case "workspace: category in another letter case Bus (B2)" "$WH/ai/v_src/Bus/t_ip/x.sv"
+misplaced_case "workspace: category with a suffix cpux (B2)" "$WH/ai/v_src/cpux/t_ip/x.sv"
+misplaced_case "workspace: category prefix periph (B2)" "$WH/import/v_src/periph/t_ip/x.sv"
+misplaced_case "workspace: Common in another letter case at the category position (B4)" \
+    "$WH/private/v_src/Common/x.sv"
+misplaced_case "workspace: category above the language directory" "$WH/private/cpu/v_src/t_ip/x.sv"
+misplaced_case "workspace: category at the kind position" "$WH/cpu/v_src/t_ip/x.sv"
+misplaced_case "workspace: language directory directly below src/hdl" "$WH/v_src/cpu/t_ip/x.sv"
+misplaced_case "workspace: enc is not a workspace kind" "$WH/enc/v_src/cpu/t_ip/e.sv"
+misplaced_case "workspace: instance is not a workspace kind" "$WH/instance/v_src/cpu/t_ip/n.v"
+misplaced_case "workspace: former kind name review/" "$WH/review/v_src/cpu/t_ip/r.sv"
 misplaced_case "workspace: src/hdl/include" "$WH/include/x.svh"
 misplaced_case "workspace: unnamed directory" "$WH/misc/u.sv"
 misplaced_case "workspace: unnamed directory two levels" "$WH/misc/sub/u.sv"
-misplaced_case "workspace: kind name in upper case" "$WH/Private/t_ip/v_src/k.sv"
-misplaced_case "workspace: language directory in upper case" "$WH/private/t_ip/V_SRC/k.sv"
-misplaced_case "workspace: language directory prefix only (v_src_old)" "$WH/private/t_ip/v_src_old/o.sv"
-misplaced_case "workspace: .vhd below v_src" "$WH/private/t_ip/v_src/w.vhd"
-misplaced_case "workspace: .vhdl below v_src include" "$WH/ai/t_ip/v_src/include/w.vhdl"
-misplaced_case "workspace: .sv below vhd_src" "$WH/private/t_ip/vhd_src/w.sv"
-misplaced_case "workspace: .v below vhd_src" "$WH/import/t_ip/vhd_src/w.v"
-misplaced_case "workspace: .svh below vhd_src" "$WH/import/t_ip/vhd_src/include/h.svh"
+misplaced_case "workspace: kind name in upper case" "$WH/Private/v_src/cpu/t_ip/k.sv"
+misplaced_case "workspace: language directory in upper case" "$WH/private/V_SRC/cpu/t_ip/k.sv"
+misplaced_case "workspace: language directory prefix only (v_src_old)" "$WH/private/v_src_old/cpu/t_ip/o.sv"
+misplaced_case "workspace: .vhd below v_src" "$WH/private/v_src/peripheral/t_ip/w.vhd"
+misplaced_case "workspace: .vhdl below v_src include" "$WH/ai/v_src/cpu/t_ip/include/w.vhdl"
+misplaced_case "workspace: .sv below vhd_src" "$WH/private/vhd_src/peripheral/t_ip/w.sv"
+misplaced_case "workspace: .v below vhd_src" "$WH/import/vhd_src/bus/t_ip/w.v"
+misplaced_case "workspace: .svh below vhd_src" "$WH/import/vhd_src/bus/t_ip/include/h.svh"
+misplaced_case "workspace: .vhd below v_src/common (A6)" "$WH/private/v_src/common/w.vhd"
+misplaced_case "workspace: .sv below vhd_src/common (A6)" "$WH/private/vhd_src/common/w.sv"
+# D8 (revises D4): common/ at the category position is in place only
+# below private/; below import/ and ai/ every HDL file in common/ is
+# listed, in either language (the D4 rows that accepted them are
+# replaced by these).
+misplaced_case "workspace: ai/v_src/common/ is not a place (D8)" "$WH/ai/v_src/common/a_c.sv"
+misplaced_case "workspace: ai/vhd_src/common/sub/ is not a place (D8)" "$WH/ai/vhd_src/common/sub/a_c_pkg.vhdl"
+misplaced_case "workspace: import/v_src/common/ is not a place (D8)" "$WH/import/v_src/common/i_c.v"
+misplaced_case "workspace: import/v_src/common/include/ is not a place (D8)" "$WH/import/v_src/common/include/i_c.svh"
+misplaced_case "workspace: import/vhd_src/common/ is not a place (D8)" "$WH/import/vhd_src/common/i_c_pkg.vhd"
+misplaced_case "workspace: .vhd below import/v_src/common (D8)" "$WH/import/v_src/common/w.vhd"
+misplaced_case "workspace: .svh below import/vhd_src/common/include (D8)" "$WH/import/vhd_src/common/include/w.svh"
+misplaced_case "workspace: .sv below ai/vhd_src/common/sub (D8)" "$WH/ai/vhd_src/common/sub/w.sv"
+misplaced_case "workspace: .vhdl below ai/v_src/common/include (D8)" "$WH/ai/v_src/common/include/w.vhdl"
+misplaced_case "workspace: Common below import/v_src (D8)" "$WH/import/v_src/Common/x.v"
 misplaced_case "workspace: .vh directly below src/hdl" "$WH/h.vh"
 misplaced_case "workspace: .vhd directly below src/hdl" "$WH/e.vhd"
 misplaced_case "workspace: upper-case extension .SV below src/hdl" "$WH/T.SV"
-misplaced_case "workspace: upper-case extension .Vhd below v_src" "$WH/private/t_ip/v_src/U.Vhd"
-misplaced_case "workspace: upper-case extension .SVH below vhd_src" "$WH/private/t_ip/vhd_src/U.SVH"
+misplaced_case "workspace: upper-case extension .Vhd below v_src" "$WH/private/v_src/peripheral/t_ip/U.Vhd"
+misplaced_case "workspace: upper-case extension .SVH below vhd_src" "$WH/private/vhd_src/peripheral/t_ip/U.SVH"
 misplaced_case "workspace: file name with spaces" "$WH/my dir/a b.sv"
+misplaced_case "workspace: unknown category with spaces in the names" "$WH/ai/v_src/my cat/t ip/a b.sv"
 
 # System project below projects/.
 misplaced_case "project: directly below src/hdl" "$PS/glue.v"
@@ -392,16 +603,16 @@ ln -s "$TMP/outside/oproj" "$WS/ip_projects/t_lnkproj"
 ln -s "$TMP/outside/oproj" "$WS/projects/t_lnksys"
 ln -s "$TMP/outside/osrc" "$WS/projects/t_lnksrc/src"
 ln -s "$TMP/outside/ohdl" "$WS/ip_projects/t_lnkhdl/src/hdl"
-ln -s "$TMP/outside/odir" "$WS/$WH/private/t_lnk"
+ln -s "$TMP/outside/odir" "$WS/$WH/private/v_src/peripheral/t_lnk"
 ln -s "$TMP/outside/odir" "$WS/$PS/instance/lnkdir"
-ln -s ../../../private/t_ip/v_src/p_top.sv "$WS/$WH/ai/t_ip/v_src/l_ok.sv"
+ln -s ../../../../private/v_src/peripheral/t_ip/p_top.sv "$WS/$WH/ai/v_src/cpu/t_ip/l_ok.sv"
 LINKS="ip_projects/t_lnkproj
 projects/t_lnksys
 projects/t_lnksrc/src
 ip_projects/t_lnkhdl/src/hdl
-$WH/private/t_lnk
+$WH/private/v_src/peripheral/t_lnk
 $PS/instance/lnkdir
-$WH/ai/t_ip/v_src/l_ok.sv"
+$WH/ai/v_src/cpu/t_ip/l_ok.sv"
 WARN_LINES=()
 while IFS= read -r l; do WARN_LINES+=("$(warn_line "$l")"); done <<EOF
 $LINKS
@@ -413,7 +624,7 @@ expect_lines "links: one warning per link (project, src, src/hdl, directories an
 expect_no_text "links: no file contents printed" "$TOKEN"
 
 # A link with an HDL name in a wrong place is still checked by name.
-ln -s private/t_ip/v_src/p_top.sv "$WS/$WH/l_bad.sv"
+ln -s private/v_src/peripheral/t_ip/p_top.sv "$WS/$WH/l_bad.sv"
 run_chk
 expect_lines "links: misplaced HDL-named link reported by name, exit 1" \
     1 "${WARN_LINES[@]}" "$(warn_line "$WH/l_bad.sv")" "MISPLACED: $WH/l_bad.sv" "$(summary_line 1)"
@@ -429,7 +640,10 @@ expect_out "links removed: summary only" "$(summary_line 0)"
 # scanned; projects/ is still checked.
 WS2="$TMP/ws2"
 mkdir -p "$WS2/common/scripts" "$TMP/outside/oip/t_x/src/hdl" "$TMP/outside/osrc2/hdl"
+# The check, the list reader (D9), and the category list (B2) form
+# the tool.
 cp "$CHK" "$WS2/common/scripts/"
+cp "$CATS" "$WS/common/scripts/hdl_categories.sh" "$WS2/common/scripts/" 2>/dev/null || :
 printf 'dummy %s\n' "$TOKEN" > "$TMP/outside/oip/t_x/src/hdl/bad_ip.sv"
 printf 'dummy %s\n' "$TOKEN" > "$TMP/outside/osrc2/hdl/bad_ws.sv"
 ln -s "$TMP/outside/oip" "$WS2/ip_projects"
@@ -445,6 +659,7 @@ expect_lines "links: linked ip_projects and src reported and not scanned, projec
 WS3="$TMP/ws3"
 mkdir -p "$WS3/common/scripts" "$WS3/src" "$WS3/ip_projects"
 cp "$CHK" "$WS3/common/scripts/"
+cp "$CATS" "$WS/common/scripts/hdl_categories.sh" "$WS3/common/scripts/" 2>/dev/null || :
 ln -s "$TMP/outside/osrc2/hdl" "$WS3/src/hdl"
 ln -s "$TMP/outside/over" "$WS3/projects"
 "$WS3/common/scripts/check_hdl_tree.sh" >"$RUN" 2>&1; RC=$?
@@ -457,7 +672,7 @@ expect_lines "links: linked src/hdl and projects reported and not scanned, exit 
 
 # Created in an order different from the sorted one.
 BAD="projects/t_sys/src/hdl/zz_glue.v
-$WH/private/t_ip/vhd_src/w.sv
+$WH/private/vhd_src/peripheral/t_ip/w.sv
 ip_projects/t_ab/src/hdl/top.sv
 $WH/my dir/a b.sv
 $WH/private/v_src/x.sv
@@ -465,7 +680,10 @@ projects/t_aa/src/hdl/include/g.vh
 $WH/include/defs.svh
 $PI/private/v_src/p.sv
 $WH/misc/u.sv
-$WH/private/t_ip/v_src/w.vhd
+$WH/private/v_src/peripheral/t_ip/w.vhd
+$WH/ai/v_src/dsp/t_ip/u.sv
+$WH/import/t_ip/v_src/o.v
+$WH/ai/v_src/cpu/c.sv
 projects/t_sys/src/hdl/ai/v_src/a.sv
 $WH/T.SV"
 mk_files "$BAD"

@@ -6,19 +6,27 @@ set -euo pipefail
 # RTL Workspace Project Generator
 # ============================================================
 # Creates a project from common/templates/<template>/ and
-# replaces @KEY@ placeholders (NAME, TYPE, BOARD, PART).
+# replaces @KEY@ placeholders (NAME, TYPE, BOARD, PART, KIND,
+# CATEGORY).
 # The project is assembled in a temporary directory and moved
 # into place only when complete. Existing projects are never
 # overwritten. Compatible with macOS Bash 3.2.
 #
 # Usage:
-#   create_project.sh ip <name> [fpga_part]
+#   create_project.sh ip <name> <fpga_part> <category> [kind]
 #   create_project.sh project <name> <board>
 #
 # ip      : ip_projects/<name>/, and in the workspace source tree
-#           src/hdl/private/<name>/{v_src/include,vhd_src}/ and
-#           src/fw/<name>/. The names 'common' and 'rtl_common' are
-#           reserved (any letter case).
+#           src/hdl/<kind>/v_src/<category>/<name>/include/,
+#           src/hdl/<kind>/vhd_src/<category>/<name>/ and
+#           src/fw/<name>/. An empty fpga_part selects the default
+#           part. category: one of the names that
+#           common/scripts/hdl_categories.sh accepts from
+#           common/scripts/hdl_categories.txt (required, exact);
+#           kind: private (default), import, ai. With import or ai a
+#           notice says that the source directories are tracked.
+#           The names 'common' and 'rtl_common' are reserved (any
+#           letter case).
 # project : projects/<name>/ and src/app/<name>/.
 # An existing source directory is left untouched (nothing is added
 # below it) and reported. A failed run removes what it created,
@@ -31,8 +39,15 @@ RTL_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 TYPE="${1:-}"
 NAME="${2:-}"
 OPTION="${3:-}"
+CATEGORY="${4:-}"
+KIND="${5:-}"
 
 DEFAULT_IP_PART="xc7z020clg484-1"
+# The kinds, also listed in check_hdl_tree.sh, common/make/ip.mk and
+# hdl_categories.sh (reserved names); import and ai are the tracked
+# kinds of git_workflow.sh (READABLE_PATTERN).
+KINDS=(private import ai)
+CATEGORY_READER="$SCRIPT_DIR/hdl_categories.sh"
 
 # Pathspec modes of the caller would make git check-ignore fail;
 # the check below uses the default mode.
@@ -42,9 +57,27 @@ unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS \
 die() { echo "[ERROR] $*"; exit 1; }
 
 usage() {
-    echo "Usage: make ip NAME=<name> [PART=<fpga_part>]"
+    echo "Usage: make ip NAME=<name> CATEGORY=<category> [KIND=<kind>] [PART=<fpga_part>]"
     echo "       make project NAME=<name> BOARD=<board>"
     exit 1
+}
+
+# Categories of the workspace src/hdl: the names that
+# common/scripts/hdl_categories.sh, the only reader of
+# common/scripts/hdl_categories.txt, accepts. When it refuses the
+# list (its [ERROR] line names the reason), the run stops.
+CATEGORIES=()
+read_categories() {
+    local list line
+    list="$("$CATEGORY_READER")" || exit 1
+    while IFS= read -r line; do
+        CATEGORIES+=("$line")
+    done <<< "$list"
+}
+
+# Prints the allowed values after an error line.
+list_values() {
+    printf '  %s\n' "$@"
 }
 
 # Workspace source directories are created before the install.
@@ -119,15 +152,45 @@ PART=""
 case "$TYPE" in
     ip)
         # Reserved names, any letter case (case-insensitive file
-        # systems): common for shared code (src/hdl/<kind>/common/),
-        # rtl_common because the root .gitignore ignores
-        # ip_projects/rtl_common/ as a whole.
+        # systems): common for shared code
+        # (src/hdl/private/v_src/common/), rtl_common because the
+        # root .gitignore ignores ip_projects/rtl_common/ as a whole.
         case "$(printf '%s' "$NAME" | LC_ALL=C tr 'A-Z' 'a-z')" in
             common)
-                die "Reserved IP name: '$NAME' (src/hdl/<kind>/common/ holds shared code)." ;;
+                die "Reserved IP name: '$NAME' (src/hdl/private/v_src/common/ holds shared code)." ;;
             rtl_common)
                 die "Reserved IP name: '$NAME' (ip_projects/rtl_common/ is the former place of the shared code and is never tracked)." ;;
         esac
+        # Category and kind: exact names (lower case).
+        read_categories
+        if [[ -z "$CATEGORY" ]]; then
+            echo "[ERROR] CATEGORY is required. Allowed categories:"
+            list_values "${CATEGORIES[@]}"
+            usage
+        fi
+        found=""
+        for value in "${CATEGORIES[@]}"; do
+            if [[ "$CATEGORY" == "$value" ]]; then
+                found=1
+            fi
+        done
+        if [[ -z "$found" ]]; then
+            echo "[ERROR] Unknown CATEGORY: '$CATEGORY'. Allowed categories:"
+            list_values "${CATEGORIES[@]}"
+            exit 1
+        fi
+        KIND="${KIND:-private}"
+        found=""
+        for value in "${KINDS[@]}"; do
+            if [[ "$KIND" == "$value" ]]; then
+                found=1
+            fi
+        done
+        if [[ -z "$found" ]]; then
+            echo "[ERROR] Unknown KIND: '$KIND'. Allowed kinds (default: private):"
+            list_values "${KINDS[@]}"
+            exit 1
+        fi
         DEST="$RTL_ROOT/ip_projects/$NAME"
         TEMPLATE="$RTL_ROOT/common/templates/ip_project"
         PART="${OPTION:-$DEFAULT_IP_PART}"
@@ -189,6 +252,8 @@ render() {
         line="${line//@TYPE@/$TYPE}"
         line="${line//@BOARD@/$BOARD}"
         line="${line//@PART@/$PART}"
+        line="${line//@KIND@/$KIND}"
+        line="${line//@CATEGORY@/$CATEGORY}"
         printf '%s\n' "$line"
     done < "$1"
 }
@@ -259,7 +324,8 @@ touch "$STAGE/TREE.md"
 # ============================================================
 
 if [[ "$TYPE" == ip ]]; then
-    make_src_dir "src/hdl/private/$NAME" v_src/include vhd_src
+    make_src_dir "src/hdl/$KIND/v_src/$CATEGORY/$NAME" include
+    make_src_dir "src/hdl/$KIND/vhd_src/$CATEGORY/$NAME" .
     make_src_dir "src/fw/$NAME" .
 else
     make_src_dir "src/app/$NAME" .
@@ -282,6 +348,10 @@ SRC_DIRS=()
 SRC_FILES=()
 
 printf '%s\n' ${SRC_INFO[@]+"${SRC_INFO[@]}"}
+# import and ai are tracked kinds (root .gitignore, make git-commit).
+if [[ "$KIND" == import || "$KIND" == ai ]]; then
+    echo "[INFO] KIND=$KIND: src/hdl/$KIND/v_src/$CATEGORY/$NAME/ and src/hdl/$KIND/vhd_src/$CATEGORY/$NAME/ are tracked and uploaded with the repository; hand-written design code belongs to KIND=private."
+fi
 
 echo
 echo "========================================"
@@ -289,6 +359,8 @@ echo "Project created successfully."
 echo "Type     : $TYPE"
 echo "Name     : $NAME"
 if [[ "$TYPE" == ip ]]; then
+    echo "Kind     : $KIND"
+    echo "Category : $CATEGORY"
     echo "FPGA Part: $PART"
 else
     echo "Board    : $BOARD"

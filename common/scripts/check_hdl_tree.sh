@@ -19,11 +19,15 @@ set -euo pipefail
 # below src/hdl with an HDL name is still checked by its name
 # like a file.
 # HDL files: .v .sv .vh .svh .vhd .vhdl in any letter case.
-# A file is in place (any depth below the language directory):
+# A file is in place (any depth below the language directory,
+# workspace src/hdl: any depth below <ip_name>/ or common/):
 #   workspace src/hdl:
-#     <kind>/<name>/v_src/     .v .sv .vh .svh
-#     <kind>/<name>/vhd_src/   .vhd .vhdl
-#     with <kind> one of private, import, ai
+#     <kind>/v_src/<category>/<ip_name>/     .v .sv .vh .svh
+#     <kind>/vhd_src/<category>/<ip_name>/   .vhd .vhdl
+#     private/v_src/common/, private/vhd_src/common/ (shared code)
+#     with <kind> one of private, import, ai and <category> one
+#     of the names that common/scripts/hdl_categories.sh accepts
+#     from common/scripts/hdl_categories.txt (exact name)
 #   project src/hdl:
 #     <kind>/v_src/            .v .sv .vh .svh
 #     <kind>/vhd_src/          .vhd .vhdl
@@ -31,13 +35,18 @@ set -euo pipefail
 #     enc (IP projects: instance/ there is misplaced)
 # Every other HDL file is misplaced, for example in a project
 # HDL directly below src/hdl, in src/hdl/include, or in a kind
-# directory such as src/hdl/private/.
+# directory such as src/hdl/private/; in the workspace also
+# directly in a language directory or a category directory,
+# below a category outside the list, in common/ below import/ or
+# ai/, or in the former <kind>/<name>/v_src/ layout.
 # Only file names are read, never file contents.
 # Output: one "MISPLACED: <path>" line per misplaced file (path
 # relative to the workspace root, sorted), then the warning
 # lines (sorted), then a summary line.
 # Exit: 0 no misplaced file, 1 at least one misplaced file,
-# 2 usage or environment error. Warnings do not change it.
+# 2 usage or environment error (also a category list that
+# common/scripts/hdl_categories.sh refuses). Warnings do not
+# change it.
 # Compatible with macOS Bash 3.2.
 
 if [[ $# -ne 0 ]]; then
@@ -52,14 +61,35 @@ RTL_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)" ||
 cd "$RTL_ROOT" ||
     { echo "[ERROR] Cannot enter the workspace root: $RTL_ROOT"; exit 2; }
 
+# Categories of the workspace src/hdl: the names that
+# common/scripts/hdl_categories.sh, the only reader of
+# common/scripts/hdl_categories.txt, accepts. When it refuses the
+# list (its [ERROR] line names the reason), the check stops.
+CATEGORIES=()
+list="$("$SCRIPT_DIR/hdl_categories.sh")" || exit 2
+while IFS= read -r line; do
+    CATEGORIES+=("$line")
+done <<< "$list"
+
 LIST="$(mktemp "${TMPDIR:-/tmp}/check_hdl_tree.XXXXXX")" ||
     { echo "[ERROR] Cannot create a temporary file."; exit 2; }
 trap 'rm -f "$LIST"' EXIT
 
+# True for a name of the category list.
+is_category() {
+    local c
+    for c in "${CATEGORIES[@]}"; do
+        if [[ "$1" == "$c" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # True for a path below src/hdl that is in place.
 # Args: path relative to src/hdl, tree (source | system | ip).
 in_place() {
-    local rel="$1" tree="$2" kind lang
+    local rel="$1" tree="$2" kind lang category
     case "$rel" in
         */*) ;;
         *) return 1 ;;
@@ -67,16 +97,30 @@ in_place() {
     kind="${rel%%/*}"
     rel="${rel#*/}"
     if [[ "$tree" == source ]]; then
+        # The kinds, also listed in create_project.sh,
+        # common/make/ip.mk and hdl_categories.sh.
         case "$kind" in
             private|import|ai) ;;
             *) return 1 ;;
         esac
-        # <name>/<lang>/<file...>
+        # <lang>/common/<file...> or
+        # <lang>/<category>/<ip_name>/<file...>
         case "$rel" in
             */*/*) ;;
             *) return 1 ;;
         esac
-        rel="${rel#*/}"
+        category="${rel#*/}"
+        category="${category%%/*}"
+        if [[ "$category" == common ]]; then
+            # Shared code: below private/ only (B4).
+            [[ "$kind" == private ]] || return 1
+        else
+            is_category "$category" || return 1
+            case "$rel" in
+                */*/*/*) ;;
+                *) return 1 ;;
+            esac
+        fi
     else
         case "$tree/$kind" in
             system/enc|system/instance|ip/enc) ;;

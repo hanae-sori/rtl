@@ -82,7 +82,12 @@ ENGINEER_VALUE_PATTERN=$'^[ \t]*<engineer>[ \t]*\r?$'
 # every path that the commit adds or changes; the first rule that
 # a path breaks is reported. Matching is bytewise (LC_ALL=C):
 # src/hdl, src/hdl/private, rtl_common/hdl and .gitignore in any
-# case, the readable places in lower case only.
+# case, the readable places in lower case only. The readable
+# places are the language directories src/hdl/import/v_src/,
+# src/hdl/import/vhd_src/, src/hdl/ai/v_src/, src/hdl/ai/vhd_src/
+# and projects/<name>/src/hdl/instance/{v_src,vhd_src}/, each with
+# everything below it (import and ai: the tracked kinds of the kind
+# list in create_project.sh, check_hdl_tree.sh, common/make/ip.mk).
 #   1 below src/hdl/ outside a readable language directory
 #     (ip/hanaesori/ excepted; an empty .gitkeep excepted too,
 #     but not below a src/hdl/private/ at any depth and in any
@@ -102,7 +107,7 @@ ENGINEER_VALUE_PATTERN=$'^[ \t]*<engineer>[ \t]*\r?$'
 #     line with 'protect begin_protected', any case)
 HDL_DIR_PATTERN='(^|/)[Ss][Rr][Cc]/[Hh][Dd][Ll]/'
 PRIVATE_PATTERN='(^|/)[Ss][Rr][Cc]/[Hh][Dd][Ll]/[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/'
-READABLE_PATTERN='^(src/hdl/(import|ai)/[^/]+|projects/[^/]+/src/hdl/instance)/(v_src|vhd_src)/'
+READABLE_PATTERN='^(src/hdl/(import|ai)|projects/[^/]+/src/hdl/instance)/(v_src|vhd_src)/'
 RELEASED_PATTERN='^ip/hanaesori/'
 TB_PATTERN='^(src/tb/common|(projects|ip_projects)/[^/]+/src/tb)/'
 GITIGNORE_PATTERN='(^|/)\.[Gg][Ii][Tt][Ii][Gg][Nn][Oo][Rr][Ee]$'

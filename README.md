@@ -6,7 +6,8 @@ the development rules and TREE.md for the directory structure.
 ## Project Generator
 
 ```bash
-make ip NAME=<ip_name> [PART=<fpga_part>]     # ip_projects/<ip_name>/
+make ip NAME=<ip_name> CATEGORY=<category> [KIND=<kind>] [PART=<fpga_part>]
+                                              # ip_projects/<ip_name>/
 make project NAME=<name> BOARD=<board>        # projects/<name>/
 make test-generator                           # Generator regression test
 ```
@@ -15,8 +16,27 @@ make test-generator                           # Generator regression test
   and `common/templates/project/`. Existing projects are
   never overwritten.
 - `make ip` also creates the source directories of the IP in
-  the workspace: `src/hdl/private/<ip_name>/` (with
-  `v_src/include/` and `vhd_src/`) and `src/fw/<ip_name>/`.
+  the workspace:
+  `src/hdl/<kind>/v_src/<category>/<ip_name>/include/`,
+  `src/hdl/<kind>/vhd_src/<category>/<ip_name>/`, and
+  `src/fw/<ip_name>/`. `CATEGORY` is required and is one of
+  the names in `common/scripts/hdl_categories.txt`; `KIND` is
+  `private` (default), `import`, or `ai`. Both are taken from
+  the `make` command line only: a `KIND` or `CATEGORY` value
+  that `make` takes from the environment is refused. (Not
+  refused: values given through `MAKEFLAGS` or
+  `GNUMAKEFLAGS` in the environment, which `make` treats as
+  command-line values, and values set in a makefile named in
+  `MAKEFILES`.) Another value (also in another
+  letter case) stops the run with the list, and nothing is
+  created; so does a category list that cannot be used (see
+  Source Tree). The sources of `KIND=import` and `KIND=ai`
+  are tracked and uploaded (`make ip` says so): hand-written
+  design code belongs to `KIND=private`. An IP name is used
+  once in the workspace, whatever its kind and category; this
+  is checked through `ip_projects/<ip_name>/` only, so a
+  source directory of that name left without its project is
+  not noticed.
   `make project` also creates `src/app/<name>/`. An existing
   source directory is left untouched. `common` and
   `rtl_common` are not allowed as an IP name, and no name
@@ -27,8 +47,9 @@ make test-generator                           # Generator regression test
   warning.
 - The default IP part is `xc7z020clg484-1`. Boards are
   defined in `boards/<vendor>/<board>/config.tcl`.
-- Project Makefiles only set `PROJECT_NAME` and include
-  `common/make/ip.mk` or `common/make/project.mk`.
+- Project Makefiles only set `PROJECT_NAME` (an IP project
+  also `HDL_KIND` and `HDL_CATEGORY`, written by `make ip`)
+  and include `common/make/ip.mk` or `common/make/project.mk`.
 
 Inside a project:
 
@@ -52,12 +73,13 @@ vivado/build/<ver>/<BOARD or FPGA_PART>/
 ## Source Tree
 
 ```text
-src/hdl/<kind>/<name>/v_src/           # .v .sv
-src/hdl/<kind>/<name>/v_src/include/   # .vh .svh
-src/hdl/<kind>/<name>/vhd_src/         # .vhd .vhdl
-src/fw/<ip_name>/                      # driver sources
-src/app/<project_name>/                # application sources
-src/tb/common/                         # shared simulation helpers
+src/hdl/<kind>/v_src/<category>/<ip_name>/           # .v .sv
+src/hdl/<kind>/v_src/<category>/<ip_name>/include/   # .vh .svh
+src/hdl/<kind>/vhd_src/<category>/<ip_name>/         # .vhd .vhdl
+src/hdl/private/v_src/common/                        # code shared by several IPs
+src/fw/<ip_name>/                                    # driver sources
+src/app/<project_name>/                              # application sources
+src/tb/common/                                       # shared simulation helpers
 ```
 
 ```bash
@@ -72,8 +94,14 @@ make test-hdl-tree    # Tree check regression test
 - Kinds below `src/hdl/`: `private/` (hand-written design
   code), `import/` (outside source for review and
   modification), `ai/` (design attempts written with an AI
-  assistant, for evaluation). `<name>` is an IP name, or
-  `common` for code shared by several IPs.
+  assistant, for evaluation). Below a kind come the language
+  directory (`v_src/`, `vhd_src/`), the category, and the IP
+  name. The categories are the names in
+  `common/scripts/hdl_categories.txt` (now `cpu`, `bus`,
+  `peripheral`, `mem`; rules for the list:
+  `common/rules/DESIGN_RULES.md`, Source Tree). `common` at
+  the place of a category holds code shared by several IPs,
+  in `private/` only.
 - A project's own `src/hdl/` holds `enc/` (encrypted output
   and the wrapper of the encrypted top module; generated, not
   tracked) and, in system projects, `instance/` (modules for
@@ -93,14 +121,16 @@ make test-hdl-tree    # Tree check regression test
   repository, so it is never uploaded to GitHub. Every
   `src/hdl` directory is ignored by default (root
   `.gitignore`, section Design Sources). Tracked below the
-  workspace `src/hdl`: the `v_src/` and `vhd_src/` files of
-  `import/<name>/` and `ai/<name>/` and the `.gitkeep` of
-  `import/` and `ai/`; below a system project's `src/hdl`:
+  workspace `src/hdl`: the language directories `v_src/` and
+  `vhd_src/` of `import/` and `ai/` with everything in them,
+  and the `.gitkeep` of `import/` and `ai/`; below a system
+  project's `src/hdl`:
   the HDL files of `instance/v_src/` and `instance/vhd_src/`;
   below an IP project's `src/hdl`: only its `.gitkeep`.
   Everything else there is ignored. `private/` is ignored as
   a whole: the directory itself is not in the repository, a
-  new clone has none, and `make ip` creates it. Keep your own
+  new clone has none, and `make ip` creates it (with
+  `KIND=private`, the default). Keep your own
   backup of it. Released IP below `ip/hanaesori/`
   is the exception: its files are tracked wherever they lie
   (Vivado project files, logs, and key files excepted). It
@@ -140,8 +170,14 @@ make test-hdl-tree    # Tree check regression test
   `projects/*/src/hdl`, and `ip_projects/*/src/hdl` and
   prints one `MISPLACED: <path>` line per HDL file outside the
   tree (names only, never contents); exit code 1 when it lists
-  any. In an IP project only `enc/` is in place (`instance/`
-  there is listed). It checks the six extensions `.v .sv .vh
+  any. Below the workspace `src/hdl` a file is in place in
+  `<kind>/v_src/` or `<kind>/vhd_src/` (the directory of its
+  language) below `<category>/<ip_name>/` or, in `private/`
+  only, `common/`; a category that is not in the list is
+  listed, and without a usable category list the check stops
+  with an error. In an IP
+  project only `enc/` is in place (`instance/` there is
+  listed). It checks the six extensions `.v .sv .vh
   .svh .vhd .vhdl` only, not copies such as `x.sv.bak`.
   Symbolic links are not followed; each one gets a
   `[WARNING]` line.
@@ -165,7 +201,8 @@ make test-lint                # Lint regression test (workspace root)
   workspace, symbolic links, and paths starting with `-` or
   `+` are refused). The sources are named below
   `$(RTL_SRC_DIR)` (the workspace `src/`), for example
-  `$(RTL_SRC_DIR)/hdl/private/<ip_name>/v_src/<file>.sv`. Use
+  `$(RTL_SRC_DIR)/hdl/private/v_src/<category>/<ip_name>/<file>.sv`.
+  Use
   `=` for `HDL_FILES` when it uses `$(RTL_SRC_DIR)`, because
   `ip.mk` is included at the end of the Makefile. The lint
   runs only in `ip_projects/<ip_name>/` with a `Makefile`
@@ -180,10 +217,17 @@ make test-lint                # Lint regression test (workspace root)
   <HDL_TOP>` through `common/scripts/run_verilator.sh` in the
   project directory with relative paths. Include directories
   are added automatically, in this order, each only where it
-  exists: `src/hdl/private/common/v_src/include` of the
+  exists: `src/hdl/private/v_src/common/include` of the
   workspace, then the IP's
-  `src/hdl/<kind>/<ip_name>/v_src/include` for `private`,
-  `import`, and `ai`.
+  `src/hdl/<HDL_KIND>/v_src/<HDL_CATEGORY>/<ip_name>/include`
+  (`HDL_KIND` and `HDL_CATEGORY` of the project Makefile,
+  set before the include line of `ip.mk`, as `make ip` writes
+  them). `make lint` stops before Verilator runs when
+  `HDL_KIND` is not `private`, `import`, or `ai`, when
+  `HDL_CATEGORY` is not a name of
+  `common/scripts/hdl_categories.txt`, when one of them
+  comes from the environment, or when that list cannot be
+  used.
 - PASS: Verilator exit code 0 and no `%Error` line. Warnings
   never fail the target; they are counted by type and file.
 - Outputs in `reports/lint/`: `lint.log` (full log, first line

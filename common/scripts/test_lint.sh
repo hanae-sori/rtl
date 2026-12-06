@@ -11,8 +11,9 @@ set -uo pipefail
 # in a temporary copy of the workspace (Makefile, common/) with
 # its own local/env.sh and tiny .sv fixtures generated at
 # runtime: an IP whose sources are in the workspace
-# src/hdl/private/<ip>/ with shared code in
-# src/hdl/private/common/. The real workspace, src/,
+# src/hdl/private/v_src/peripheral/<ip>/ (HDL_KIND private,
+# HDL_CATEGORY peripheral) with shared code in
+# src/hdl/private/v_src/common/. The real workspace, src/,
 # ip_projects/, and local/env.sh are never read for sources or
 # modified. The
 # Verilator binary is taken from the real local/env.sh; without
@@ -37,16 +38,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-unset HDL_TOP HDL_FILES LINT_DEFINES MAKEFLAGS MAKEOVERRIDES MFLAGS
+unset HDL_TOP HDL_FILES LINT_DEFINES MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
+# The project Makefile variables and those of make ip (CR-B-003,
+# CR-B-004).
+unset HDL_KIND HDL_CATEGORY CATEGORY KIND NAME PART
 
 WS="$TMP/ws"
 IP="$WS/ip_projects/t_lint"
-# Sources of t_lint and shared code (workspace src/hdl).
-SRC="$WS/src/hdl/private/t_lint/v_src"
-CMN="$WS/src/hdl/private/common/v_src"
+# Sources of t_lint and shared code (workspace src/hdl, B1, B4).
+SRC="$WS/src/hdl/private/v_src/peripheral/t_lint"
+CMN="$WS/src/hdl/private/v_src/common"
 # $SRC as seen from the project directory.
-S="../../src/hdl/private/t_lint/v_src"
-S_RE='\.\./\.\./src/hdl/private/t_lint/v_src'
+S="../../src/hdl/private/v_src/peripheral/t_lint"
+S_RE='\.\./\.\./src/hdl/private/v_src/peripheral/t_lint'
 LOG="$IP/reports/lint/lint.log"
 SUMMARY="$IP/reports/lint/SUMMARY.md"
 OUT="$TMP/out.txt"
@@ -181,7 +185,7 @@ write_env() {
 }
 write_env "$HAVE_VL"
 
-# Fake shared code (src/hdl/private/common).
+# Fake shared code (src/hdl/private/v_src/common).
 cat > "$CMN/include/t_defs.svh" <<'EOF'
 `ifndef T_DEFS_SVH
 `define T_DEFS_SVH
@@ -205,7 +209,7 @@ endmodule
 `default_nettype wire
 EOF
 
-# Include directory of the IP (src/hdl/private/t_lint).
+# Include directory of the IP (src/hdl/private/v_src/peripheral/t_lint).
 cat > "$SRC/include/t_local.svh" <<'EOF'
 `define T_LOCAL_ONE 1'b1
 EOF
@@ -329,7 +333,7 @@ module t_abs (
     output logic      [1:0] y_o
 );
     assign y_o = l_trunc(b_i);
-\`include "$WS_P/src/hdl/private/t_lint/v_src/include/t_abswarn.svh"
+\`include "$WS_P/src/hdl/private/v_src/peripheral/t_lint/include/t_abswarn.svh"
 endmodule
 \`default_nettype wire
 EOF
@@ -431,7 +435,7 @@ fake_vl vl_abs 0 \
     "%Warning-ABSP: $IP_P/src/hdl/t_top.sv:3:1: project $IP_P/src/hdl" \
     "%Warning-ABSR: $WS_P/common/x.sv:4:1: workspace $WS_P/common" \
     "%Warning-ABSS: ${IP_P}2/s.sv:8:1: sibling ${IP_P}2" \
-    "%Warning-ABSW: $WS_P/src/hdl/private/t_lint/v_src/w.sv:5:1: source $WS_P/src/hdl" \
+    "%Warning-ABSW: $WS_P/src/hdl/private/v_src/peripheral/t_lint/w.sv:5:1: source $WS_P/src/hdl" \
     "    3 | secret_source_line_text;"
 # Home paths are masked as "~" and then fail closed (outside the
 # workspace): physical, normalized, and literal forms.
@@ -458,15 +462,25 @@ printf '#!/bin/sh\nif [ "$1" = "--version" ]; then printf "Verilator 9.999 cr\\r
     > "$TMP/bin/vl_cr"
 chmod +x "$TMP/bin/vl_nover" "$TMP/bin/vl_cr"
 
-cat > "$IP/Makefile" <<'EOF'
-PROJECT_NAME := t_lint
+# write_mk <kind> <category>: the project Makefile with HDL_KIND
+# and HDL_CATEGORY as the generator writes them (A3); "-" leaves
+# the line out (D3).
+write_mk() {
+    {
+        echo "PROJECT_NAME := t_lint"
+        [[ "$1" == - ]] || printf 'HDL_KIND     := %s\n' "$1"
+        [[ "$2" == - ]] || printf 'HDL_CATEGORY := %s\n' "$2"
+        cat <<EOF
 
 HDL_TOP   := t_top
-HDL_FILES  = $(RTL_SRC_DIR)/hdl/private/t_lint/v_src/t_top.sv \
-             $(RTL_SRC_DIR)/hdl/private/common/v_src/c_sub.sv
+HDL_FILES  = \$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_lint/t_top.sv \\
+             \$(RTL_SRC_DIR)/hdl/private/v_src/common/c_sub.sv
 
-include $(dir $(abspath $(lastword $(MAKEFILE_LIST))))../../common/make/ip.mk
+include \$(dir \$(abspath \$(lastword \$(MAKEFILE_LIST))))../../common/make/ip.mk
 EOF
+    } > "$IP/Makefile"
+}
+write_mk private peripheral
 
 WARN_FILES="HDL_FILES=$S/t_warn.sv $S/w_sub.sv"
 
@@ -506,8 +520,8 @@ expect_fail ".svh file rejected" "only \.sv files" \
 expect_fail "missing file rejected" "HDL file not found: $S_RE/t_none\.sv" \
     lint "HDL_FILES=$S/t_top.sv $S/t_none.sv"
 expect_fail "missing file through RTL_SRC_DIR rejected" \
-    "HDL file not found: .*/src/hdl/private/t_lint/v_src/t_none2\.sv" \
-    lint 'HDL_FILES=$(RTL_SRC_DIR)/hdl/private/t_lint/v_src/t_none2.sv'
+    "HDL file not found: .*/src/hdl/private/v_src/peripheral/t_lint/t_none2\.sv" \
+    lint 'HDL_FILES=$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_lint/t_none2.sv'
 expect_fail "bad define rejected" "Invalid define in LINT_DEFINES: '1BAD'" \
     lint "LINT_DEFINES=OK 1BAD"
 expect_fail "bad define value rejected" "Invalid define" lint 'LINT_DEFINES=A=b;c'
@@ -515,7 +529,7 @@ expect_fail "bad define value rejected" "Invalid define" lint 'LINT_DEFINES=A=b;
 # (run_lint.sh); a missing project directory is not listed by
 # ip.mk (see Include Directories).
 expect_fail "missing listed include directory rejected" \
-    "Include directory not found: .*/t_lint/v_src/include\.none$" \
+    "Include directory not found: .*/peripheral/t_lint/include\.none$" \
     lint "LINT_INCDIRS=$SRC/include.none"
 
 # Shell metacharacters reach run_lint.sh unchanged and are
@@ -550,17 +564,17 @@ expect_fail "symlinked HDL file rejected" \
 # a hidden name, not a directory of the workspace src/.
 mkdir -p "$WS/ip_projects/.t_hid" "$WS/ip_projects/t_nomk"
 cp "$IP/Makefile" "$WS/ip_projects/.t_hid/"
-cp "$IP/Makefile" "$WS/src/hdl/private/t_lint/"
+cp "$IP/Makefile" "$SRC/"
 for p in "$TMP/outside" "$IP/src" "$WS/ip_projects/.t_hid" "$WS/ip_projects/t_nomk" \
-    "$WS/src" "$WS/src/hdl/private/t_lint"; do
+    "$WS/src" "$SRC"; do
     expect_fail "project directory $(basename "$p") rejected" "Not an IP project directory" \
         lint "LINT_ARG_PROJECT=$p"
 done
 expect_eq "nothing written outside the workspace" "" "$(ls "$TMP/outside" | grep -v '^o_')"
 expect_eq "no reports in rejected project directories" "" \
     "$(cd "$WS/ip_projects" && ls -d .t_hid/reports t_nomk/reports \
-        ../src/reports ../src/hdl/private/t_lint/reports 2>/dev/null)"
-rm -f "$WS/src/hdl/private/t_lint/Makefile"
+        ../src/reports ../src/hdl/private/v_src/peripheral/t_lint/reports 2>/dev/null)"
+rm -f "$SRC/Makefile"
 
 expect_fail "unknown user name rejected" "Cannot get the user name" lint_id id_none
 
@@ -575,6 +589,211 @@ expect_fail "version without Verilator line rejected" "No 'Verilator ' line" lin
 write_env "$HAVE_VL"
 
 expect_eq "reports unchanged after rejected runs" "$BEFORE" "$(reports_checksum)"
+
+# ============================================================
+# Project Makefile Variables (D3)
+# ============================================================
+# make lint in an IP project whose Makefile lacks HDL_KIND or
+# HDL_CATEGORY, or holds a value outside the kinds or the category
+# list, stops with a non-zero exit before Verilator runs, with a
+# message that names the variable; no report is written.
+
+# vl_mark: a fake Verilator that records every call.
+cat > "$TMP/bin/vl_mark" <<EOF
+#!/bin/sh
+echo called >> "$TMP/vl_called"
+if [ "\$1" = "--version" ]; then echo "Verilator 9.999 fake"; exit 0; fi
+exit 0
+EOF
+chmod +x "$TMP/bin/vl_mark"
+write_env 1 "$TMP/bin/vl_mark"
+# The reports are restored after this section (later checks compare
+# them with the state before).
+rm -rf "$TMP/d3_reports.save"
+cp -R "$IP/reports/lint" "$TMP/d3_reports.save"
+rm -f "$TMP/vl_called"
+expect_ok "D3 control: valid HDL_KIND and HDL_CATEGORY, lint runs" lint
+expect_eq "D3 control: the fake Verilator was called" yes \
+    "$([[ -s "$TMP/vl_called" ]] && echo yes || echo no)"
+D3_BEFORE="$(reports_checksum)"
+# d3_case <name> <variable> <kind|-> <category|-> [<pattern>]: lint
+# is refused with "<variable> must be set in the project Makefile"
+# (<variable> an ERE alternative), or with <pattern> when given.
+d3_case() {
+    local name="$1" var="$2" pat="${5:-($2) must be set in the project Makefile}" rb
+    write_mk "$3" "$4"
+    rm -f "$TMP/vl_called"
+    rb="$(reports_checksum)"
+    expect_fail "$name: refused, message '$pat'" "$pat" lint
+    expect_eq "$name: Verilator not run" no "$([[ -e "$TMP/vl_called" ]] && echo yes || echo no)"
+    expect_eq "$name: reports unchanged" "$rb" "$(reports_checksum)"
+}
+d3_case "D3 HDL_KIND missing" HDL_KIND - peripheral
+d3_case "D3 HDL_KIND empty" HDL_KIND "" peripheral
+d3_case "D3 HDL_CATEGORY missing" HDL_CATEGORY private -
+d3_case "D3 HDL_CATEGORY empty" HDL_CATEGORY private ""
+d3_case "D3 both missing" "HDL_KIND|HDL_CATEGORY" "-" "-"
+for k in instance enc review common Private AI priv "private ai" "%"; do
+    d3_case "D3 HDL_KIND '$k'" HDL_KIND "$k" peripheral
+done
+for c in dsp CPU Bus periph cpux common include v_src "cpu bus" "%" "../cpu"; do
+    d3_case "D3 HDL_CATEGORY '$c'" HDL_CATEGORY private "$c"
+done
+# The category list is the one in the workspace copy (B2): a name
+# removed from it is refused, an added one is accepted.
+CATS="$WS/common/scripts/hdl_categories.txt"
+cp "$CATS" "$TMP/lint_cats.orig"
+grep -vx 'peripheral' "$TMP/lint_cats.orig" > "$CATS"
+d3_case "D3 HDL_CATEGORY peripheral removed from the list" HDL_CATEGORY private peripheral
+{ cat "$TMP/lint_cats.orig"; echo dsp; } > "$CATS"
+write_mk private dsp
+rm -f "$TMP/vl_called"
+expect_ok "D3 HDL_CATEGORY dsp added to the list: lint runs" lint
+expect_eq "D3 HDL_CATEGORY dsp added to the list: Verilator called" yes \
+    "$([[ -s "$TMP/vl_called" ]] && echo yes || echo no)"
+D3_BEFORE="$(reports_checksum)"
+# A list that cannot be read: no category can be valid.
+rm -f "$CATS"
+d3_case "D3 category list missing" list private peripheral 'category list is refused.*hdl_categories\.txt'
+cp "$TMP/lint_cats.orig" "$CATS"
+# CR-B-107: the lists the check uses cannot be replaced from the command
+# line, nor from the environment under make -e.
+# CR-B-204: under make -e an exported variable of the caller's shell
+# would replace the assignments of the project Makefile, common.mk and
+# ip.mk (SHELL excepted, make never takes it from the environment); the
+# rows run make without them.
+MK_ENV_UNSET=(-u PROJECT_NAME -u HDL_TOP -u HDL_FILES -u PROJECT_TYPE -u PROJECT_DIR -u RTL_ROOT
+    -u SCRIPT_DIR -u TCL_DIR -u RTL_SRC_DIR -u LINT_INCDIR_CANDIDATES -u LINT_INCDIRS -u LINT_DEFINES
+    -u LINT_ARG_PROJECT -u LINT_ARG_TOP -u LINT_ARG_FILES -u LINT_ARG_DEFINES -u LINT_ARG_INCDIRS)
+# d3_list_case <name> <variable> <kind> <category> <env VAR=value...> -- <make args...>
+d3_list_case() {
+    local name="$1" var="$2" rb
+    write_mk "$3" "$4"
+    shift 4
+    local ev=()
+    while [[ "$1" != -- ]]; do ev+=("$1"); shift; done
+    shift
+    rm -f "$TMP/vl_called"
+    rb="$(reports_checksum)"
+    expect_fail "$name: refused, message '$var must be set in the project Makefile'" \
+        "$var must be set in the project Makefile" \
+        env "${MK_ENV_UNSET[@]}" ${ev[@]+"${ev[@]}"} make -C "$IP" --no-print-directory lint "$@"
+    expect_eq "$name: Verilator not run" no "$([[ -e "$TMP/vl_called" ]] && echo yes || echo no)"
+    expect_eq "$name: reports unchanged" "$rb" "$(reports_checksum)"
+}
+d3_list_case "CR-B-107 HDL_CATEGORY=dsp with HDL_CATEGORIES=dsp on the command line" HDL_CATEGORY \
+    private dsp -- HDL_CATEGORIES=dsp
+d3_list_case "CR-B-107 HDL_KIND=enc with HDL_KINDS=enc on the command line" HDL_KIND \
+    enc peripheral -- HDL_KINDS=enc
+d3_list_case "CR-B-107 HDL_CATEGORY=dsp with HDL_CATEGORIES=dsp in the environment, make -e" HDL_CATEGORY \
+    private dsp HDL_CATEGORIES=dsp -- -e
+d3_list_case "CR-B-107 HDL_KIND=enc with HDL_KINDS=enc in the environment, make -e" HDL_KIND \
+    enc peripheral HDL_KINDS=enc -- -e
+d3_list_case "CR-B-107 HDL_KIND=enc with the check function lint_value_ok=1 on the command line" HDL_KIND \
+    enc peripheral -- lint_value_ok=1
+
+# D9: refused lists. d9_list <file> <case> writes the list file for
+# one case; the four valid names come first, the bad line last.
+# Every bad line holds the marker qzxv (any letter case), which must
+# never appear in the output; a reserved name must not appear quoted.
+D9_CASES="link dir cr upper pct star slash space common private import ai src hdl v_src vhd_src include
+enc instance rtl_common"
+d9_list() {
+    local f="$1"
+    rm -rf "$f"
+    case "$2" in
+        link) printf '%s\n' cpu bus peripheral mem qzxv_link >"$TMP/d9_target"
+              ln -s "$TMP/d9_target" "$f" ;;
+        dir) mkdir "$f"; printf '%s\n' cpu bus peripheral mem >"$f/x" ;;
+        cr) printf '%s\n' cpu bus peripheral mem >"$f"; printf 'qzxv_cr\r\n' >>"$f" ;;
+        upper) printf '%s\n' cpu bus peripheral mem QZXV_UP >"$f" ;;
+        pct) printf '%s\n' cpu bus peripheral mem 'qzxv%pct' >"$f" ;;
+        star) printf '%s\n' cpu bus peripheral mem 'qzxv*star' >"$f" ;;
+        slash) printf '%s\n' cpu bus peripheral mem 'qzxv/slash' >"$f" ;;
+        space) printf '%s\n' cpu bus peripheral mem 'qzxv space' >"$f" ;;
+        *) printf '%s\n' cpu bus peripheral mem "$2" >"$f" ;;
+    esac
+}
+# d9_problems <output file> <exit status> <case>: the D9 problems of
+# one refused run, none when the output is empty.
+d9_problems() {
+    [[ "$2" != 0 ]] || echo "exit 0"
+    grep -qF 'hdl_categories.txt' "$1" || echo "list file not named"
+    if grep -qi 'qzxv' "$1"; then echo "content of the list printed"; fi
+    if grep -qF "'$3'" "$1"; then echo "reserved name '$3' printed"; fi
+}
+# make lint with a list the reader refuses (D6, D9, CR-B-001):
+# missing, unreadable, empty, blank lines only, and the D9 cases. A
+# non-zero exit, the list file named, Verilator not called, reports
+# unchanged, no content of the list.
+write_mk private peripheral
+for c in missing unreadable empty blank $D9_CASES; do
+    case "$c" in
+        missing) rm -f "$CATS" ;;
+        unreadable) cp "$TMP/lint_cats.orig" "$CATS"; chmod 000 "$CATS"
+            if [[ -r "$CATS" ]]; then
+                chmod 644 "$CATS"
+                echo "[NOT TESTED] make lint with an unreadable category list: the file stays readable for this user."
+                SKIP=$((SKIP+1))
+                continue
+            fi ;;
+        empty) : >"$CATS" ;;
+        blank) printf '\n  \n\t\n\n' >"$CATS" ;;
+        *) d9_list "$CATS" "$c" ;;
+    esac
+    rm -f "$TMP/vl_called"
+    RB="$(reports_checksum)"
+    RC=0
+    lint >"$TMP/d9_lint.txt" 2>&1 || RC=$?
+    [[ "$c" != unreadable ]] || chmod 644 "$CATS"
+    D9P="$(d9_problems "$TMP/d9_lint.txt" "$RC" "$c")"
+    [[ ! -e "$TMP/vl_called" ]] || D9P="$D9P verilator-called"
+    [[ "$(reports_checksum)" == "$RB" ]] || D9P="$D9P reports-changed"
+    { echo "problems: $D9P"; cat "$TMP/d9_lint.txt"; } >"$OUT"
+    if [[ -z "$D9P" ]]; then
+        report ok "category list refused ($c): make lint fails closed before Verilator, file named, reports unchanged (D9)"
+    else
+        report fail "category list refused ($c): make lint fails closed before Verilator, file named, reports unchanged (D9)"
+    fi
+    rm -rf "$CATS"
+    cp "$TMP/lint_cats.orig" "$CATS"
+done
+# D11: HDL_KIND and HDL_CATEGORY from the environment are refused
+# (each alone and both, with valid values; also under make -e against
+# a valid project Makefile), Verilator not called. The message names
+# the variable and its origin ("from: environment", also
+# "from: environment override").
+# d11_case <name> <variable> <kind|-> <category|-> <VAR=value...> [-- <make args...>]
+d11_case() {
+    local name="$1" var="$2" rb
+    write_mk "$3" "$4"
+    shift 4
+    local ev=()
+    while [[ $# -gt 0 && "$1" != -- ]]; do ev+=("$1"); shift; done
+    [[ $# -eq 0 ]] || shift
+    rm -f "$TMP/vl_called"
+    rb="$(reports_checksum)"
+    expect_fail "$name: refused, message names $var and 'from: environment'" \
+        "($var) must be set in the project Makefile.*from: environment" \
+        env "${MK_ENV_UNSET[@]}" ${ev[@]+"${ev[@]}"} make -C "$IP" --no-print-directory lint "$@"
+    expect_eq "$name: Verilator not run" no "$([[ -e "$TMP/vl_called" ]] && echo yes || echo no)"
+    expect_eq "$name: reports unchanged" "$rb" "$(reports_checksum)"
+}
+d11_case "D11 HDL_KIND and HDL_CATEGORY only in the environment" "HDL_KIND|HDL_CATEGORY" - - \
+    HDL_KIND=private HDL_CATEGORY=peripheral
+d11_case "D11 HDL_KIND only in the environment" HDL_KIND - peripheral HDL_KIND=private
+d11_case "D11 HDL_CATEGORY only in the environment" HDL_CATEGORY private - HDL_CATEGORY=peripheral
+d11_case "D11 HDL_KIND=ai in the environment, HDL_CATEGORY in the Makefile" HDL_KIND - cpu HDL_KIND=ai
+d11_case "D11 make -e, HDL_KIND=private in the environment, valid Makefile" HDL_KIND private peripheral \
+    HDL_KIND=private -- -e
+d11_case "D11 make -e, HDL_CATEGORY=peripheral in the environment, valid Makefile" HDL_CATEGORY \
+    private peripheral HDL_CATEGORY=peripheral -- -e
+rm -f "$TMP/vl_called"
+write_mk private peripheral
+write_env "$HAVE_VL"
+rm -rf "$IP/reports/lint"
+cp -R "$TMP/d3_reports.save" "$IP/reports/lint"
+expect_eq "D3: reports restored for the next checks" "$BEFORE" "$(reports_checksum)"
 
 # ============================================================
 # Symbolic Links (outputs refused before any write)
@@ -612,11 +831,11 @@ expect_ok "fake: include directory starting with - PASS" lint LINT_INCDIRS=-inc
 expect_grep "fake: include directory - listed" '^- -inc$' "$SUMMARY"
 
 # User name checked as a word, any case: 'rtl' is not 'rtl_x'.
-mkdir -p "$WS/src/hdl/private/rtl_x/v_src/include"
+mkdir -p "$WS/src/hdl/private/v_src/peripheral/rtl_x/include"
 expect_ok "fake: short user name rtl with rtl_x paths PASS" \
-    lint_id id_rtl "LINT_INCDIRS=$WS/src/hdl/private/rtl_x/v_src/include"
+    lint_id id_rtl "LINT_INCDIRS=$WS/src/hdl/private/v_src/peripheral/rtl_x/include"
 expect_grep "fake: summary lists rtl_x" 'rtl_x/' "$SUMMARY"
-rm -rf "$WS/src/hdl/private/rtl_x"
+rm -rf "$WS/src/hdl/private/v_src/peripheral/rtl_x"
 
 # Leftover temporary summary removed; hard-linked lint.log not
 # written through.
@@ -662,7 +881,7 @@ expect_grep "fake: workspace path masked" '^ABSR \| <RTL_ROOT>/common/x\.sv:4:1 
 expect_grep "fake: sibling of project path not masked as project" \
     '^ABSS \| <RTL_ROOT>/ip_projects/t_lint2/s\.sv:8:1 \| sibling <RTL_ROOT>/ip_projects/t_lint2$' "$SUMMARY"
 expect_grep "fake: workspace src path masked" \
-    '^ABSW \| <RTL_ROOT>/src/hdl/private/t_lint/v_src/w\.sv:5:1 \| source <RTL_ROOT>/src/hdl$' "$SUMMARY"
+    '^ABSW \| <RTL_ROOT>/src/hdl/private/v_src/peripheral/t_lint/w\.sv:5:1 \| source <RTL_ROOT>/src/hdl$' "$SUMMARY"
 for s in "$TMP" "$TMP_P" "secret_source_line_text"; do
     expect_no_fixed "fake: summary has no '$s'" "$s" "$SUMMARY"
 done
@@ -720,15 +939,17 @@ rm -f "$SUMMARY"
 # ============================================================
 # Include Directories (fake Verilator)
 # ============================================================
-# ip.mk lists, each only where it exists and in this order:
-# src/hdl/private/common/v_src/include, then
-# src/hdl/<kind>/<PROJECT_NAME>/v_src/include for private,
-# import, ai (workspace src/). A missing directory is skipped
-# without an error. No other directory is listed: not the
-# earlier ip_projects/rtl_common/hdl/include or the project's
-# src/hdl/include, not the layout inside a project
-# (src/hdl/<kind>/v_src/include), not instance/, not another IP,
-# not common/ of import/ or ai/.
+# A3: ip.mk lists, each only where it exists and in this order:
+# src/hdl/private/v_src/common/include, then
+# src/hdl/<HDL_KIND>/v_src/<HDL_CATEGORY>/<PROJECT_NAME>/include
+# (workspace src/), HDL_KIND and HDL_CATEGORY from the project
+# Makefile. A missing directory is skipped without an error. No
+# other directory is listed: not the earlier layout
+# (src/hdl/<kind>/<ip>/v_src/include,
+# src/hdl/private/common/v_src/include), not the IP's directory of
+# another kind or category, not another IP, not common/ of import/
+# or ai/, not vhd_src/, not instance/ or enc/, not the earlier
+# ip_projects/rtl_common/hdl/include or the project's own src/hdl.
 
 # summary_incdirs [summary]: include directories listed in SUMMARY.md.
 summary_incdirs() {
@@ -740,96 +961,210 @@ cmd_incdirs() {
 }
 
 W="$WS/src/hdl"
-CMN_INC="../../src/hdl/private/common/v_src/include"
-PRIV_INC="../../src/hdl/private/t_lint/v_src/include"
-IMP_INC="../../src/hdl/import/t_lint/v_src/include"
-AI_INC="../../src/hdl/ai/t_lint/v_src/include"
-ALL_INC="$(printf '%s\n' "$CMN_INC" "$PRIV_INC" "$IMP_INC" "$AI_INC")"
+CMN_INC="../../src/hdl/private/v_src/common/include"
+# ip_inc <kind> <category>: the include directory of t_lint as listed.
+ip_inc() { printf '../../src/hdl/%s/v_src/%s/t_lint/include' "$1" "$2"; }
+PRIV_INC="$(ip_inc private peripheral)"
+
+# rm_empty <dir>...: remove each empty fixture directory and its
+# empty parents inside the temporary workspace (rmdir only).
+rm_empty() {
+    local d
+    for d in "$@"; do
+        while [[ "$d" == "$WS"/* ]] && rmdir "$d" 2>/dev/null; do d="$(dirname "$d")"; done
+    done
+}
 
 write_env 1 "$TMP/bin/vl_noise"
 expect_ok "incdir: fixture layout PASS" lint
-expect_eq "incdir: fixture layout lists common and the IP in private" \
+expect_eq "incdir: fixture layout (private, peripheral) lists common and the IP include (A3)" \
     "$(printf '%s\n' "$CMN_INC" "$PRIV_INC")" "$(summary_incdirs)"
+expect_eq "incdir: fixture layout, command line in the same order (A3)" \
+    "$(printf '%s\n' "$CMN_INC" "$PRIV_INC")" "$(cmd_incdirs)"
 
-# Every listed directory, plus directories that must not be listed.
-mkdir -p "$W/import/t_lint/v_src/include" "$W/ai/t_lint/v_src/include"
+# Directories that must not be listed for HDL_KIND=private,
+# HDL_CATEGORY=peripheral.
 DECOYS="$WS/ip_projects/rtl_common/hdl/include
 $IP/src/hdl/include
 $IP/src/hdl/private/v_src/include
 $IP/src/hdl/import/v_src/include
 $IP/src/hdl/ai/v_src/include
 $IP/src/hdl/instance/v_src/include
-$W/private/t_lint2/v_src/include
-$W/private/t_lin/v_src/include
-$W/import/common/v_src/include
-$W/ai/common/v_src/include
-$W/instance/t_lint/v_src/include
-$W/enc/t_lint/v_src/include
-$W/private/t_lint/vhd_src/include
-$W/private/common/vhd_src/include"
+$W/private/t_lint/v_src/include
+$W/import/t_lint/v_src/include
+$W/ai/t_lint/v_src/include
+$W/private/common/v_src/include
+$W/import/v_src/peripheral/t_lint/include
+$W/ai/v_src/peripheral/t_lint/include
+$W/private/v_src/bus/t_lint/include
+$W/private/v_src/cpu/t_lint/include
+$W/private/v_src/mem/t_lint/include
+$W/private/v_src/peripheral/t_lint2/include
+$W/private/v_src/peripheral/t_lin/include
+$W/private/v_src/include
+$W/private/v_src/peripheral/include
+$W/import/v_src/common/include
+$W/ai/v_src/common/include
+$W/private/vhd_src/peripheral/t_lint/include
+$W/private/vhd_src/common/include
+$W/instance/v_src/peripheral/t_lint/include
+$W/enc/v_src/peripheral/t_lint/include"
 while IFS= read -r d; do mkdir -p "$d"; done <<EOF
 $DECOYS
 EOF
-expect_ok "incdir: all directories PASS" lint
-expect_eq "incdir: all listed in order" "$ALL_INC" "$(summary_incdirs)"
-expect_eq "incdir: command line in order" "$ALL_INC" "$(cmd_incdirs)"
-for d in rtl_common "/t_lint/src/hdl/include" "src/hdl/private/v_src" "src/hdl/import/v_src" \
-    "src/hdl/ai/v_src" instance t_lint2 "/t_lin/" "import/common" "ai/common" "/enc/" vhd_src; do
+expect_ok "incdir: with decoy directories PASS" lint
+expect_eq "incdir: decoys present, only common and the include of HDL_KIND/HDL_CATEGORY listed (A3)" \
+    "$(printf '%s\n' "$CMN_INC" "$PRIV_INC")" "$(summary_incdirs)"
+expect_eq "incdir: decoys present, command line in order (A3)" \
+    "$(printf '%s\n' "$CMN_INC" "$PRIV_INC")" "$(cmd_incdirs)"
+for d in rtl_common "/t_lint/src/hdl/" "/t_lint/v_src/" "private/common/" "/import/" "/ai/" \
+    "/bus/" "/cpu/" "/mem/" t_lint2 "/t_lin/" vhd_src instance "/enc/" "v_src/include" \
+    "peripheral/include"; do
     expect_eq "incdir: '$d' not listed" "" "$( (summary_incdirs; cmd_incdirs) | grep -F -- "$d")"
 done
 expect_eq "incdir: the project's src/hdl/include not listed" "" \
     "$( (summary_incdirs; cmd_incdirs) | grep -xE '(\./)?src/hdl/include')"
 
-mv "$SRC/include" "$TMP/private_inc.off"
-expect_ok "incdir: missing private directory skipped" lint
-cp "$OUT" "$TMP/inc_skip.txt"
-expect_no_fixed "incdir: no include error for missing directories" \
-    "Include directory not found" "$TMP/inc_skip.txt"
-expect_eq "incdir: common, import, ai listed" \
-    "$(printf '%s\n' "$CMN_INC" "$IMP_INC" "$AI_INC")" "$(summary_incdirs)"
+# Every kind and every category (A3): the Makefile values choose the
+# IP include directory; the decoys stay in place.
+for kc in import:bus ai:cpu import:mem private:mem ai:peripheral; do
+    k="${kc%%:*}"; c="${kc#*:}"
+    mkdir -p "$W/$k/v_src/$c/t_lint/include"
+    write_mk "$k" "$c"
+    expect_ok "incdir: HDL_KIND=$k HDL_CATEGORY=$c PASS" lint
+    expect_eq "incdir: HDL_KIND=$k HDL_CATEGORY=$c lists common, then src/hdl/$k/v_src/$c/t_lint/include (A3)" \
+        "$(printf '%s\n' "$CMN_INC" "$(ip_inc "$k" "$c")")" "$(summary_incdirs)"
+    expect_eq "incdir: HDL_KIND=$k HDL_CATEGORY=$c command line in order (A3)" \
+        "$(printf '%s\n' "$CMN_INC" "$(ip_inc "$k" "$c")")" "$(cmd_incdirs)"
+done
+write_mk private peripheral
 
+# D11: a Makefile value wins over the environment (origin file): lint
+# runs with the Makefile values and their include directory.
+mkdir -p "$W/ai/v_src/cpu/t_lint/include"
+expect_ok "incdir: Makefile private/peripheral with HDL_KIND=ai HDL_CATEGORY=cpu in the environment PASS (D11)" \
+    env HDL_KIND=ai HDL_CATEGORY=cpu make -C "$IP" --no-print-directory lint
+expect_eq "incdir: the Makefile values choose the include directory, not the environment (D11)" \
+    "$(printf '%s\n' "$CMN_INC" "$PRIV_INC")" "$(summary_incdirs)"
+# D11: values assigned after the include line of ip.mk are the ones
+# checked and used for the include directories.
+# write_mk_after <kind> <category>: the assignments after the include.
+write_mk_after() {
+    cat > "$IP/Makefile" <<EOF
+PROJECT_NAME := t_lint
+
+HDL_TOP   := t_top
+HDL_FILES  = \$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_lint/t_top.sv \\
+             \$(RTL_SRC_DIR)/hdl/private/v_src/common/c_sub.sv
+
+include \$(dir \$(abspath \$(lastword \$(MAKEFILE_LIST))))../../common/make/ip.mk
+
+HDL_KIND     := $1
+HDL_CATEGORY := $2
+EOF
+}
+for kc in private:peripheral ai:cpu; do
+    k="${kc%%:*}"; c="${kc#*:}"
+    write_mk_after "$k" "$c"
+    expect_ok "incdir: HDL_KIND=$k HDL_CATEGORY=$c assigned after the include line PASS (D11)" lint
+    expect_eq "incdir: assigned after the include line, include directory of $k/$c used (D11)" \
+        "$(printf '%s\n' "$CMN_INC" "$(ip_inc "$k" "$c")")" "$(summary_incdirs)"
+    expect_eq "incdir: assigned after the include line, command line of $k/$c (D11)" \
+        "$(printf '%s\n' "$CMN_INC" "$(ip_inc "$k" "$c")")" "$(cmd_incdirs)"
+done
+rmdir "$W/ai/v_src/cpu/t_lint/include"
+# CR-B-101 (D11): make keeps trailing blanks of a value (for example
+# before a comment); the include directories are built from the value
+# the check accepted: exactly common and the IP include, never the
+# kind or category directory itself.
+for kc in 'private # kind:peripheral' 'private:peripheral   ' 'private  # k:peripheral # c'; do
+    write_mk "${kc%%:*}" "${kc#*:}"
+    expect_ok "incdir: Makefile values with trailing blanks or a comment ('$kc') PASS (CR-B-101)" lint
+    expect_eq "incdir: trailing blanks or a comment ('$kc'): exactly common and the IP include listed (CR-B-101)" \
+        "$(printf '%s\n' "$CMN_INC" "$PRIV_INC")" "$(summary_incdirs)"
+    expect_eq "incdir: trailing blanks or a comment ('$kc'): command line exactly common and the IP include (CR-B-101)" \
+        "$(printf '%s\n' "$CMN_INC" "$PRIV_INC")" "$(cmd_incdirs)"
+done
+write_mk private peripheral
+
+# Missing directories are skipped, each on its own (A3).
+mv "$SRC/include" "$TMP/private_inc.off"
+expect_ok "incdir: missing IP include directory skipped" lint
+cp "$OUT" "$TMP/inc_skip.txt"
+expect_no_fixed "incdir: no include error for a missing IP include directory" \
+    "Include directory not found" "$TMP/inc_skip.txt"
+expect_eq "incdir: missing IP include directory: only common listed (A3)" "$CMN_INC" "$(summary_incdirs)"
+mv "$TMP/private_inc.off" "$SRC/include"
 mv "$CMN/include" "$TMP/cmn_inc.off"
-rmdir "$W/import/t_lint/v_src/include" "$W/ai/t_lint/v_src/include"
+expect_ok "incdir: missing common include directory skipped" lint
+cp "$OUT" "$TMP/inc_skip2.txt"
+expect_no_fixed "incdir: no include error for a missing common include directory" \
+    "Include directory not found" "$TMP/inc_skip2.txt"
+expect_eq "incdir: missing common include directory: only the IP include listed (A3)" \
+    "$PRIV_INC" "$(summary_incdirs)"
+
+mv "$SRC/include" "$TMP/private_inc.off"
 expect_ok "incdir: no include directory at all PASS" lint
 cp "$OUT" "$TMP/inc_none.txt"
 expect_no_fixed "incdir: no include directory, no include error" \
     "Include directory not found" "$TMP/inc_none.txt"
-expect_eq "incdir: no include directory listed" "" "$(summary_incdirs)"
-expect_eq "incdir: no include directory on the command line" "" "$(cmd_incdirs)"
+expect_eq "incdir: no include directory listed (decoys present)" "" "$(summary_incdirs)"
+expect_eq "incdir: no include directory on the command line (decoys present)" "" "$(cmd_incdirs)"
 
 # Boundary: a regular file named include is not a directory.
-: > "$W/ai/t_lint/v_src/include"
+: > "$SRC/include"
 : > "$CMN/include"
 expect_ok "incdir: regular files named include skipped" lint
 expect_eq "incdir: regular files named include not listed" "" "$(summary_incdirs)"
-rm -f "$W/ai/t_lint/v_src/include" "$CMN/include"
+rm -f "$SRC/include" "$CMN/include"
 mv "$TMP/private_inc.off" "$SRC/include"
 mv "$TMP/cmn_inc.off" "$CMN/include"
-while IFS= read -r d; do rmdir "$d"; done <<EOF
+while IFS= read -r d; do rm_empty "$d"; done <<EOF
 $DECOYS
 EOF
-rmdir "$WS/ip_projects/rtl_common/hdl" "$WS/ip_projects/rtl_common"
+rm_empty "$W/import/v_src/bus/t_lint/include" "$W/ai/v_src/cpu/t_lint/include" \
+    "$W/import/v_src/mem/t_lint/include"
 
 # R3: a workspace without src/hdl/private/ at all (a new clone
 # before make ip; sources below src/hdl/ai/): make lint runs and
-# lists only the include directories that exist.
-mkdir -p "$W/ai/t_lint/v_src/include"
-printf '%s\n' 'module t_ai_only; endmodule' > "$W/ai/t_lint/v_src/t_ai_only.sv"
+# lists only the include directory that exists.
+AI_INC="$(ip_inc ai cpu)"
+write_mk ai cpu
+mkdir -p "$W/ai/v_src/cpu/t_lint/include"
+printf '%s\n' 'module t_ai_only; endmodule' > "$W/ai/v_src/cpu/t_lint/t_ai_only.sv"
 mv "$W/private" "$TMP/private_all.off"
 expect_ok "incdir: no src/hdl/private at all PASS (R3)" \
-    lint HDL_TOP=t_ai_only "HDL_FILES=../../src/hdl/ai/t_lint/v_src/t_ai_only.sv"
+    lint HDL_TOP=t_ai_only "HDL_FILES=../../src/hdl/ai/v_src/cpu/t_lint/t_ai_only.sv"
 cp "$OUT" "$TMP/inc_nopriv.txt"
 expect_no_fixed "incdir: no src/hdl/private, no include error (R3)" \
     "Include directory not found" "$TMP/inc_nopriv.txt"
-expect_eq "incdir: no src/hdl/private, only the ai include listed (R3)" "$AI_INC" "$(summary_incdirs)"
-expect_eq "incdir: no src/hdl/private, only the ai include on the command line (R3)" "$AI_INC" \
+expect_eq "incdir: no src/hdl/private, only the ai/cpu include listed (R3, A3)" "$AI_INC" "$(summary_incdirs)"
+expect_eq "incdir: no src/hdl/private, only the ai/cpu include on the command line (R3, A3)" "$AI_INC" \
     "$(cmd_incdirs)"
-rmdir "$W/ai/t_lint/v_src/include"
+rmdir "$W/ai/v_src/cpu/t_lint/include"
 expect_ok "incdir: no src/hdl/private and no include directory PASS (R3)" \
-    lint HDL_TOP=t_ai_only "HDL_FILES=../../src/hdl/ai/t_lint/v_src/t_ai_only.sv"
+    lint HDL_TOP=t_ai_only "HDL_FILES=../../src/hdl/ai/v_src/cpu/t_lint/t_ai_only.sv"
 expect_eq "incdir: no src/hdl/private and no include directory: none listed (R3)" "" "$(summary_incdirs)"
 mv "$TMP/private_all.off" "$W/private"
-rm -f "$W/ai/t_lint/v_src/t_ai_only.sv"
+rm -f "$W/ai/v_src/cpu/t_lint/t_ai_only.sv"
+rm_empty "$W/ai/v_src/cpu/t_lint"
+write_mk private peripheral
+
+# A3: the Makefile that make ip writes drives make lint.
+GEN="$WS/ip_projects/t_gen"
+expect_ok "generated: make ip NAME=t_gen CATEGORY=mem KIND=ai" \
+    make -C "$WS" --no-print-directory ip NAME=t_gen CATEGORY=mem KIND=ai
+expect_grep "generated: Makefile sets HDL_KIND := ai (A3)" '^HDL_KIND[[:space:]]*:=[[:space:]]*ai[[:space:]]*$' \
+    "$GEN/Makefile"
+expect_grep "generated: Makefile sets HDL_CATEGORY := mem (A3)" \
+    '^HDL_CATEGORY[[:space:]]*:=[[:space:]]*mem[[:space:]]*$' "$GEN/Makefile"
+mkdir -p "$W/ai/v_src/mem/t_gen"
+printf '%s\n' 'module t_gen; endmodule' > "$W/ai/v_src/mem/t_gen/t_gen.sv"
+expect_ok "generated: make lint with the generated Makefile PASS" \
+    make -C "$GEN" --no-print-directory lint HDL_TOP=t_gen "HDL_FILES=../../src/hdl/ai/v_src/mem/t_gen/t_gen.sv"
+expect_eq "generated: include directories from the generated HDL_KIND and HDL_CATEGORY (A3)" \
+    "$(printf '%s\n' "$CMN_INC" ../../src/hdl/ai/v_src/mem/t_gen/include)" \
+    "$(summary_incdirs "$GEN/reports/lint/SUMMARY.md")"
 
 write_env "$HAVE_VL"
 rm -f "$SUMMARY"
@@ -848,14 +1183,16 @@ if [[ "$HAVE_VL" != 1 ]]; then
         "ENABLE_VERILATOR=0 keeps real SUMMARY.md" \
         "incdir: header through common include" \
         "incdir: header through ai include" "incdir: header through import include" \
+        "incdir: header of another kind not used" \
         "incdir: project-internal kind include not used" \
         "incdir: instance include not used" "incdir: earlier include directories not used" \
         "incdir: no include directory lint" "incdir: lint without src/hdl/private (R3)"; do
         not_tested "$c"
     done
 else
-    # Clean design: sources below src/hdl/private/t_lint, shared
-    # header and submodule below src/hdl/private/common.
+    # Clean design: sources below src/hdl/private/v_src/peripheral/
+    # t_lint, shared header and submodule below
+    # src/hdl/private/v_src/common.
     expect_ok "clean design PASS" lint
     expect_grep "clean summary written" '^- Result   : PASS$' "$SUMMARY"
     expect_eq "clean 0 errors" "0" "$(summary_field Errors)"
@@ -864,16 +1201,16 @@ else
     expect_grep "clean top" '^- Top      : t_top$' "$SUMMARY"
     expect_grep "clean tool version" '^- Tool     : Verilator ' "$SUMMARY"
     expect_grep "file list relative to the project" \
-        '^- \.\./\.\./src/hdl/private/t_lint/v_src/t_top\.sv$' "$SUMMARY"
-    expect_grep "file list common relative" '^- \.\./\.\./src/hdl/private/common/v_src/c_sub\.sv$' "$SUMMARY"
+        '^- \.\./\.\./src/hdl/private/v_src/peripheral/t_lint/t_top\.sv$' "$SUMMARY"
+    expect_grep "file list common relative" '^- \.\./\.\./src/hdl/private/v_src/common/c_sub\.sv$' "$SUMMARY"
     expect_grep "include dir common relative" \
-        '^- \.\./\.\./src/hdl/private/common/v_src/include$' "$SUMMARY"
+        '^- \.\./\.\./src/hdl/private/v_src/common/include$' "$SUMMARY"
     expect_grep "include dir of the IP relative" \
-        '^- \.\./\.\./src/hdl/private/t_lint/v_src/include$' "$SUMMARY"
+        '^- \.\./\.\./src/hdl/private/v_src/peripheral/t_lint/include$' "$SUMMARY"
     expect_no_fixed "no rtl_common include directory" "rtl_common" "$SUMMARY"
     expect_grep "log first line is CMD" '^CMD: ' <(head -n 1 "$LOG")
     expect_grep "log CMD uses -Wall and --top-module" \
-        '--lint-only -Wall -Wno-fatal .*--top-module t_top \.\./\.\./src/hdl/private/t_lint/v_src/t_top\.sv \.\./\.\./src/hdl/private/common/v_src/c_sub\.sv$' \
+        '--lint-only -Wall -Wno-fatal .*--top-module t_top \.\./\.\./src/hdl/private/v_src/peripheral/t_lint/t_top\.sv \.\./\.\./src/hdl/private/v_src/common/c_sub\.sv$' \
         <(head -n 1 "$LOG")
     expect_eq "log last line is EXIT: 0" "EXIT: 0" "$(tail -n 1 "$LOG")"
 
@@ -948,7 +1285,7 @@ else
     expect_grep "IP header warning location" \
         "^WIDTHTRUNC \\| $S_RE/include/t_lwarn\\.svh:[0-9]+:[0-9]+ \\| " "$SUMMARY"
     expect_grep "common header warning location" \
-        '^WIDTHTRUNC \| \.\./\.\./src/hdl/private/common/v_src/include/t_cwarn\.svh:[0-9]+:[0-9]+ \| ' "$SUMMARY"
+        '^WIDTHTRUNC \| \.\./\.\./src/hdl/private/v_src/common/include/t_cwarn\.svh:[0-9]+:[0-9]+ \| ' "$SUMMARY"
 
     # Syntax error inside a header.
     expect_fail "error in header FAIL" "Lint FAIL" lint HDL_TOP=t_errhdr "HDL_FILES=$S/t_errhdr.sv"
@@ -958,7 +1295,7 @@ else
     # Header included by its absolute path (workspace src/).
     expect_ok "absolute include PASS" lint HDL_TOP=t_abs "HDL_FILES=$S/t_abs.sv"
     expect_grep "absolute include location masked" \
-        '^WIDTHTRUNC \| <RTL_ROOT>/src/hdl/private/t_lint/v_src/include/t_abswarn\.svh:[0-9]+:[0-9]+ \| ' \
+        '^WIDTHTRUNC \| <RTL_ROOT>/src/hdl/private/v_src/peripheral/t_lint/include/t_abswarn\.svh:[0-9]+:[0-9]+ \| ' \
         "$SUMMARY"
     for s in "$TMP" "$TMP_P" "$HOME"; do
         expect_no_fixed "absolute include summary has no '$s'" "$s" "$SUMMARY"
@@ -1000,11 +1337,13 @@ else
     mv "$TMP/cmn_inc.off" "$CMN/include"
     expect_ok "incdir: header through common include PASS" lint
 
-    # Headers found through the import and ai include
-    # directories of the IP (not next to the design file); without
-    # the directory the header is missing and Verilator still runs.
-    for k in ai import; do
-        KD="$WS/src/hdl/$k/t_lint/v_src"
+    # Headers found through the include directory of the IP in the
+    # kind and category of the Makefile (A3; not next to the design
+    # file); without the directory the header is missing and
+    # Verilator still runs.
+    for kc in ai:cpu import:bus; do
+        k="${kc%%:*}"; c="${kc#*:}"
+        KD="$WS/src/hdl/$k/v_src/$c/t_lint"
         mkdir -p "$KD/include"
         printf '`define T_%s_ONE 1'"'"'b1\n' "$k" > "$KD/include/t_${k}_h.svh"
         cat > "$KD/t_${k}_top.sv" <<EOF
@@ -1017,22 +1356,37 @@ module t_${k}_top (
 endmodule
 \`default_nettype wire
 EOF
-        expect_ok "incdir: header through $k include PASS" \
-            lint HDL_TOP=t_${k}_top "HDL_FILES=../../src/hdl/$k/t_lint/v_src/t_${k}_top.sv"
+        write_mk "$k" "$c"
+        expect_ok "incdir: header through $k include PASS (HDL_KIND=$k HDL_CATEGORY=$c, A3)" \
+            lint HDL_TOP=t_${k}_top "HDL_FILES=../../src/hdl/$k/v_src/$c/t_lint/t_${k}_top.sv"
         mv "$KD/include" "$TMP/${k}_inc.off"
         expect_fail "incdir: without $k include the header is missing" "Lint FAIL" \
-            lint HDL_TOP=t_${k}_top "HDL_FILES=../../src/hdl/$k/t_lint/v_src/t_${k}_top.sv"
+            lint HDL_TOP=t_${k}_top "HDL_FILES=../../src/hdl/$k/v_src/$c/t_lint/t_${k}_top.sv"
         expect_grep "incdir: $k header listed as missing" "t_${k}_h\\.svh" "$SUMMARY"
         mv "$TMP/${k}_inc.off" "$KD/include"
+        # The include directory of another kind (or category) is not
+        # used: with the Makefile of private/peripheral the header is
+        # missing.
+        write_mk private peripheral
+        expect_fail "incdir: header of another kind not used ($k/$c with HDL_KIND=private, A3)" "Lint FAIL" \
+            lint HDL_TOP=t_${k}_top "HDL_FILES=../../src/hdl/$k/v_src/$c/t_lint/t_${k}_top.sv"
+        expect_grep "incdir: $k header listed as missing with HDL_KIND=private" "t_${k}_h\\.svh" "$SUMMARY"
+        write_mk "$k" bus
+        [[ "$c" == bus ]] && write_mk "$k" cpu
+        expect_fail "incdir: header of another category not used ($k/$c with another HDL_CATEGORY, A3)" \
+            "Lint FAIL" lint HDL_TOP=t_${k}_top "HDL_FILES=../../src/hdl/$k/v_src/$c/t_lint/t_${k}_top.sv"
+        write_mk private peripheral
     done
 
     # R3: Verilator runs in a workspace without src/hdl/private/ at
-    # all; only the existing include directories are passed.
+    # all; only the existing include directory is passed.
     mv "$WS/src/hdl/private" "$TMP/private_all.off"
+    write_mk ai cpu
     expect_ok "incdir: lint without src/hdl/private (R3) PASS" \
-        lint HDL_TOP=t_ai_top "HDL_FILES=../../src/hdl/ai/t_lint/v_src/t_ai_top.sv"
-    expect_eq "incdir: lint without src/hdl/private (R3): import and ai include listed" \
-        "$(printf '%s\n' "$IMP_INC" "$AI_INC")" "$(summary_incdirs)"
+        lint HDL_TOP=t_ai_top "HDL_FILES=../../src/hdl/ai/v_src/cpu/t_lint/t_ai_top.sv"
+    expect_eq "incdir: lint without src/hdl/private (R3): only the ai/cpu include listed (A3)" \
+        "$(ip_inc ai cpu)" "$(summary_incdirs)"
+    write_mk private peripheral
     mv "$TMP/private_all.off" "$WS/src/hdl/private"
 
     # Include directories inside the project (the dropped layout
@@ -1054,12 +1408,17 @@ EOF
         rm -rf "$IP/src/hdl/$k" "$SRC/t_p${k}_top.sv"
     done
 
-    # The earlier include directories (the project's src/hdl/include
-    # and ip_projects/rtl_common/hdl/include) are not used.
-    mkdir -p "$IP/src/hdl/include" "$WS/ip_projects/rtl_common/hdl/include"
+    # The earlier include directories (the project's src/hdl/include,
+    # ip_projects/rtl_common/hdl/include, and the layout before
+    # change B: src/hdl/private/<ip>/v_src/include and
+    # src/hdl/private/common/v_src/include) are not used.
+    mkdir -p "$IP/src/hdl/include" "$WS/ip_projects/rtl_common/hdl/include" \
+        "$WS/src/hdl/private/t_lint/v_src/include" "$WS/src/hdl/private/common/v_src/include"
     printf '`define T_E1_ONE 1'"'"'b1\n' > "$IP/src/hdl/include/t_e1_h.svh"
     printf '`define T_E2_ONE 1'"'"'b1\n' > "$WS/ip_projects/rtl_common/hdl/include/t_e2_h.svh"
-    for e in e1 e2; do
+    printf '`define T_E3_ONE 1'"'"'b1\n' > "$WS/src/hdl/private/t_lint/v_src/include/t_e3_h.svh"
+    printf '`define T_E4_ONE 1'"'"'b1\n' > "$WS/src/hdl/private/common/v_src/include/t_e4_h.svh"
+    for e in e1 e2 e3 e4; do
         cat > "$SRC/t_${e}_top.sv" <<EOF
 \`include "t_${e}_h.svh"
 module t_${e}_top (
@@ -1073,12 +1432,12 @@ EOF
         expect_grep "incdir: earlier include header listed as missing ($e)" "t_${e}_h\\.svh" "$SUMMARY"
         rm -f "$SRC/t_${e}_top.sv"
     done
-    rm -rf "$IP/src/hdl/include" "$WS/ip_projects/rtl_common"
+    rm -rf "$IP/src/hdl/include" "$WS/ip_projects/rtl_common" "$WS/src/hdl/private/t_lint" \
+        "$WS/src/hdl/private/common"
 
     # No include directory at all.
     mv "$CMN/include" "$TMP/cmn_inc.off"
     mv "$SRC/include" "$TMP/private_inc.off"
-    for k in ai import; do mv "$WS/src/hdl/$k/t_lint/v_src/include" "$TMP/${k}_inc.off"; done
     expect_ok "incdir: no include directory lint PASS" \
         lint HDL_TOP=t_warn "$WARN_FILES"
     cp "$OUT" "$TMP/inc_none_vl.txt"
@@ -1086,7 +1445,6 @@ EOF
         "Include directory not found" "$TMP/inc_none_vl.txt"
     mv "$TMP/private_inc.off" "$SRC/include"
     mv "$TMP/cmn_inc.off" "$CMN/include"
-    for k in ai import; do mv "$TMP/${k}_inc.off" "$WS/src/hdl/$k/t_lint/v_src/include"; done
 fi
 
 # ============================================================

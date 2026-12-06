@@ -44,23 +44,22 @@
 **/[Ss][Rr][Cc]/[Hh][Dd][Ll]/
 
 # Workspace src/hdl/: import/ and ai/ keep their .gitkeep and
-# track the language directories of each <name>/. private/ and
-# every other entry are ignored as a whole: private/ is not in
-# the repository (make ip creates it).
+# track their language directories v_src/ and vhd_src/ as a whole
+# (<category>/<ip_name>/ and common/ below them). private/ and
+# every other entry (also the former <kind>/<name>/ layout and
+# files directly below a kind) are ignored as a whole: private/
+# is not in the repository (make ip creates it with KIND=private,
+# the default).
 !/src/hdl/
 /src/hdl/*
 !/src/hdl/import/
 !/src/hdl/ai/
 /src/hdl/import/*
 /src/hdl/ai/*
-!/src/hdl/import/*/
-!/src/hdl/ai/*/
-/src/hdl/import/*/*
-/src/hdl/ai/*/*
-!/src/hdl/import/*/v_src/
-!/src/hdl/import/*/vhd_src/
-!/src/hdl/ai/*/v_src/
-!/src/hdl/ai/*/vhd_src/
+!/src/hdl/import/v_src/
+!/src/hdl/import/vhd_src/
+!/src/hdl/ai/v_src/
+!/src/hdl/ai/vhd_src/
 
 # System projects: only the HDL files of block design modules
 # (instance/v_src/, instance/vhd_src/, also in subdirectories).

@@ -35,6 +35,9 @@ trap cleanup EXIT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
       GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE \
       GIT_CEILING_DIRECTORIES MSG FORCE NAME
+# Variables of make ip (exported by the root Makefile) and of a
+# parent make (CR-B-004).
+unset CATEGORY KIND PART BOARD MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 export HOME="$TMP/home"
 export GIT_CONFIG_NOSYSTEM=1
 mkdir -p "$HOME"
@@ -566,8 +569,10 @@ expect_eq "workspace tree clean after the ip_projects engineer checks" "" "$(w s
 # ============================================================
 # What may not be read is not tracked (DESIGN_RULES Source
 # Tree): below the workspace src/hdl only the language
-# directories of import/<name>/ and ai/<name>/ and the .gitkeep
-# files of import/ and ai/ are tracked; src/hdl/private/ is not
+# directories import/v_src/, import/vhd_src/, ai/v_src/, and
+# ai/vhd_src/ (as a whole, A5) and the .gitkeep files of import/
+# and ai/ are tracked; the earlier layout <kind>/<name>/<lang>/ and
+# files directly below a kind are not; src/hdl/private/ is not
 # part of the repository at all, not even its .gitkeep (R1);
 # below a system project's src/hdl only HDL files in
 # the language directories of instance/; below an IP project's
@@ -581,12 +586,19 @@ expect_eq "workspace tree clean after the ip_projects engineer checks" "" "$(w s
 TRK_BASE="$(w rev-parse HEAD)"
 
 # ign_matrix <name> <yes|no> <path...>: the workspace .gitignore
-# ignores (yes) or does not ignore (no) each untracked path.
+# ignores (yes) or does not ignore (no) each untracked path. Any
+# other exit status of check-ignore fails the row.
 ign_matrix() {
-    local name="$1" want="$2" p got wrong=""
+    local name="$1" want="$2" p got rc wrong=""
     shift 2
     for p in "$@"; do
-        if w check-ignore -q "$p" >/dev/null 2>&1; then got=yes; else got=no; fi
+        rc=0
+        w check-ignore -q "$p" >/dev/null 2>&1 || rc=$?
+        case "$rc" in
+            0) got=yes ;;
+            1) got=no ;;
+            *) wrong="$wrong $p(check-ignore exit $rc)"; continue ;;
+        esac
         [[ "$got" == "$want" ]] || wrong="$wrong $p"
     done
     expect_eq "$name" "" "$wrong"
@@ -607,20 +619,71 @@ ign_matrix "tracking: private/ ignored (also common/)" yes \
     $H/private/t_ip/v_src/a.sv $H/private/t_ip/v_src/include/a.svh $H/private/t_ip/vhd_src/a.vhd \
     $H/private/t_ip/v_src/sub/b.v $H/private/common/v_src/include/rtl_defs.svh \
     $H/private/common/v_src/rst_sync.sv $H/private/t_ip/notes.txt $H/private/t_ip/v_src/NOTES
+ign_matrix "tracking: private/ ignored in the new layout, shared code included (A5, B4)" yes \
+    $H/private/v_src/cpu/t_ip/a.sv $H/private/v_src/cpu/t_ip/include/a.svh \
+    $H/private/vhd_src/bus/t_ip/a.vhd $H/private/v_src/mem/t_ip/sub/b.v \
+    $H/private/v_src/common/include/rtl_defs.svh $H/private/v_src/common/include/rtl_func.svh \
+    $H/private/v_src/common/rst_sync.sv $H/private/vhd_src/common/c.vhd \
+    $H/private/v_src/peripheral/t_ip/notes.txt $H/private/v_src/peripheral/t_ip/LICENSE \
+    $H/private/v_src/x.sv $H/private/v_src/dsp/t_ip/a.sv
 ign_matrix "tracking: files outside the kinds' language directories ignored" yes \
     $H/x.v $H/NOTES $H/v_src/a.v $H/vhd_src/a.vhd $H/include/a.svh $H/review/v_src/a.v \
     $H/misc/a.sv $H/misc/sub/a.sv $H/import/a.v $H/ai/a.sv $H/import/t_ip/a.v \
     $H/import/t_ip/include/a.svh $H/import/t_ip/other/a.v $H/ai/t_ip/a.sv $H/ai/t_ip/rtl/a.sv \
     $H/Import/t_ip/v_src/a.v $H/AI/t_ip/v_src/a.sv $H/import/t_ip/V_SRC/a.v $H/ai/t_ip/Vhd_src/a.vhd
-ign_matrix "tracking: import/ and ai/ language directories not ignored" no \
-    $H/import/t_ip/v_src/a.v $H/import/t_ip/v_src/b.sv $H/import/t_ip/v_src/include/c.vh \
-    $H/import/t_ip/v_src/include/d.svh $H/import/t_ip/vhd_src/e.vhd $H/import/t_ip/vhd_src/f.vhdl \
-    $H/import/t_ip/v_src/sub/g.v $H/ai/t_ip/v_src/a.sv $H/ai/t_ip/v_src/include/b.svh \
-    $H/ai/t_ip/vhd_src/c.vhd $H/ai/t_ip/vhd_src/sub/d.vhd $H/ai/common/v_src/e.sv \
-    $H/import/t_ip/v_src/README.md $H/import/t_ip/v_src/x.mem $H/ai/t_ip/vhd_src/x.mem
-ign_matrix "tracking: key, env, swap, and log files in import/ and ai/ still ignored" yes \
+# A5: the earlier layout <kind>/<name>/{v_src,vhd_src}/ and files
+# directly below a kind are ignored; so are language directories in
+# another letter case or with a longer name, and the language
+# directories below src/hdl/ itself.
+# CR-B-012: the key, env, swap, log, and backup names of the earlier
+# layout are ignored with their directory; the generic patterns are
+# tested in the new language directories (rows below).
+ign_matrix "tracking: earlier layout <kind>/<name>/<lang>/ below import/ and ai/ ignored (A5)" yes \
+    $H/import/t_ip/v_src/a.v $H/import/t_ip/v_src/include/c.vh $H/import/t_ip/vhd_src/e.vhd \
+    $H/import/t_ip/v_src/sub/g.v $H/ai/t_ip/v_src/a.sv $H/ai/t_ip/vhd_src/c.vhd \
+    $H/ai/common/v_src/e.sv $H/import/t_ip/v_src/README.md $H/import/t_ip/v_src/.gitkeep \
+    $H/ai/t_ip/v_src/include/.gitkeep $H/ai/t_ip/vhd_src/.gitkeep \
     $H/import/t_ip/v_src/x.key $H/import/t_ip/v_src/.env $H/ai/t_ip/v_src/.a.sv.swp \
-    $H/ai/t_ip/vhd_src/run.log $H/import/t_ip/vhd_src/k.pem
+    $H/ai/t_ip/vhd_src/run.log $H/import/t_ip/vhd_src/k.pem \
+    $H/import/t_ip/v_src/x.sv.bak $H/ai/t_ip/v_src/x.v.orig $H/import/t_ip/vhd_src/x.vhd.bak
+ign_matrix "tracking: files directly below a kind ignored (A5)" yes \
+    $H/import/a.sv $H/ai/b.v $H/import/c.vhd $H/ai/NOTES $H/import/LICENSE $H/ai/README.md
+ign_matrix "tracking: language directories in another case or with another name ignored (A5)" yes \
+    $H/Import/v_src/cpu/t/a.v $H/AI/v_src/cpu/t/a.sv $H/import/V_SRC/cpu/t/a.v \
+    $H/ai/Vhd_src/bus/t/a.vhd $H/import/v_src_old/cpu/t/a.v $H/ai/vhd_srcx/a.vhd \
+    $H/import/v_srcs/a.v $H/ai/src/v_src/a.sv $H/v_src/cpu/t/a.v $H/vhd_src/bus/t/a.vhd
+ign_matrix "tracking: import/ and ai/ language directories of the new layout not ignored (A5)" no \
+    $H/import/v_src/cpu/t_ip/a.v $H/import/v_src/cpu/t_ip/b.sv $H/import/v_src/cpu/t_ip/include/c.vh \
+    $H/import/v_src/cpu/t_ip/include/d.svh $H/import/vhd_src/bus/t_ip/e.vhd \
+    $H/import/vhd_src/bus/t_ip/f.vhdl $H/import/v_src/cpu/t_ip/sub/g.v $H/ai/v_src/mem/t_ip/a.sv \
+    $H/ai/v_src/mem/t_ip/include/b.svh $H/ai/vhd_src/peripheral/t_ip/c.vhd \
+    $H/ai/vhd_src/peripheral/t_ip/sub/d.vhd $H/ai/v_src/common/e.sv $H/ai/vhd_src/common/f.vhd \
+    $H/import/v_src/common/include/g.svh $H/import/v_src/cpu/t_ip/README.md \
+    $H/import/v_src/cpu/t_ip/LICENSE $H/import/vhd_src/bus/t_ip/NOTICE \
+    $H/import/v_src/cpu/t_ip/x.mem $H/ai/vhd_src/peripheral/t_ip/x.mem \
+    $H/ai/v_src/peripheral/t_ip/include/.gitkeep $H/ai/vhd_src/peripheral/t_ip/.gitkeep \
+    $H/import/v_src/bus/t_ip/include/.gitkeep $H/import/vhd_src/bus/t_ip/.gitkeep
+# A5 boundary: the language directories are tracked as a whole, so a
+# file the tree check lists (directly in <lang>/, an unknown
+# category, the wrong language) is still not ignored.
+ign_matrix "tracking: import/ and ai/ language directories tracked as a whole (A5 boundary)" no \
+    $H/import/v_src/x.sv $H/ai/vhd_src/y.vhd $H/ai/v_src/dsp/t/x.sv $H/import/v_src/cpu/x.sv \
+    $H/import/v_src/cpu/t/w.vhd $H/ai/vhd_src/bus/t/w.sv $H/import/v_src/.gitkeep
+ign_matrix "tracking: key, env, swap, and log files in the new import/ and ai/ language directories still ignored (A5)" \
+    yes $H/import/v_src/cpu/t_ip/x.key $H/import/v_src/cpu/t_ip/.env $H/ai/v_src/mem/t_ip/.a.sv.swp \
+    $H/ai/vhd_src/bus/t_ip/run.log $H/import/vhd_src/bus/t_ip/k.pem $H/ai/v_src/x.key
+# Tool output below the new import/ and ai/ language directories
+# stays ignored, as below instance/ (CR-005).
+for t in .Xil xsim.dir obj_dir t.sim; do
+    for f in $H/import/v_src/cpu/t_ip/$t/x.v $H/ai/vhd_src/bus/t_ip/sub/$t/x.vhd; do
+        mk_src "$f" "x"
+    done
+done
+# shellcheck disable=SC2046
+ign_matrix "tracking: tool directories below the import/ and ai/ language directories ignored (A5, CR-005)" yes \
+    $(for t in .Xil xsim.dir obj_dir t.sim; do
+        printf '%s ' "$H/import/v_src/cpu/t_ip/$t/x.v" "$H/ai/vhd_src/bus/t_ip/sub/$t/x.vhd"; done)
+trk_restore
 # R1: src/hdl/private/.gitkeep left the skeleton (now ignored, below).
 ign_matrix "tracking: skeleton .gitkeep files not ignored" no \
     $H/import/.gitkeep $H/ai/.gitkeep \
@@ -659,17 +722,21 @@ expect_eq "tracking: with core.ignoreCase=true case variants of src/hdl/private/
 ign_matrix "tracking: .gitkeep below private/<name>/ ignored" yes \
     $H/private/t_ip/v_src/include/.gitkeep $H/private/t_ip/vhd_src/.gitkeep \
     $H/private/t_ip/.gitkeep
+ign_matrix "tracking: .gitkeep files of make ip KIND=private ignored (A5)" yes \
+    $H/private/v_src/cpu/t_ip/include/.gitkeep $H/private/vhd_src/cpu/t_ip/.gitkeep \
+    $H/private/v_src/.gitkeep $H/private/v_src/common/include/.gitkeep
 ign_matrix "tracking: src/fw, src/app, and src/tb/common not ignored" no \
     src/fw/t_ip/drv.c src/fw/t_ip/drv.h src/app/t_sys/main.c src/tb/common/include/sim.svh \
     src/tb/common/sv/check.sv
-# Shared code at its V14 places: src/hdl/private/common/ ignored,
-# src/tb/common/ tracked (git add -A, dry run).
+# Shared code at its V14 places (B4: src/hdl/private/v_src/common/):
+# private/ ignored, src/tb/common/ tracked (git add -A, dry run).
 for f in $H/private/common/v_src/x.sv $H/private/common/v_src/include/x.svh \
+    $H/private/v_src/common/y.sv $H/private/v_src/common/include/y.svh \
     src/tb/common/include/x.svh src/tb/common/sv/x.sv; do
     mk_src "$f" "// Engineer     : <engineer>"
 done
 w add -A --dry-run >"$TMP/v14_dry.txt" 2>&1
-expect_eq "tracking: git add -A (dry run) adds src/tb/common, not private/common" \
+expect_eq "tracking: git add -A (dry run) adds src/tb/common, not private/v_src/common (B4)" \
     "$(printf '%s\n' "add 'src/tb/common/include/x.svh'" "add 'src/tb/common/sv/x.sv'")" \
     "$(LC_ALL=C sort "$TMP/v14_dry.txt")"
 trk_restore
@@ -721,19 +788,30 @@ ign_matrix "tracking: HDL of an IP project without its own .gitignore ignored" y
     ip_projects/t_bare/src/hdl/import/v_src/b.v ip_projects/t_bare/src/hdl/x.mem \
     ip_projects/t_bare/src/hdl/NOTES ip_projects/t_bare/src/hdl/v_src/c.vhd
 
-# git-commit stages only the readable places.
+# git-commit stages only the readable places (A5: the new layout of
+# import/ and ai/; private/, the earlier layout, and files directly
+# below a kind are not staged).
 for f in $H/private/.gitkeep $H/import/.gitkeep $H/ai/.gitkeep \
     $H/private/t_ip/v_src/include/.gitkeep $H/private/t_ip/vhd_src/.gitkeep \
+    $H/private/v_src/cpu/t_ip/include/.gitkeep $H/private/vhd_src/cpu/t_ip/.gitkeep \
+    $H/ai/v_src/cpu/t_ip/include/.gitkeep $H/ai/vhd_src/cpu/t_ip/.gitkeep \
+    $H/import/t_ip/v_src/include/.gitkeep \
     src/fw/t_ip/.gitkeep src/app/t_sys/.gitkeep src/tb/common/.gitkeep \
     ip_projects/t_ip/src/hdl/.gitkeep; do
     mk_keep "$f"
 done
 hdl "$H/private/t_ip/v_src/p_top.sv" "// Engineer     : $REAL_NAME"
 hdl "$H/private/common/v_src/include/p_defs.svh" "// Engineer     : $REAL_NAME"
+hdl "$H/private/v_src/cpu/t_ip/p_new.sv" "// Engineer     : $REAL_NAME"
+hdl "$H/private/v_src/common/include/p_cdefs.svh" "// Engineer     : $REAL_NAME"
+hdl "$H/private/vhd_src/cpu/t_ip/p_ent.vhd" "// Engineer     : $REAL_NAME"
 hdl "$H/p_loose.v" "// Engineer     : $REAL_NAME"
 hdl "$H/import/t_ip/p_loose.v" "// Engineer     : $REAL_NAME"
-hdl "$H/import/t_ip/v_src/i_mod.v" "// Engineer     : <engineer>"
-hdl "$H/ai/t_ip/v_src/a_mod.sv" "// Engineer     : <engineer>"
+hdl "$H/import/t_ip/v_src/o_mod.v" "// Engineer     : $REAL_NAME"
+hdl "$H/ai/o_loose.sv" "// Engineer     : $REAL_NAME"
+hdl "$H/import/v_src/bus/t_ip/i_mod.v" "// Engineer     : <engineer>"
+hdl "$H/ai/v_src/cpu/t_ip/a_mod.sv" "// Engineer     : <engineer>"
+mk_src "$H/import/vhd_src/bus/t_ip/LICENSE" "licence text"
 mk_src src/fw/t_ip/drv.c "int drv;"
 mkdir -p "$WORK/projects/t_sys"
 cp "$WORK/common/templates/project/.gitignore" "$WORK/projects/t_sys/.gitignore"
@@ -752,12 +830,15 @@ hdl src/tb/common/sv/c_check.sv "// Engineer     : <engineer>"
 expect_ok "git-commit with private and misplaced files present" \
     commit_accepted "feat: source tree"
 # R1: $H/private/.gitkeep is no longer staged.
-expect_eq "git-commit staged only the readable places and the skeleton" \
+expect_eq "git-commit staged only the readable places and the skeleton (A5)" \
     "$(LC_ALL=C sort <<EOF
 $H/ai/.gitkeep
-$H/ai/t_ip/v_src/a_mod.sv
+$H/ai/v_src/cpu/t_ip/a_mod.sv
+$H/ai/v_src/cpu/t_ip/include/.gitkeep
+$H/ai/vhd_src/cpu/t_ip/.gitkeep
 $H/import/.gitkeep
-$H/import/t_ip/v_src/i_mod.v
+$H/import/v_src/bus/t_ip/i_mod.v
+$H/import/vhd_src/bus/t_ip/LICENSE
 ip_projects/t_ip/src/hdl/.gitkeep
 ip_projects/t_ip/src/tb/t_tb.sv
 projects/t_sys/.gitignore
@@ -773,13 +854,17 @@ expect_eq "  nothing below src/hdl/private/ tracked after the commit (R1)" "" "$
 trk_restore
 
 # Engineer check on the tracked places of the source tree.
-hdl "$H/import/t_ip/v_src/real_i.sv" "// Engineer     : $REAL_NAME"
-expect_ok "git-commit refuses a real name in src/hdl/import/<name>/v_src" \
-    commit_refused "$H/import/t_ip/v_src/real_i.sv"
+hdl "$H/import/v_src/cpu/t_ip/real_i.sv" "// Engineer     : $REAL_NAME"
+expect_ok "git-commit refuses a real name in src/hdl/import/v_src/<category>/<ip>" \
+    commit_refused "$H/import/v_src/cpu/t_ip/real_i.sv"
 trk_restore
-hdl "$H/ai/t_ip/v_src/include/real_a.svh" "// Engineer     : $REAL_NAME"
-expect_ok "git-commit refuses a real name in src/hdl/ai/<name>/v_src/include" \
-    commit_refused "$H/ai/t_ip/v_src/include/real_a.svh"
+hdl "$H/ai/v_src/mem/t_ip/include/real_a.svh" "// Engineer     : $REAL_NAME"
+expect_ok "git-commit refuses a real name in src/hdl/ai/v_src/<category>/<ip>/include" \
+    commit_refused "$H/ai/v_src/mem/t_ip/include/real_a.svh"
+trk_restore
+hdl "$H/ai/v_src/common/real_c.sv" "// Engineer     : $REAL_NAME"
+expect_ok "git-commit refuses a real name in src/hdl/ai/v_src/common" \
+    commit_refused "$H/ai/v_src/common/real_c.sv"
 trk_restore
 hdl src/tb/common/sv/real_tb.sv "// Engineer     : $REAL_NAME"
 expect_ok "git-commit refuses a real name in src/tb/common" \
@@ -791,6 +876,88 @@ hdl projects/t_sys/src/hdl/instance/v_src/real_s.v "// Engineer     : $REAL_NAME
 expect_ok "git-commit refuses a real name in a system project's instance/v_src" \
     commit_refused projects/t_sys/src/hdl/instance/v_src/real_s.v
 trk_restore
+
+# A5 with the generator: make ip KIND=ai and KIND=import create
+# .gitkeep files that git-commit stages and accepts; make ip
+# KIND=private adds nothing below src/hdl/.
+# gen_src <name>: workspace source paths of <name> in the last commit.
+trk_last() { w diff-tree -r -z --no-commit-id --name-only --no-renames HEAD | tr '\0' '\n' | LC_ALL=C sort; }
+gen_src() { trk_last | grep -E "^src/.*/$1(/|\$)"; }
+PH0="// Engineer     : <engineer>"
+expect_ok "make ip NAME=t_gai CATEGORY=mem KIND=ai" mk ip NAME=t_gai CATEGORY=mem KIND=ai
+expect_ok "git-commit accepts the project and sources of make ip KIND=ai (A5)" \
+    commit_accepted "feat: generated ai IP"
+expect_eq "  committed the .gitkeep files of ai/{v_src,vhd_src}/mem/<ip> and src/fw/<ip> (A5)" \
+    "$(printf '%s\n' $H/ai/v_src/mem/t_gai/include/.gitkeep $H/ai/vhd_src/mem/t_gai/.gitkeep \
+        src/fw/t_gai/.gitkeep | LC_ALL=C sort)" "$(gen_src t_gai)"
+expect_eq "  committed the IP project (A5)" yes \
+    "$(trk_last | grep -qx 'ip_projects/t_gai/Makefile' && echo yes || echo no)"
+expect_ok "make ip NAME=t_gim CATEGORY=bus KIND=import" mk ip NAME=t_gim CATEGORY=bus KIND=import
+expect_ok "git-commit accepts the project and sources of make ip KIND=import (A5)" \
+    commit_accepted "feat: generated import IP"
+expect_eq "  committed the .gitkeep files of import/{v_src,vhd_src}/bus/<ip> and src/fw/<ip> (A5)" \
+    "$(printf '%s\n' src/fw/t_gim/.gitkeep $H/import/v_src/bus/t_gim/include/.gitkeep \
+        $H/import/vhd_src/bus/t_gim/.gitkeep | LC_ALL=C sort)" "$(gen_src t_gim | LC_ALL=C sort)"
+expect_ok "make ip NAME=t_gpv CATEGORY=cpu (KIND private)" mk ip NAME=t_gpv CATEGORY=cpu
+# CR-B-008: the exit status of git is part of each negative row.
+GPV_ST="$(w status --porcelain --untracked-files=all)"; GPV_RC=$?
+expect_eq "  git status (exit 0) lists nothing below src/hdl/ after make ip KIND=private (A5)" "0:" \
+    "$GPV_RC:$(printf '%s\n' "$GPV_ST" | grep -F " $H/")"
+expect_ok "git-commit accepts the project of make ip KIND=private" \
+    commit_accepted "feat: generated private IP"
+expect_eq "  committed only src/fw/<ip> of the workspace sources (A5)" "src/fw/t_gpv/.gitkeep" \
+    "$(gen_src t_gpv)"
+GPV_LS="$(w ls-files -- "$H/private")"; GPV_RC=$?
+expect_eq "  git ls-files (exit 0): nothing below src/hdl/private/ tracked (A5)" "0:" "$GPV_RC:$GPV_LS"
+w reset -q --hard "$TRK_BASE"
+trk_restore
+
+# A5 boundary (D5): files the tree check lists but that lie inside
+# the import/ and ai/ language directories are committed (tracked as
+# a whole; the tree check reports them). This replaces the earlier
+# rule-1 refusal of src/hdl/import/v_src/a.v; the same file name stays
+# refused outside the readable places (rule-1 rows below).
+mk_src "$H/import/v_src/x_top.sv" "$PH0"
+mk_src "$H/import/v_src/a.v" "$PH0"
+mk_src "$H/ai/v_src/dsp/t/x.sv" "$PH0"
+mk_src "$H/import/v_src/cpu/t/w.vhd" "-- Engineer     : <engineer>"
+expect_ok "git-commit accepts files inside the import/ and ai/ language directories in any place (A5 boundary, D5)" \
+    commit_accepted "feat: language directories as a whole"
+expect_eq "  committed exactly the four files (D5)" \
+    "$(printf '%s\n' $H/ai/v_src/dsp/t/x.sv $H/import/v_src/a.v $H/import/v_src/cpu/t/w.vhd \
+        $H/import/v_src/x_top.sv | LC_ALL=C sort)" "$(trk_last)"
+w reset -q --hard "$TRK_BASE"
+trk_restore
+# D5: the Engineer check still applies to those files.
+hdl "$H/import/v_src/x_real.sv" "// Engineer     : $REAL_NAME"
+hdl "$H/ai/v_src/dsp/t/x_real.sv" "// Engineer     : $REAL_NAME"
+mkdir -p "$WORK/$H/import/v_src/cpu/t"
+printf '%s\n' "-- Engineer     : $REAL_NAME" 'entity e is end entity;' >"$WORK/$H/import/v_src/cpu/t/w_real.vhd"
+expect_ok "git-commit refuses real names in files directly in v_src, below an unknown category, and of the wrong language (D5)" \
+    commit_refused "$H/import/v_src/x_real.sv" "$H/ai/v_src/dsp/t/x_real.sv" "$H/import/v_src/cpu/t/w_real.vhd"
+trk_restore
+
+# A5 migration: a file tracked in the earlier layout (committed
+# before the change) is refused when changed, may be deleted, and
+# may be moved to the new layout.
+mk_src "$H/import/t_old/v_src/o.v" "$PH0"
+w add -f -- "$H/import/t_old/v_src/o.v"
+w commit -qm "chore: earlier layout file from before the change"
+MIG_B="$(w rev-parse HEAD)"
+echo "// change" >>"$WORK/$H/import/t_old/v_src/o.v"
+expect_fail "git-commit refuses a change of a tracked earlier-layout file (rule 1, A5)" \
+    "  $H/import/t_old/v_src/o\\.v: rule 1, " mk git-commit MSG="feat: change earlier layout"
+expect_eq "  no commit" "$MIG_B" "$(w rev-parse HEAD)"
+w reset -q --hard "$MIG_B"
+mkdir -p "$WORK/$H/import/v_src/bus/t_old"
+w mv -- "$H/import/t_old/v_src/o.v" "$H/import/v_src/bus/t_old/o.v"
+expect_ok "git-commit accepts moving a tracked file from the earlier to the new layout (A5)" \
+    commit_accepted "refactor: move to the new layout"
+expect_eq "  the commit deletes the earlier path and adds the new one" \
+    "$(printf 'A\t%s\nD\t%s' "$H/import/v_src/bus/t_old/o.v" "$H/import/t_old/v_src/o.v")" \
+    "$(w diff-tree -r --no-commit-id --name-status --no-renames HEAD | LC_ALL=C sort)"
+w reset -q --hard "$TRK_BASE"
+trk_restore
 expect_eq "workspace tree clean after the tracking checks" "" "$(w status --porcelain)"
 expect_eq "HEAD back at the base after the tracking checks" "$TRK_BASE" "$(w rev-parse HEAD)"
 
@@ -801,9 +968,9 @@ expect_eq "HEAD back at the base after the tracking checks" "$TRK_BASE" "$(w rev
 # where protected code can lie. git-commit refuses, for every
 # path the commit adds or changes:
 # (1) a path below a src/hdl/ outside the readable language
-#     directories (src/hdl/{import,ai}/<name>/{v_src,vhd_src}/,
-#     projects/<p>/src/hdl/instance/{v_src,vhd_src}/) that is not
-#     a .gitkeep;
+#     directories (src/hdl/{import,ai}/{v_src,vhd_src}/ since
+#     change B, A5; projects/<p>/src/hdl/instance/{v_src,vhd_src}/)
+#     that is not a .gitkeep;
 # (2) a .gitignore below a src/hdl/, and (round 2, CR2-002) a
 #     .gitignore other than the root one that holds a negation
 #     line;
@@ -898,7 +1065,7 @@ nested_gi() {
 # is protected as well (R2).
 not_readable() {
     printf '%s\n' "$1" | grep -E '(^|/)src/hdl/' |
-        grep -vE '^src/hdl/(import|ai)/[^/]+/(v_src|vhd_src)/' |
+        grep -vE '^src/hdl/(import|ai)/(v_src|vhd_src)/' |
         grep -vE '^projects/[^/]+/src/hdl/instance/(v_src|vhd_src)/' |
         awk '$0 !~ /(^|\/)\.gitkeep$/ || tolower($0) ~ /(^|\/)src\/hdl\/private\//' || true
 }
@@ -921,7 +1088,8 @@ expect_eq "protected: template src/hdl skeleton tracked" \
         common/templates/project/src/hdl/instance/vhd_src/.gitkeep)" \
     "$(w ls-files -- common/templates/ip_project/src/hdl common/templates/project/src/hdl | LC_ALL=C sort)"
 ign_matrix "protected: backup copies ignored everywhere (SR-004)" yes \
-    $H/import/t_ip/v_src/x.sv.bak $H/ai/t_ip/v_src/x.v.orig $H/import/t_ip/vhd_src/x.vhd.bak \
+    $H/import/v_src/cpu/t_ip/x.sv.bak $H/ai/v_src/mem/t_ip/x.v.orig $H/import/vhd_src/bus/t_ip/x.vhd.bak \
+    $H/ai/v_src/x.sv~ $H/import/vhd_src/bus/t_ip/.x.vhd.swp \
     projects/t_bare/src/hdl/instance/v_src/x.v.orig src/tb/common/sv/x.sv.bak \
     ip_projects/t_ip/src/tb/x.sv.orig docs/notes.md.bak Makefile.orig
 ign_matrix "protected: tool directories below a bare project's instance/ ignored (CR-005)" yes \
@@ -991,14 +1159,16 @@ cp "$WORK/common/templates/project/.gitignore" "$WORK/projects/t_sys/.gitignore"
 cp "$WORK/common/templates/ip_project/.gitignore" "$WORK/ip_projects/t_ip/.gitignore"
 dry_added >"$TMP/sr001_0.txt"
 nested_gi $H/private/t projects/t_sys/src/hdl/private projects/t_bare/src/hdl/private \
-    ip_projects/t_ip/src/hdl/x
+    ip_projects/t_ip/src/hdl/x $H/private/v_src/cpu/t $H/private/vhd_src
 dry_added >"$TMP/sr001_1.txt"
 expect_eq "protected: nested .gitignore in src/hdl/private/<name>/, project src/hdl/private/, IP src/hdl/<dir>/ adds nothing (SR-001)" \
     "" "$(LC_ALL=C comm -13 "$TMP/sr001_0.txt" "$TMP/sr001_1.txt")"
-# Other places off the readable chain (SR-001 with CR-004), and
-# (R1) src/hdl/private/ itself: ignored as a whole, git does not
-# enter it.
-nested_gi $H/misc $H/import/t/other $H/ai/t/rtl projects/t_sys/src/hdl/enc \
+# Other places off the readable chain (SR-001 with CR-004; A5: the
+# earlier-layout directories <kind>/<name>/ and other directories
+# directly below a kind), and (R1) src/hdl/private/ itself: ignored
+# as a whole, git does not enter it.
+nested_gi $H/misc $H/import/t/other $H/ai/t/rtl $H/import/t $H/ai/t2 $H/import/V_SRC \
+    $H/ai/v_src_old projects/t_sys/src/hdl/enc \
     projects/t_sys/src/hdl/instance/other projects/t_sys/src/hdl/misc ip_projects/t_ip/src/hdl/enc \
     ip_projects/t_ip/src/hdl/instance ip_projects/rtl_common ip_projects/rtl_common/hdl \
     projects/grp/NEWPROJ/src/hdl src/tb/common/src/hdl ip_projects/t_ip/src/tb/src/hdl $H/private
@@ -1008,7 +1178,7 @@ expect_eq "protected: nested .gitignore off the readable chain, src/hdl/private/
 # Directories on the readable chain must be entered, so a
 # .gitignore there takes effect; git-commit is the barrier. The
 # src/hdl/.gitignore below re-opens src/hdl/private/ as well.
-nested_gi $H/import/t projects/t_sys/src/hdl/instance projects/t_sys/src/hdl \
+nested_gi $H/import/v_src/cpu/t $H/ai/vhd_src projects/t_sys/src/hdl/instance projects/t_sys/src/hdl \
     ip_projects/t_ip/src/hdl $H
 dry_added >"$TMP/sr001_3.txt"
 CHAIN_ADDS="$(LC_ALL=C comm -13 "$TMP/sr001_2.txt" "$TMP/sr001_3.txt")"
@@ -1152,12 +1322,34 @@ prot_restore
 # files there are also class (3); the first rule is reported).
 prot_case "git-commit refuses force-added src/hdl/private/<name> files (1)" '[13]' \
     $H/private/t/v_src/p.sv $H/private/t/v_src/include/p.svh $H/private/common/v_src/c.sv
+# A5: rule 1 (the first rule that matches) for every path below
+# src/hdl/ outside the readable language directories, HDL or not.
+prot_case "git-commit refuses force-added new-layout src/hdl/private files (rule 1, A5)" 1 \
+    $H/private/v_src/cpu/t/p.sv $H/private/v_src/cpu/t/include/p.svh $H/private/vhd_src/bus/t/p.vhd \
+    $H/private/v_src/common/c.sv $H/private/v_src/common/include/rtl_defs.svh \
+    $H/private/vhd_src/common/c.vhd $H/private/v_src/mem/t/LICENSE
 prot_case "git-commit refuses force-added non-HDL files below src/hdl (1)" 1 \
     $H/private/t/notes.txt $H/NOTES $H/private/t/v_src/x.mem projects/t_sys/src/hdl/enc/x.txt \
     ip_projects/t_ip/src/hdl/NOTES
 prot_case "git-commit refuses force-added misplaced workspace src/hdl files (1)" '[13]' \
-    $H/top.sv $H/misc/u.sv $H/import/t/x.v $H/ai/t/rtl/a.sv $H/import/v_src/a.v \
-    $H/include/d.svh
+    $H/top.sv $H/misc/u.sv $H/import/t/x.v $H/ai/t/rtl/a.sv $H/include/d.svh
+prot_case "git-commit refuses force-added files of the earlier layout below import/ and ai/ (rule 1, A5)" 1 \
+    $H/import/t/v_src/a.v $H/import/t/v_src/include/b.svh $H/ai/t/vhd_src/c.vhd \
+    $H/ai/common/v_src/d.sv $H/import/t/v_src/README.md $H/ai/t/vhd_src/sub/e.vhdl
+prot_case "git-commit refuses force-added files directly below a kind (rule 1, A5)" 1 \
+    $H/import/a.sv $H/ai/b.v $H/import/c.vhd $H/ai/NOTES $H/import/LICENSE
+prot_case "git-commit refuses force-added files in language directories of another case or name (rule 1, A5)" 1 \
+    $H/Import/v_src/cpu/t/a.v $H/ai/V_SRC/cpu/t/a.sv $H/import/v_src_old/cpu/t/a.v \
+    $H/ai/vhd_srcx/a.vhd $H/v_src/cpu/t/a.v
+# D5: the file name accepted in src/hdl/import/v_src/ stays refused
+# (rule 1) in every place outside the readable language directories.
+prot_case "git-commit refuses force-added a.v outside the readable places (rule 1, D5)" 1 \
+    $H/private/v_src/a.v $H/private/v_src/cpu/t/a.v $H/import/t/v_src/a.v $H/import/a.v $H/v_src/a.v
+# D5: rule 3 still applies next to the readable places: the same
+# directory names outside src/hdl/ are no HDL places.
+prot_case "git-commit refuses HDL in look-alike language directories outside src/hdl (3, D5)" 3 \
+    src/import/v_src/cpu/t/a.v src/ai/vhd_src/bus/t/b.vhd src/v_src/cpu/t/c.sv \
+    src/hdlx/import/v_src/a.v import/v_src/a.v
 prot_case "git-commit refuses force-added project src/hdl files outside instance/ languages (1)" '[13]' \
     projects/t_sys/src/hdl/enc/v_src/w.v projects/t_sys/src/hdl/instance/x.v \
     projects/t_sys/src/hdl/instance/other/x.v projects/t_sys/src/hdl/private/v_src/p.sv \
@@ -1172,7 +1364,8 @@ prot_case "git-commit refuses force-added src/hdl at other depths (1, CR-004)" '
 # A .gitkeep is exempt only as an empty regular file: content or a
 # link under that name is refused like any other file there.
 prot_case "git-commit refuses a non-empty .gitkeep below src/hdl/private/<name> (1)" 1 \
-    $H/private/t/v_src/.gitkeep ip_projects/t_ip/src/hdl/sub/.gitkeep
+    $H/private/t/v_src/.gitkeep ip_projects/t_ip/src/hdl/sub/.gitkeep \
+    $H/private/v_src/cpu/t/include/.gitkeep $H/import/t/v_src/.gitkeep
 mkdir -p "$WORK/$H/private/t"
 ln -s ../../../../docs/x.md "$WORK/$H/private/t/.gitkeep"
 w add -f -- $H/private/t/.gitkeep
@@ -1186,7 +1379,9 @@ prot_restore
 # commit adds or changes, also an empty .gitkeep, also force-added.
 # Each path on its own. The README defines the refusal as rule 1,
 # and rule 1 is the first that matches these paths (CR-002).
-for p in $H/private/.gitkeep $H/private/x/.gitkeep $H/private/x/v_src/include/.gitkeep; do
+for p in $H/private/.gitkeep $H/private/x/.gitkeep $H/private/x/v_src/include/.gitkeep \
+    $H/private/v_src/.gitkeep $H/private/v_src/cpu/t_ip/include/.gitkeep \
+    $H/private/vhd_src/cpu/t_ip/.gitkeep $H/private/v_src/common/include/.gitkeep; do
     mk_keep "$p"
     w add -f -- "$p"
     PROT_RULE=1
@@ -1298,7 +1493,7 @@ fi
 for p in src/hdl/Private/.gitkeep src/hdl/PRIVATE/.gitkeep SRC/HDL/private/.gitkeep \
     Src/Hdl/Private/x/.gitkeep ip_projects/t_ip/src/hdl/private/.gitkeep \
     ip_projects/t_ip/src/hdl/Private/sub/.gitkeep projects/t_sys/src/hdl/private/.gitkeep \
-    src/tb/common/src/hdl/private/.gitkeep; do
+    src/tb/common/src/hdl/private/.gitkeep $H/import/t/v_src/src/hdl/private/.gitkeep; do
     mk_keep "$p"
     w add -f -- "$p"
     PROT_RULE=1
@@ -1325,10 +1520,11 @@ expect_eq "  committed exactly those .gitkeep files" \
 prot_restore
 # CR-001: R2 keeps the exemptions of rule 1 unchanged (Lead
 # decision). These rows pin the current behaviour, not a goal: a
-# nested src/hdl/private/ inside a readable language directory and
-# one below ip/hanaesori/ are exempt, so an empty .gitkeep there is
+# nested src/hdl/private/ inside a readable language directory (A5:
+# of the new layout; the earlier layout is refused above) and one
+# below ip/hanaesori/ are exempt, so an empty .gitkeep there is
 # accepted. Each path on its own.
-for p in $H/import/t/v_src/src/hdl/private/.gitkeep ip/hanaesori/2023_1/foo_v1_0/src/hdl/private/.gitkeep; do
+for p in $H/import/v_src/cpu/t/src/hdl/private/.gitkeep ip/hanaesori/2023_1/foo_v1_0/src/hdl/private/.gitkeep; do
     mk_keep "$p"
     w add -f -- "$p"
     case "$p" in
@@ -1343,19 +1539,20 @@ done
 # (2) A .gitignore below a src/hdl/ (outside the readable places
 # also class (1)).
 prot_case "git-commit refuses force-added .gitignore files below src/hdl (2)" '[12]' \
-    $H/.gitignore $H/private/t/.gitignore $H/import/t/.gitignore ip_projects/t_ip/src/hdl/.gitignore
+    $H/.gitignore $H/private/t/.gitignore $H/import/t/.gitignore ip_projects/t_ip/src/hdl/.gitignore \
+    $H/import/.gitignore $H/private/v_src/cpu/t/.gitignore $H/import/t/v_src/.gitignore
 prot_case "git-commit refuses force-added .gitignore files in readable language directories (2)" 2 \
-    projects/t_sys/src/hdl/instance/v_src/.gitignore $H/import/t/v_src/.gitignore \
-    $H/ai/t/vhd_src/sub/.gitignore
-mkdir -p "$WORK/$H/import/t/v_src"
-echo "# local" >"$WORK/$H/import/t/v_src/.gitignore"
+    projects/t_sys/src/hdl/instance/v_src/.gitignore $H/import/v_src/cpu/t/.gitignore \
+    $H/ai/vhd_src/bus/t/sub/.gitignore $H/import/v_src/.gitignore $H/ai/vhd_src/.gitignore
+mkdir -p "$WORK/$H/import/v_src/cpu/t"
+echo "# local" >"$WORK/$H/import/v_src/cpu/t/.gitignore"
 mk_src docs/gi.md "gi"
 GI_HEAD="$(w rev-parse HEAD)"
 mk git-commit MSG="docs: gitignore in v_src" >"$OUT" 2>&1
 GI_COMMITTED=""
 [[ "$(w rev-parse HEAD)" == "$GI_HEAD" ]] || GI_COMMITTED="$(last_files)"
 expect_eq "git-commit never commits a .gitignore in a readable language directory (2)" "" \
-    "$(printf '%s\n' "$GI_COMMITTED" | grep -F "$H/import/t/v_src/.gitignore")"
+    "$(printf '%s\n' "$GI_COMMITTED" | grep -F "$H/import/v_src/cpu/t/.gitignore")"
 prot_restore
 # (3) HDL files outside the HDL places.
 prot_case "git-commit refuses HDL outside the HDL places (3)" 3 \
@@ -1637,13 +1834,25 @@ prot_restore
 
 # One refused path stops the whole commit.
 mk_src docs/ok.md "ok"
-mk_src $H/import/t/v_src/ok.v "$PH"
+mk_src $H/import/v_src/cpu/t/ok.v "$PH"
 mk_src $H/private/t/v_src/p.sv "$PH"
 w add -f -- $H/private/t/v_src/p.sv
 expect_ok "git-commit with allowed files and one protected path commits nothing" \
     prot_refused $H/private/t/v_src/p.sv
 expect_eq "  allowed files not listed as refused" "" \
-    "$(grep -F -e "  docs/ok.md:" -e "  $H/import/t/v_src/ok.v:" "$PROT_LOG")"
+    "$(grep -F -e "  docs/ok.md:" -e "  $H/import/v_src/cpu/t/ok.v:" "$PROT_LOG")"
+prot_restore
+# The same with a force-added new-layout private file (A5).
+mk_src docs/ok.md "ok"
+mk_src $H/ai/v_src/mem/t/ok.sv "$PH"
+mk_src $H/private/v_src/mem/t/p.sv "$PH"
+w add -f -- $H/private/v_src/mem/t/p.sv
+PROT_RULE=1
+expect_ok "git-commit with new-layout allowed files and one new-layout private path commits nothing (A5)" \
+    prot_refused $H/private/v_src/mem/t/p.sv
+PROT_RULE='[1-6]'
+expect_eq "  allowed files not listed as refused (A5)" "" \
+    "$(grep -F -e "  docs/ok.md:" -e "  $H/ai/v_src/mem/t/ok.sv:" "$PROT_LOG")"
 prot_restore
 
 # Already tracked protected files (committed without git-commit).
@@ -1704,13 +1913,22 @@ prot_restore
 # Every allowed place still commits. R1/R2: $H/private/.gitkeep and
 # the force-added $H/private/t/v_src/include/.gitkeep are no allowed
 # places any more (refused above). R2: $H/ai/.gitkeep listed with
-# $H/import/.gitkeep.
-POS="$H/import/t/v_src/a.v
-$H/import/t/v_src/include/b.svh
-$H/import/t/vhd_src/c.vhd
-$H/import/t/v_src/README.md
-$H/ai/t/v_src/sub/d.SV
-$H/ai/t/vhd_src/e.vhdl
+# $H/import/.gitkeep. A5: the readable places of import/ and ai/
+# are the new layout (the earlier one is refused above), every
+# category, the shared common/, licence and notice files, and the
+# .gitkeep files of make ip.
+POS="$H/import/v_src/cpu/t/a.v
+$H/import/v_src/cpu/t/include/b.svh
+$H/import/vhd_src/bus/t/c.vhd
+$H/import/v_src/cpu/t/README.md
+$H/import/v_src/cpu/t/LICENSE
+$H/import/vhd_src/bus/t/NOTICE
+$H/ai/v_src/mem/t/sub/d.SV
+$H/ai/vhd_src/peripheral/t/e.vhdl
+$H/ai/v_src/common/f.sv
+$H/import/vhd_src/common/g.vhd
+$H/ai/v_src/peripheral/t/include/.gitkeep
+$H/ai/vhd_src/peripheral/t/.gitkeep
 $H/import/.gitkeep
 $H/ai/.gitkeep
 projects/t_sys/src/hdl/.gitkeep
@@ -1755,7 +1973,7 @@ vhd() {
 vhd "$CHK/v_ok.vhd" "-- Engineer     : <engineer>"
 vhd "$CHK/V_OK2.VHDL" "--Engineer:<engineer>"
 vhd "$CHK/v_ok3.Vhd" "$(printf -- '--\tEngineer\t:\t<engineer>')"
-vhd "$H/import/t/vhd_src/v_ok4.vhdl" "-- Engineer     : <engineer>"
+vhd "$H/import/vhd_src/bus/t/v_ok4.vhdl" "-- Engineer     : <engineer>"
 vhd projects/t_sys/src/hdl/instance/vhd_src/v_ok5.vhd "-- Engineer     : <engineer>"
 vhd "$CHK/v_none.vhd" "-- Engineering notes: see docs"
 expect_ok "git-commit accepts the placeholder in VHDL (.vhd .VHDL .Vhd .vhdl)" \
@@ -1771,10 +1989,10 @@ expect_ok "git-commit refuses real names (.vhdl, .VHD with CR, .Vhdl with tabs)"
     commit_refused "$CHK/v_r2.vhdl" "$CHK/V_R3.VHD" "$CHK/v_r4.Vhdl"
 prot_restore
 vhd "$CHK/v_r5.vhd" "--! Engineer : $REAL_NAME"
-vhd "$H/import/t/vhd_src/v_r6.vhd" "-- Engineer     : $REAL_NAME"
+vhd "$H/import/vhd_src/bus/t/v_r6.vhd" "-- Engineer     : $REAL_NAME"
 vhd projects/t_sys/src/hdl/instance/vhd_src/v_r7.VHDL "-- Engineer     : $REAL_NAME"
 expect_ok "git-commit refuses real names in VHDL doc comments and readable places" \
-    commit_refused "$CHK/v_r5.vhd" "$H/import/t/vhd_src/v_r6.vhd" \
+    commit_refused "$CHK/v_r5.vhd" "$H/import/vhd_src/bus/t/v_r6.vhd" \
     projects/t_sys/src/hdl/instance/vhd_src/v_r7.VHDL
 prot_restore
 expect_eq "workspace tree clean after the protected-path checks" "" "$(w status --porcelain)"
