@@ -43,12 +43,12 @@
 
 **/[Ss][Rr][Cc]/[Hh][Dd][Ll]/
 
-# Workspace src/hdl/: private/ keeps only its .gitkeep; import/
-# and ai/ track the language directories of each <name>/.
+# Workspace src/hdl/: import/ and ai/ keep their .gitkeep and
+# track the language directories of each <name>/. private/ and
+# every other entry are ignored as a whole: private/ is not in
+# the repository (make ip creates it).
 !/src/hdl/
 /src/hdl/*
-!/src/hdl/private/
-/src/hdl/private/*
 !/src/hdl/import/
 !/src/hdl/ai/
 /src/hdl/import/*

@@ -81,10 +81,15 @@ ENGINEER_VALUE_PATTERN=$'^[ \t]*<engineer>[ \t]*\r?$'
 # Places (common/rules/DESIGN_RULES.md, Source Tree), checked for
 # every path that the commit adds or changes; the first rule that
 # a path breaks is reported. Matching is bytewise (LC_ALL=C):
-# src/hdl, rtl_common/hdl and .gitignore in any case, the readable
-# places in lower case only.
-#   1 below src/hdl/ outside a readable language directory (an
-#     empty .gitkeep and ip/hanaesori/ excepted)
+# src/hdl, src/hdl/private, rtl_common/hdl and .gitignore in any
+# case, the readable places in lower case only.
+#   1 below src/hdl/ outside a readable language directory
+#     (ip/hanaesori/ excepted; an empty .gitkeep excepted too,
+#     but not below a src/hdl/private/ at any depth and in any
+#     case: the workspace src/hdl/private/ is never in the
+#     repository. A src/hdl/private/ nested in a readable
+#     language directory or below ip/hanaesori/ keeps those
+#     two exemptions.)
 #   2 .gitignore below src/hdl/, or a .gitignore outside the root
 #     with a negation line (first non-blank character '!')
 #   3 HDL file outside the HDL places: the readable places,
@@ -96,6 +101,7 @@ ENGINEER_VALUE_PATTERN=$'^[ \t]*<engineer>[ \t]*\r?$'
 #   6 HDL file below ip/hanaesori/ without a protected block (a
 #     line with 'protect begin_protected', any case)
 HDL_DIR_PATTERN='(^|/)[Ss][Rr][Cc]/[Hh][Dd][Ll]/'
+PRIVATE_PATTERN='(^|/)[Ss][Rr][Cc]/[Hh][Dd][Ll]/[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/'
 READABLE_PATTERN='^(src/hdl/(import|ai)/[^/]+|projects/[^/]+/src/hdl/instance)/(v_src|vhd_src)/'
 RELEASED_PATTERN='^ip/hanaesori/'
 TB_PATTERN='^(src/tb/common|(projects|ip_projects)/[^/]+/src/tb)/'
@@ -327,7 +333,8 @@ check_places() {
     for file in "$@"; do
         rule=""
         if [[ "$file" =~ $HDL_DIR_PATTERN && ! "$file" =~ $READABLE_PATTERN &&
-              ! "$file" =~ $RELEASED_PATTERN ]] && ! empty_gitkeep "$file"; then
+              ! "$file" =~ $RELEASED_PATTERN ]] &&
+           { [[ "$file" =~ $PRIVATE_PATTERN ]] || ! empty_gitkeep "$file"; }; then
             rule="1, below src/hdl/ outside a readable language directory"
         elif [[ "$file" =~ $GITIGNORE_PATTERN ]] &&
              { [[ "$file" =~ $HDL_DIR_PATTERN ]] || negation_gitignore "$file"; }; then

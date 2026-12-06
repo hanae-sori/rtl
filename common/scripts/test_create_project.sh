@@ -30,6 +30,7 @@ cleanup() {
 trap cleanup EXIT
 
 unset NAME BOARD PART VERSION VIVADO_VERSION MAKEFLAGS MAKEOVERRIDES MFLAGS
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 
 WS="$TMP/ws"
 OUT="$TMP/out.txt"
@@ -92,6 +93,9 @@ mk() { make -C "$WS" --no-print-directory "$@"; }
 
 lines() { printf '%s\n' "$@"; }
 
+# is_dir <path>: yes for a directory (not a link), else no.
+is_dir() { if [[ -d "$1" && ! -L "$1" ]]; then echo yes; else echo no; fi; }
+
 file_list() { (cd "$1" && find . -type f | LC_ALL=C sort); }
 
 expected_list() {
@@ -109,9 +113,10 @@ subdirs() {
     (cd "$1" && find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||' | LC_ALL=C sort)
 }
 
-# Workspace src/ skeleton of the repository (requirements L11).
-SKELETON="hdl/private/.gitkeep
-hdl/import/.gitkeep
+# Workspace src/ skeleton of the repository (requirements L11). R1:
+# src/hdl/private/ is not part of the repository, so the skeleton
+# has no src/hdl/private/.gitkeep and a new clone no src/hdl/private/.
+SKELETON="hdl/import/.gitkeep
 hdl/ai/.gitkeep
 fw/.gitkeep
 app/.gitkeep
@@ -172,12 +177,19 @@ check_layout() {
 }
 
 # expect_ignored <name> <repository> <yes|no> <path...>: git
-# ignores (yes) or does not ignore (no) each untracked path.
+# ignores (yes) or does not ignore (no) each untracked path. Any
+# other exit status of check-ignore fails the row (VE-005).
 expect_ignored() {
-    local name="$1" repo="$2" want="$3" p got wrong=""
+    local name="$1" repo="$2" want="$3" p got rc wrong=""
     shift 3
     for p in "$@"; do
-        if git -C "$repo" check-ignore -q "$p" >/dev/null 2>&1; then got=yes; else got=no; fi
+        rc=0
+        git -C "$repo" check-ignore -q "$p" >/dev/null 2>&1 || rc=$?
+        case "$rc" in
+            0) got=yes ;;
+            1) got=no ;;
+            *) wrong="$wrong $p(check-ignore exit $rc)"; continue ;;
+        esac
         [[ "$got" == "$want" ]] || wrong="$wrong $p"
     done
     expect_eq "$name" "" "$wrong"
@@ -301,6 +313,54 @@ mk_skeleton "$WS"
 write_env "$WS"
 expect_grep "fixture: local/env.sh sets VIVADO_VERSION=2023.1" \
     '^export VIVADO_VERSION=2023\.1$' "$WS/local/env.sh"
+expect_eq "fixture: the skeleton has no src/hdl/private/ (R1)" "" "$(ls -d "$WS/src/hdl/private" 2>/dev/null)"
+
+# The skeleton is the one the branch tracks: every SKELETON path is
+# tracked and present, and the branch tracks nothing below
+# src/hdl/private/ (R1). Index entries deleted in the work tree do
+# not count (the next git add -A removes them). Only the index is
+# read, never the directory; only a count is printed.
+if git -C "$RTL_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    missing=""
+    while IFS= read -r f; do
+        if [[ -z "$(git -C "$RTL_ROOT" ls-files -- "src/$f")" || ! -f "$RTL_ROOT/src/$f" ]]; then
+            missing="$missing src/$f"
+        fi
+    done <<EOF
+$SKELETON
+EOF
+    expect_eq "repository: every skeleton path is tracked" "" "$missing"
+    # Any letter case, as for the R2 check. No pathspec: the
+    # GIT_*_PATHSPECS variables of the caller cannot change the
+    # result, and a failed ls-files fails the rows (SR-006). The
+    # control row counts src/hdl/import/ the same way.
+    pv_rc=0
+    git -C "$RTL_ROOT" ls-files -c -z >"$TMP/ls_c.bin" || pv_rc=$?
+    git -C "$RTL_ROOT" ls-files -d -z >"$TMP/ls_d.bin" || pv_rc=$?
+    # tracked_below <dir>: index entries named <dir> or below it, any
+    # letter case, that are not deleted in the work tree (a count).
+    tracked_below() {
+        local k
+        for k in c d; do
+            tr '\0' '\n' <"$TMP/ls_$k.bin" | LC_ALL=C grep -i -E "^$1(/|\$)" | LC_ALL=C sort >"$TMP/pv_$k.txt"
+        done
+        LC_ALL=C comm -23 "$TMP/pv_c.txt" "$TMP/pv_d.txt" | grep -c .
+    }
+    if [[ "$pv_rc" == 0 ]]; then
+        pv_priv="$(tracked_below src/hdl/private)"
+        pv_imp="$(tracked_below src/hdl/import)"
+    else
+        pv_priv="git ls-files failed (exit $pv_rc)"
+        pv_imp="$pv_priv"
+    fi
+    case "$pv_imp" in [1-9]*) pv_ctl=yes ;; *) pv_ctl="no: $pv_imp" ;; esac
+    expect_eq "repository: paths the branch tracks below src/hdl/private/, any letter case (count, R1)" "0" \
+        "$pv_priv"
+    expect_eq "repository: the same count finds the tracked src/hdl/import/ (control, SR-006)" "yes" \
+        "$pv_ctl"
+else
+    echo "[NOT TESTED] Tracked skeleton of the repository: not a git work tree."
+fi
 
 # ============================================================
 # IP Project
@@ -568,6 +628,7 @@ expect_eq "no ip_projects/: project file list matches template" \
 WSK="$TMP/ws_keep"
 m5_ws "$WSK" yes
 git -C "$WSK" init -q
+expect_eq "fixture: git workspace without src/hdl/private/ (R1)" "" "$(ls -d "$WSK/src/hdl/private" 2>/dev/null)"
 dry_adds "$WSK" >"$TMP/m5_add0.txt"
 expect_ok "fixture: ip_projects/.gitkeep would be tracked" grep -qxF ip_projects/.gitkeep "$TMP/m5_add0.txt"
 KEEPB="$(tree_checksum "$WSK/ip_projects")"
@@ -580,13 +641,19 @@ expect_eq "only .gitkeep: failed make ip leaves ip_projects/ unchanged" "$KEEPB"
 expect_eq "only .gitkeep: failed make ip leaves the workspace src unchanged" "$SRCB" \
     "$(tree_checksum "$WSK/src")"
 expect_ok "only .gitkeep: make ip" mk_in "$WSK" ip NAME=t_m5
+# R3: make ip creates src/hdl/private/<ip>/ in a workspace that has
+# no src/hdl/private/, and git status shows nothing below it.
+expect_eq "make ip without src/hdl/private/: v_src/include/ and vhd_src/ created (R3)" "yes yes" \
+    "$(is_dir "$WSK/src/hdl/private/t_m5/v_src/include") $(is_dir "$WSK/src/hdl/private/t_m5/vhd_src")"
+expect_eq "make ip without src/hdl/private/: git status lists nothing below src/hdl/private/ (R3)" "" \
+    "$(git -C "$WSK" status --short --untracked-files=all | grep -F 'src/hdl/private')"
 expect_eq "only .gitkeep: .gitkeep kept, project added" "$(lines .gitkeep t_m5)" \
     "$(ls -A "$WSK/ip_projects" | LC_ALL=C sort)"
 expect_eq "only .gitkeep: .gitkeep still empty" "0" "$(wc -c <"$WSK/ip_projects/.gitkeep" | tr -d ' ')"
 dry_adds "$WSK" >"$TMP/m5_add1.txt"
 LC_ALL=C comm -13 "$TMP/m5_add0.txt" "$TMP/m5_add1.txt" >"$TMP/m5_new.txt"
-# git does not enter src/hdl/private/<ip>/ (SR-001): only the
-# src/fw/<ip> skeleton is tracked.
+# git does not enter src/hdl/private/ (R1; SR-001 for <ip>/): only
+# the src/fw/<ip> skeleton is tracked.
 expect_eq "git add -A (dry run): IP workspace sources tracked as skeleton only" \
     "src/fw/t_m5/.gitkeep" \
     "$(grep -v '^ip_projects/' "$TMP/m5_new.txt")"
@@ -660,10 +727,12 @@ SR10_DROP="$(cat "$TMP/sr10_drop" 2>/dev/null)"
 SR10_REL="${SR10_DROP#"$WSR"/}"
 expect_ok "the dropped file survives (SR2-010)" test -f "$SR10_DROP"
 # Expected below src/: what was there before, plus the dropped file
-# and every directory from it up to src/hdl/private/t_sr or src/fw/t_sr.
+# and every directory from it up to the first one that existed
+# before (src/hdl/private/ itself does not exist before the run
+# since R1).
 SR10_KEEP=""
 d="$(dirname "$SR10_REL")"
-while [[ "$d" == src/hdl/private/t_sr* || "$d" == src/fw/t_sr* ]]; do
+while [[ "$d" == src/* ]] && ! grep -qxF -- "$d" "$TMP/sr10_before.txt"; do
     SR10_KEEP="$SR10_KEEP $d"
     d="$(dirname "$d")"
 done
@@ -833,6 +902,7 @@ tg -C "$WST" commit -qm "chore: tree fixture"
 tg clone -q "$WST" "$WTC"
 mkdir -p "$WTC/local"
 write_env "$WTC"
+expect_eq "clean clone: no src/hdl/private/ (R1)" "" "$(ls -d "$WTC/src/hdl/private" 2>/dev/null)"
 # Ignored directories and files of the full checkout only.
 for f in src/hdl/private/x/v_src/x.sv src/hdl/private/x/v_src/include/x.svh \
     ip_projects/rtl_common/hdl/y.sv ip_projects/old_ip/src/hdl/z.sv \
@@ -844,6 +914,8 @@ for f in src/hdl/private/x/v_src/x.sv src/hdl/private/x/v_src/include/x.svh \
     echo "dummy fixture text" > "$WST/$f"
 done
 mkdir -p "$WST/src/hdl/private/empty_dir"
+# The empty .gitkeep that the branch tracked before R1 (CR-006).
+: > "$WST/src/hdl/private/.gitkeep"
 expect_eq "tree checkout: every added fixture is ignored (no untracked trackable file)" "" \
     "$(tg -C "$WST" status --porcelain)"
 
@@ -853,9 +925,20 @@ expect_eq "make tree: TREE.md equals the clean clone (CR-008)" \
     "$(cat "$WTC/TREE.md")" "$(cat "$WST/TREE.md")"
 expect_eq "make tree: no ignored-only directory named" "" \
     "$(grep -E '── (empty_dir|old_ip|rtl_common|t_gone|x)$' "$WST/TREE.md")"
+expect_eq "make tree: src/hdl/private/ not named (R1)" "" "$(grep -E '── private$' "$WST/TREE.md")"
 
 expect_ok "make ip with ignored template directories present" mk_in "$WST" ip NAME=t_tr
 expect_ok "make ip in the clean clone" mk_in "$WTC" ip NAME=t_tr
+# R3: in the clean clone (no src/hdl/private/) make ip creates
+# src/hdl/private/<ip>/, git status shows nothing below it, and
+# make tree does not name it.
+expect_eq "clean clone: make ip creates src/hdl/private/<ip>/v_src/include/ and vhd_src/ (R3)" "yes yes" \
+    "$(is_dir "$WTC/src/hdl/private/t_tr/v_src/include") $(is_dir "$WTC/src/hdl/private/t_tr/vhd_src")"
+expect_eq "clean clone: git status after make ip lists nothing below src/hdl/private/ (R3)" "" \
+    "$(tg -C "$WTC" status --short --untracked-files=all | grep -F 'src/hdl/private')"
+expect_ok "clean clone: make tree after make ip (R3)" mk_in "$WTC" tree
+expect_eq "clean clone: TREE.md after make ip does not name src/hdl/private/ (R1)" "" \
+    "$(grep -E '── private$' "$WTC/TREE.md")"
 expect_eq "generated ip TREE.md equals the clean clone (CR-008)" \
     "$(cat "$WTC/ip_projects/t_tr/TREE.md")" "$(cat "$WST/ip_projects/t_tr/TREE.md")"
 expect_ok "make project with ignored template directories present" \
