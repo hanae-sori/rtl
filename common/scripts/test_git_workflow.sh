@@ -566,8 +566,10 @@ expect_eq "workspace tree clean after the ip_projects engineer checks" "" "$(w s
 # ============================================================
 # What may not be read is not tracked (DESIGN_RULES Source
 # Tree): below the workspace src/hdl only the language
-# directories of import/<name>/ and ai/<name>/ and .gitkeep files
-# are tracked; below a system project's src/hdl only HDL files in
+# directories of import/<name>/ and ai/<name>/ and the .gitkeep
+# files of import/ and ai/ are tracked; src/hdl/private/ is not
+# part of the repository at all, not even its .gitkeep (R1);
+# below a system project's src/hdl only HDL files in
 # the language directories of instance/; below an IP project's
 # src/hdl only .gitkeep files. The root .gitignore alone gives
 # this, also for a project without its own .gitignore. Generated
@@ -619,9 +621,39 @@ ign_matrix "tracking: import/ and ai/ language directories not ignored" no \
 ign_matrix "tracking: key, env, swap, and log files in import/ and ai/ still ignored" yes \
     $H/import/t_ip/v_src/x.key $H/import/t_ip/v_src/.env $H/ai/t_ip/v_src/.a.sv.swp \
     $H/ai/t_ip/vhd_src/run.log $H/import/t_ip/vhd_src/k.pem
+# R1: src/hdl/private/.gitkeep left the skeleton (now ignored, below).
 ign_matrix "tracking: skeleton .gitkeep files not ignored" no \
-    $H/private/.gitkeep $H/import/.gitkeep $H/ai/.gitkeep \
+    $H/import/.gitkeep $H/ai/.gitkeep \
     src/fw/.gitkeep src/app/.gitkeep src/tb/common/.gitkeep
+# R1: src/hdl/private/ is ignored as a whole, the directory itself
+# included. check-ignore can tell a directory-only re-include
+# ('!/src/hdl/private/') apart only when the directory exists
+# (without it, or with a trailing slash, the path also matches the
+# earlier rules), so the fixture creates it first.
+# SR-005: also the .env.example files that '!.env.example' re-opened
+# below the earlier src/hdl/private/.
+for f in $H/private/.gitkeep $H/private/x/.gitkeep $H/private/x/v_src/a.sv \
+    $H/private/.env.example $H/private/x/.env.example; do
+    mkdir -p "$(dirname "$WORK/$f")"; : >"$WORK/$f"
+done
+ign_matrix "tracking: src/hdl/private/ ignored as a whole, its .gitkeep files included (R1)" yes \
+    $H/private $H/private/.gitkeep $H/private/x $H/private/x/.gitkeep $H/private/x/v_src/a.sv \
+    $H/private/.env.example $H/private/x/.env.example
+expect_eq "tracking: git status (untracked files shown) lists nothing below src/hdl/private/ (R1)" "" \
+    "$(w status --porcelain --untracked-files=all | grep -F " $H/private")"
+expect_eq "tracking: git add -A (dry run) adds nothing below src/hdl/private/ (R1)" "" \
+    "$(w add -A --dry-run | grep -F "'$H/private")"
+trk_restore
+# SR-005: with core.ignoreCase true (default on macOS) the earlier
+# rules re-opened case variants of src/hdl/private/ for .gitkeep;
+# now they are ignored (per-command setting, the repository
+# configuration is not changed).
+IC_WRONG=""
+for p in $H/Private/.gitkeep src/HDL/private/.gitkeep SRC/hdl/private/.gitkeep; do
+    git -C "$WORK" -c core.ignoreCase=true check-ignore -q "$p" >/dev/null 2>&1 || IC_WRONG="$IC_WRONG $p"
+done
+expect_eq "tracking: with core.ignoreCase=true case variants of src/hdl/private/.gitkeep ignored (R1)" "" \
+    "$IC_WRONG"
 # git does not enter src/hdl/private/<name>/ (SR-001), so a
 # .gitkeep there cannot be tracked.
 ign_matrix "tracking: .gitkeep below private/<name>/ ignored" yes \
@@ -719,13 +751,13 @@ hdl $H/private/common/v_src/c_sync.sv "// Engineer     : $REAL_NAME"
 hdl src/tb/common/sv/c_check.sv "// Engineer     : <engineer>"
 expect_ok "git-commit with private and misplaced files present" \
     commit_accepted "feat: source tree"
+# R1: $H/private/.gitkeep is no longer staged.
 expect_eq "git-commit staged only the readable places and the skeleton" \
     "$(LC_ALL=C sort <<EOF
 $H/ai/.gitkeep
 $H/ai/t_ip/v_src/a_mod.sv
 $H/import/.gitkeep
 $H/import/t_ip/v_src/i_mod.v
-$H/private/.gitkeep
 ip_projects/t_ip/src/hdl/.gitkeep
 ip_projects/t_ip/src/tb/t_tb.sv
 projects/t_sys/.gitignore
@@ -737,6 +769,7 @@ src/tb/common/.gitkeep
 src/tb/common/sv/c_check.sv
 EOF
 )" "$(w diff-tree -r -z --no-commit-id --name-only --no-renames HEAD | tr '\0' '\n' | LC_ALL=C sort)"
+expect_eq "  nothing below src/hdl/private/ tracked after the commit (R1)" "" "$(w ls-files -- "$H/private")"
 trk_restore
 
 # Engineer check on the tracked places of the source tree.
@@ -792,6 +825,8 @@ PROT_LOG="$TMP/prot_refused.txt"
 PROT_MSG='Refusing to commit paths outside the allowed places'
 # Rule number(s) expected for the paths of the next refusal.
 PROT_RULE='[1-6]'
+# yes: compare the listed paths without regard to letter case.
+PROT_ICASE=""
 
 prot_restore() {
     rm -rf "$WORK/src" "$WORK/projects" "$WORK/ip_projects" "$WORK/ip" "$WORK/docs" "$WORK/top.v" \
@@ -808,10 +843,11 @@ last_files() {
 }
 
 # prot_refused <path...>: git-commit fails with the rule message,
-# lists every path with a rule of PROT_RULE, leaves HEAD and the
-# index unchanged.
+# lists every path with a rule of PROT_RULE (letter case ignored when
+# PROT_ICASE=yes), leaves HEAD and the index unchanged.
 prot_refused() {
-    local head idx path rc=0
+    local head idx path rc=0 gf=-F
+    [[ "$PROT_ICASE" == yes ]] && gf=-iF
     head="$(w rev-parse HEAD)"
     idx="$(w ls-files -s | cksum)"
     if mk git-commit MSG="feat: protected path" >"$PROT_LOG" 2>&1; then
@@ -820,7 +856,7 @@ prot_refused() {
     cat "$PROT_LOG"
     grep -qE -- "$PROT_MSG" "$PROT_LOG" || { echo "message '$PROT_MSG' not found"; rc=1; }
     for path in "$@"; do
-        grep -F -- "  $path: rule " "$PROT_LOG" | grep -qE -- ": rule $PROT_RULE, " ||
+        grep "$gf" -- "  $path: rule " "$PROT_LOG" | grep -qE -- ": rule $PROT_RULE, " ||
             { echo "path not listed with rule $PROT_RULE: $path"; rc=1; }
     done
     [[ "$(w rev-parse HEAD)" == "$head" ]] || { echo "HEAD changed"; rc=1; }
@@ -857,12 +893,14 @@ nested_gi() {
 }
 
 # not_readable <path list>: the paths below a src/hdl/ that are
-# outside the readable language directories and not a .gitkeep.
+# outside the readable language directories and not a .gitkeep;
+# below a src/hdl/private/ (any depth, any letter case) a .gitkeep
+# is protected as well (R2).
 not_readable() {
     printf '%s\n' "$1" | grep -E '(^|/)src/hdl/' |
         grep -vE '^src/hdl/(import|ai)/[^/]+/(v_src|vhd_src)/' |
         grep -vE '^projects/[^/]+/src/hdl/instance/(v_src|vhd_src)/' |
-        grep -vE '(^|/)\.gitkeep$' || true
+        awk '$0 !~ /(^|\/)\.gitkeep$/ || tolower($0) ~ /(^|\/)src\/hdl\/private\//' || true
 }
 
 ign_matrix "protected: ip_projects/rtl_common/ ignored (CR-001)" yes \
@@ -907,10 +945,13 @@ ign_matrix "protected: released IP files not ignored" no \
 mkdir -p "$WORK/projects/t" "$WORK/ip_projects/t"
 cp "$WORK/common/templates/project/.gitignore" "$WORK/projects/t/.gitignore"
 cp "$WORK/common/templates/ip_project/.gitignore" "$WORK/ip_projects/t/.gitignore"
+# R1: $H/private/.gitkeep is no skeleton file any more (ignored).
 ign_matrix "protected: skeleton .gitkeep files not ignored (with the template .gitignore files, CR2-001)" no \
-    $H/private/.gitkeep $H/import/.gitkeep $H/ai/.gitkeep projects/t/src/hdl/.gitkeep \
+    $H/import/.gitkeep $H/ai/.gitkeep projects/t/src/hdl/.gitkeep \
     projects/t/src/hdl/instance/v_src/.gitkeep projects/t/src/hdl/instance/vhd_src/.gitkeep \
     ip_projects/t/src/hdl/.gitkeep
+ign_matrix "protected: src/hdl/private/.gitkeep ignored (with the template .gitignore files, R1)" yes \
+    $H/private/.gitkeep $H/private/t/.gitkeep
 ign_matrix "protected: .env.example files outside src/hdl not ignored (CR2-001)" no \
     .env.example docs/.env.example projects/t/.env.example ip_projects/t/.env.example
 dry_added >"$TMP/cr2001_0.txt"
@@ -954,17 +995,20 @@ nested_gi $H/private/t projects/t_sys/src/hdl/private projects/t_bare/src/hdl/pr
 dry_added >"$TMP/sr001_1.txt"
 expect_eq "protected: nested .gitignore in src/hdl/private/<name>/, project src/hdl/private/, IP src/hdl/<dir>/ adds nothing (SR-001)" \
     "" "$(LC_ALL=C comm -13 "$TMP/sr001_0.txt" "$TMP/sr001_1.txt")"
-# Other places off the readable chain (SR-001 with CR-004).
+# Other places off the readable chain (SR-001 with CR-004), and
+# (R1) src/hdl/private/ itself: ignored as a whole, git does not
+# enter it.
 nested_gi $H/misc $H/import/t/other $H/ai/t/rtl projects/t_sys/src/hdl/enc \
     projects/t_sys/src/hdl/instance/other projects/t_sys/src/hdl/misc ip_projects/t_ip/src/hdl/enc \
     ip_projects/t_ip/src/hdl/instance ip_projects/rtl_common ip_projects/rtl_common/hdl \
-    projects/grp/NEWPROJ/src/hdl src/tb/common/src/hdl ip_projects/t_ip/src/tb/src/hdl
+    projects/grp/NEWPROJ/src/hdl src/tb/common/src/hdl ip_projects/t_ip/src/tb/src/hdl $H/private
 dry_added >"$TMP/sr001_2.txt"
-expect_eq "protected: nested .gitignore off the readable chain adds nothing (SR-001, CR-004)" \
+expect_eq "protected: nested .gitignore off the readable chain, src/hdl/private/ included, adds nothing (SR-001, CR-004, R1)" \
     "" "$(LC_ALL=C comm -13 "$TMP/sr001_1.txt" "$TMP/sr001_2.txt")"
 # Directories on the readable chain must be entered, so a
-# .gitignore there takes effect; git-commit is the barrier.
-nested_gi $H/import/t $H/private projects/t_sys/src/hdl/instance projects/t_sys/src/hdl \
+# .gitignore there takes effect; git-commit is the barrier. The
+# src/hdl/.gitignore below re-opens src/hdl/private/ as well.
+nested_gi $H/import/t projects/t_sys/src/hdl/instance projects/t_sys/src/hdl \
     ip_projects/t_ip/src/hdl $H
 dry_added >"$TMP/sr001_3.txt"
 CHAIN_ADDS="$(LC_ALL=C comm -13 "$TMP/sr001_2.txt" "$TMP/sr001_3.txt")"
@@ -1024,9 +1068,24 @@ neg_case "an IP .gitignore with '!src/hdl/*'" ip_projects/t_ip/.gitignore '!src/
     ip_projects/t_ip/src/hdl/top.sv
 neg_case "src/.gitignore with '!hdl/*'" src/.gitignore '!hdl/*' \
     $H/x.v $H/misc/m.sv
-neg_case "src/.gitignore with '!/hdl/private/*/' and '!/hdl/private/**'" src/.gitignore \
-    "$(printf '%s\n' '!/hdl/private/*/' '!/hdl/private/**')" $H/private/t/v_src/p.sv
-neg_case "src/.gitignore with '!*.v'" src/.gitignore '!*.v' $H/x.v $H/private/y.v
+# R1: src/hdl/private/ is ignored as a whole, so a negation must
+# name the directory itself ('!/hdl/private/') to re-open it.
+neg_case "src/.gitignore with '!/hdl/private/', '!/hdl/private/*/', and '!/hdl/private/**'" \
+    src/.gitignore "$(printf '%s\n' '!/hdl/private/' '!/hdl/private/*/' '!/hdl/private/**')" \
+    $H/private/t/v_src/p.sv $H/private/y.v
+neg_case "src/.gitignore with '!*.v'" src/.gitignore '!*.v' $H/x.v
+# R1: negations that do not name src/hdl/private/ itself re-open
+# nothing below it (git add -A, dry run).
+for r1_neg in "$(printf '%s\n' '!/hdl/private/*/' '!/hdl/private/**')" '!*.v' '!*.sv'; do
+    mkdir -p "$WORK/src"
+    printf '%s\n' "$r1_neg" >"$WORK/src/.gitignore"
+    mk_src $H/private/t/v_src/p.sv "$PH"
+    mk_src $H/private/y.v "$PH"
+    mk_keep $H/private/.gitkeep
+    expect_eq "src/.gitignore with '$(printf '%s' "$r1_neg" | tr '\n' ' ')' re-opens nothing below src/hdl/private/ (R1)" \
+        "" "$(dry_added | grep -F "$H/private/")"
+    prot_restore
+done
 # A negation alone is refused, also where it re-opens nothing.
 mkdir -p "$WORK/docs"
 printf '%s\n' '*.tmp2' '!keep.tmp2' >"$WORK/docs/.gitignore"
@@ -1122,6 +1181,165 @@ expect_ok "git-commit refuses a symbolic link named .gitkeep below src/hdl (1)" 
     prot_refused $H/private/t/.gitkeep
 PROT_RULE='[1-6]'
 prot_restore
+
+# R2: git-commit refuses every path below src/hdl/private/ that the
+# commit adds or changes, also an empty .gitkeep, also force-added.
+# Each path on its own. The README defines the refusal as rule 1,
+# and rule 1 is the first that matches these paths (CR-002).
+for p in $H/private/.gitkeep $H/private/x/.gitkeep $H/private/x/v_src/include/.gitkeep; do
+    mk_keep "$p"
+    w add -f -- "$p"
+    PROT_RULE=1
+    expect_ok "git-commit refuses a force-added empty $p (R2)" prot_refused "$p"
+    PROT_RULE='[1-6]'
+    prot_restore
+done
+mk_src $H/private/x/v_src/a.sv "$PH"
+w add -f -- $H/private/x/v_src/a.sv
+PROT_RULE=1
+expect_ok "git-commit refuses a force-added $H/private/x/v_src/a.sv (R2)" \
+    prot_refused $H/private/x/v_src/a.sv
+PROT_RULE='[1-6]'
+prot_restore
+# The same .gitkeep files of import/ and ai/ stay accepted (R2).
+mk_keep $H/import/.gitkeep
+mk_keep $H/ai/.gitkeep
+expect_ok "git-commit accepts src/hdl/import/.gitkeep and src/hdl/ai/.gitkeep (R2)" \
+    commit_accepted "chore: kind directory skeleton"
+expect_eq "  committed exactly the two .gitkeep files" \
+    "$(printf '%s\n' $H/ai/.gitkeep $H/import/.gitkeep)" "$(last_files)"
+prot_restore
+# A force-added empty .gitkeep below src/hdl/private/ stops a commit
+# that also holds the import/ and ai/ .gitkeep files (R2).
+mk_keep $H/import/.gitkeep
+mk_keep $H/ai/.gitkeep
+mk_keep $H/private/.gitkeep
+w add -f -- $H/private/.gitkeep
+PROT_RULE=1
+expect_ok "git-commit with the three kind .gitkeep files refuses only the private one (R2)" \
+    prot_refused $H/private/.gitkeep
+PROT_RULE='[1-6]'
+expect_eq "  import/ and ai/ .gitkeep not listed as refused" "" \
+    "$(grep -F -e "  $H/import/.gitkeep:" -e "  $H/ai/.gitkeep:" "$PROT_LOG")"
+prot_restore
+# Boundary: the other place rules are unchanged (R2), so a
+# force-added empty .gitkeep below src/hdl/ outside private/ is still
+# accepted (rule 1 exemption), also for a name that starts with
+# 'private'.
+R2_KEEP="$H/private2/.gitkeep
+$H/privatex/sub/.gitkeep
+$H/misc/.gitkeep
+$H/import/t/.gitkeep
+$H/ai/t/.gitkeep"
+while IFS= read -r p; do mk_keep "$p"; w add -f -- "$p"; done <<EOF
+$R2_KEEP
+EOF
+expect_ok "git-commit accepts force-added empty .gitkeep files below src/hdl outside private/ (R2 boundary)" \
+    commit_accepted "chore: gitkeep outside private"
+expect_eq "  committed exactly those .gitkeep files" \
+    "$(printf '%s\n' "$R2_KEEP" | LC_ALL=C sort)" "$(last_files)"
+prot_restore
+
+# R1/R2 in a checkout of the earlier main, which tracks the empty
+# src/hdl/private/.gitkeep (committed here without git-commit).
+mk_keep $H/private/.gitkeep
+w add -f -- $H/private/.gitkeep
+w commit -qm "chore: earlier skeleton with src/hdl/private/.gitkeep"
+MIG_BASE="$(w rev-parse HEAD)"
+mk_src docs/mig.md "mig"
+expect_ok "git-commit accepts a commit that leaves the tracked src/hdl/private/.gitkeep unchanged (R2)" \
+    commit_accepted "docs: unrelated change"
+expect_eq "  committed exactly docs/mig.md" "docs/mig.md" "$(last_files)"
+w reset -q --hard "$MIG_BASE"; rm -f "$WORK/docs/mig.md"
+echo "x" >>"$WORK/$H/private/.gitkeep"
+PROT_RULE=1
+expect_ok "git-commit refuses a content change of the tracked src/hdl/private/.gitkeep (R2)" \
+    prot_refused $H/private/.gitkeep
+PROT_RULE='[1-6]'
+w reset -q --hard "$MIG_BASE"
+if [[ "$(w config --get core.fileMode)" != false ]]; then
+    chmod +x "$WORK/$H/private/.gitkeep"
+    PROT_RULE=1
+    expect_ok "git-commit refuses a mode change of the tracked empty src/hdl/private/.gitkeep (R2)" \
+        prot_refused $H/private/.gitkeep
+    PROT_RULE='[1-6]'
+    w reset -q --hard "$MIG_BASE"
+else
+    echo "[NOT TESTED] Mode change of src/hdl/private/.gitkeep: core.fileMode is false."
+fi
+rm -f "$WORK/$H/private/.gitkeep"
+expect_ok "git-commit accepts deleting the tracked src/hdl/private/.gitkeep (R1)" \
+    commit_accepted "chore: drop src/hdl/private/.gitkeep"
+expect_eq "  the commit deletes exactly that file" "$(printf 'D\t%s' $H/private/.gitkeep)" \
+    "$(w diff-tree -r --no-commit-id --name-status --no-renames HEAD)"
+expect_eq "  nothing below src/hdl/private/ tracked afterwards (R1)" "" "$(w ls-files -- $H/private)"
+w reset -q --hard "$MIG_BASE"
+w rm -q --cached -- $H/private/.gitkeep
+expect_ok "git-commit accepts untracking src/hdl/private/.gitkeep kept on disk (R1)" \
+    commit_accepted "chore: untrack src/hdl/private/.gitkeep"
+expect_ok "  the file is still on disk" test -f "$WORK/$H/private/.gitkeep"
+expect_ok "  the kept file is ignored (R1)" w check-ignore -q $H/private/.gitkeep
+expect_eq "  git status lists nothing below src/hdl/private/ (R1)" "" \
+    "$(w status --porcelain --untracked-files=all | grep -F " $H/private")"
+prot_restore
+
+# R2 (Lead decision on VE-001): every path below a src/hdl/private/
+# directory at any depth, with src/hdl/private in any letter case,
+# is refused, an empty .gitkeep included (fail closed). Each path on
+# its own; rule 1 (CR-002).
+# CR-005: on a case-insensitive file system (core.ignoreCase true,
+# default macOS) SRC/ and Src/ alias the existing src/ and git may
+# record the path with the case of the index: the listing is then
+# compared without regard to case (PROT_ICASE).
+if [[ "$(w config --get core.ignoreCase)" == true ]]; then
+    echo "[INFO] core.ignoreCase is true: the letter-case rows compare the refusal listing case-insensitively."
+    PROT_ICASE=yes
+fi
+for p in src/hdl/Private/.gitkeep src/hdl/PRIVATE/.gitkeep SRC/HDL/private/.gitkeep \
+    Src/Hdl/Private/x/.gitkeep ip_projects/t_ip/src/hdl/private/.gitkeep \
+    ip_projects/t_ip/src/hdl/Private/sub/.gitkeep projects/t_sys/src/hdl/private/.gitkeep \
+    src/tb/common/src/hdl/private/.gitkeep; do
+    mk_keep "$p"
+    w add -f -- "$p"
+    PROT_RULE=1
+    expect_ok "git-commit refuses a force-added empty $p (any case, any depth, R2)" prot_refused "$p"
+    PROT_RULE='[1-6]'
+    rm -rf "$WORK/SRC" "$WORK/Src"
+    prot_restore
+done
+PROT_ICASE=""
+# Boundary: a directory that is not a src/hdl/private/ (another name,
+# in any case, or private/ not directly below src/hdl/) keeps the
+# rule 1 exemption of an empty .gitkeep (R2).
+R2_CASE_KEEP="$H/PRIVATE2/.gitkeep
+$H/misc/private/.gitkeep
+ip_projects/t_ip/src/hdl/private2/.gitkeep
+ip_projects/t_ip/src/hdl/Privatex/.gitkeep"
+while IFS= read -r p; do mk_keep "$p"; w add -f -- "$p"; done <<EOF
+$R2_CASE_KEEP
+EOF
+expect_ok "git-commit accepts force-added empty .gitkeep files in directories that are not src/hdl/private/ (R2 boundary, any case)" \
+    commit_accepted "chore: gitkeep in other directories"
+expect_eq "  committed exactly those .gitkeep files" \
+    "$(printf '%s\n' "$R2_CASE_KEEP" | LC_ALL=C sort)" "$(last_files)"
+prot_restore
+# CR-001: R2 keeps the exemptions of rule 1 unchanged (Lead
+# decision). These rows pin the current behaviour, not a goal: a
+# nested src/hdl/private/ inside a readable language directory and
+# one below ip/hanaesori/ are exempt, so an empty .gitkeep there is
+# accepted. Each path on its own.
+for p in $H/import/t/v_src/src/hdl/private/.gitkeep ip/hanaesori/2023_1/foo_v1_0/src/hdl/private/.gitkeep; do
+    mk_keep "$p"
+    w add -f -- "$p"
+    case "$p" in
+        ip/*) ex="released-IP exemption" ;;
+        *) ex="readable-directory exemption" ;;
+    esac
+    expect_ok "git-commit accepts a force-added empty $p (pins the unchanged $ex of rule 1, R2)" \
+        commit_accepted "chore: exempt gitkeep"
+    expect_eq "  committed exactly that file" "$p" "$(last_files)"
+    prot_restore
+done
 # (2) A .gitignore below a src/hdl/ (outside the readable places
 # also class (1)).
 prot_case "git-commit refuses force-added .gitignore files below src/hdl (2)" '[12]' \
@@ -1483,15 +1701,18 @@ expect_ok "git-commit refuses HDL in a board hdl/ directory (3, CR2-005)" \
 PROT_RULE='[1-6]'
 prot_restore
 
-# Every allowed place still commits.
+# Every allowed place still commits. R1/R2: $H/private/.gitkeep and
+# the force-added $H/private/t/v_src/include/.gitkeep are no allowed
+# places any more (refused above). R2: $H/ai/.gitkeep listed with
+# $H/import/.gitkeep.
 POS="$H/import/t/v_src/a.v
 $H/import/t/v_src/include/b.svh
 $H/import/t/vhd_src/c.vhd
 $H/import/t/v_src/README.md
 $H/ai/t/v_src/sub/d.SV
 $H/ai/t/vhd_src/e.vhdl
-$H/private/.gitkeep
 $H/import/.gitkeep
+$H/ai/.gitkeep
 projects/t_sys/src/hdl/.gitkeep
 projects/t_sys/src/hdl/instance/v_src/f.v
 projects/t_sys/src/hdl/instance/vhd_src/g.VHD
@@ -1506,8 +1727,7 @@ ip/hanaesori/2023_1/foo_v1_0/hdl/foo_v1_0.v
 ip/hanaesori/2023_1/foo_v1_0/component.xml
 src/fw/t_ip/drv.c
 docs/notes.md"
-FORCED_KEEP="$H/private/t/v_src/include/.gitkeep
-ip_projects/t_ip/src/hdl/sub/.gitkeep"
+FORCED_KEEP="ip_projects/t_ip/src/hdl/sub/.gitkeep"
 while IFS= read -r p; do
     case "$p" in
         */.gitkeep) mk_keep "$p" ;;

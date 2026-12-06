@@ -104,10 +104,9 @@
     ├── fw
     ├── hdl
     │   ├── ai
-    │   ├── import
-    │   └── private
+    │   └── import
     └── tb
         └── common
 
-53 directories, 53 files
+52 directories, 53 files
 ~~~

@@ -94,12 +94,14 @@ make test-hdl-tree    # Tree check regression test
   `src/hdl` directory is ignored by default (root
   `.gitignore`, section Design Sources). Tracked below the
   workspace `src/hdl`: the `v_src/` and `vhd_src/` files of
-  `import/<name>/` and `ai/<name>/` and the `.gitkeep` of the
-  three kind directories; below a system project's `src/hdl`:
+  `import/<name>/` and `ai/<name>/` and the `.gitkeep` of
+  `import/` and `ai/`; below a system project's `src/hdl`:
   the HDL files of `instance/v_src/` and `instance/vhd_src/`;
   below an IP project's `src/hdl`: only its `.gitkeep`.
-  Everything else there is ignored, `private/` included: keep
-  your own backup of it. Released IP below `ip/hanaesori/`
+  Everything else there is ignored. `private/` is ignored as
+  a whole: the directory itself is not in the repository, a
+  new clone has none, and `make ip` creates it. Keep your own
+  backup of it. Released IP below `ip/hanaesori/`
   is the exception: its files are tracked wherever they lie
   (Vivado project files, logs, and key files excepted). It
   must hold encrypted HDL only, and that is checked weakly:
@@ -331,7 +333,9 @@ make git-sync   # Fast-forward local main to origin/main
   then (a tracked path that the commit does not change is
   not checked): (1) a path below any `src/hdl/` outside the
   language directories named under Source Tree (an empty
-  `.gitkeep` is allowed; `ip/hanaesori/` is exempt); (2) a
+  `.gitkeep` is allowed, except below a `src/hdl/private/`,
+  at any depth and in any letter case; `ip/hanaesori/` is
+  exempt); (2) a
   `.gitignore` below a `src/hdl/`, and any `.gitignore`
   other than the root one that holds a `!` line; (3) a file
   with an HDL extension outside those places,

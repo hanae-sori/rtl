@@ -810,6 +810,27 @@ $DECOYS
 EOF
 rmdir "$WS/ip_projects/rtl_common/hdl" "$WS/ip_projects/rtl_common"
 
+# R3: a workspace without src/hdl/private/ at all (a new clone
+# before make ip; sources below src/hdl/ai/): make lint runs and
+# lists only the include directories that exist.
+mkdir -p "$W/ai/t_lint/v_src/include"
+printf '%s\n' 'module t_ai_only; endmodule' > "$W/ai/t_lint/v_src/t_ai_only.sv"
+mv "$W/private" "$TMP/private_all.off"
+expect_ok "incdir: no src/hdl/private at all PASS (R3)" \
+    lint HDL_TOP=t_ai_only "HDL_FILES=../../src/hdl/ai/t_lint/v_src/t_ai_only.sv"
+cp "$OUT" "$TMP/inc_nopriv.txt"
+expect_no_fixed "incdir: no src/hdl/private, no include error (R3)" \
+    "Include directory not found" "$TMP/inc_nopriv.txt"
+expect_eq "incdir: no src/hdl/private, only the ai include listed (R3)" "$AI_INC" "$(summary_incdirs)"
+expect_eq "incdir: no src/hdl/private, only the ai include on the command line (R3)" "$AI_INC" \
+    "$(cmd_incdirs)"
+rmdir "$W/ai/t_lint/v_src/include"
+expect_ok "incdir: no src/hdl/private and no include directory PASS (R3)" \
+    lint HDL_TOP=t_ai_only "HDL_FILES=../../src/hdl/ai/t_lint/v_src/t_ai_only.sv"
+expect_eq "incdir: no src/hdl/private and no include directory: none listed (R3)" "" "$(summary_incdirs)"
+mv "$TMP/private_all.off" "$W/private"
+rm -f "$W/ai/t_lint/v_src/t_ai_only.sv"
+
 write_env "$HAVE_VL"
 rm -f "$SUMMARY"
 
@@ -829,7 +850,7 @@ if [[ "$HAVE_VL" != 1 ]]; then
         "incdir: header through ai include" "incdir: header through import include" \
         "incdir: project-internal kind include not used" \
         "incdir: instance include not used" "incdir: earlier include directories not used" \
-        "incdir: no include directory lint"; do
+        "incdir: no include directory lint" "incdir: lint without src/hdl/private (R3)"; do
         not_tested "$c"
     done
 else
@@ -1004,6 +1025,15 @@ EOF
         expect_grep "incdir: $k header listed as missing" "t_${k}_h\\.svh" "$SUMMARY"
         mv "$TMP/${k}_inc.off" "$KD/include"
     done
+
+    # R3: Verilator runs in a workspace without src/hdl/private/ at
+    # all; only the existing include directories are passed.
+    mv "$WS/src/hdl/private" "$TMP/private_all.off"
+    expect_ok "incdir: lint without src/hdl/private (R3) PASS" \
+        lint HDL_TOP=t_ai_top "HDL_FILES=../../src/hdl/ai/t_lint/v_src/t_ai_top.sv"
+    expect_eq "incdir: lint without src/hdl/private (R3): import and ai include listed" \
+        "$(printf '%s\n' "$IMP_INC" "$AI_INC")" "$(summary_incdirs)"
+    mv "$TMP/private_all.off" "$WS/src/hdl/private"
 
     # Include directories inside the project (the dropped layout
     # src/hdl/<kind>/v_src/include) and instance/ are not used.

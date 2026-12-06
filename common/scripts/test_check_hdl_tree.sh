@@ -171,15 +171,27 @@ expect_out "no src/hdl: summary only" "$(summary_line 0)"
 run_chk unexpected_argument
 expect_rc "argument rejected: exit 2" 2
 
-# Tracked skeleton of the workspace src/ (requirements L11).
-for f in hdl/private/.gitkeep hdl/import/.gitkeep hdl/ai/.gitkeep fw/.gitkeep \
+# Tracked skeleton of the workspace src/ (requirements L11). R1: no
+# src/hdl/private/ (a new clone has none); R3: the check passes.
+for f in hdl/import/.gitkeep hdl/ai/.gitkeep fw/.gitkeep \
     app/.gitkeep tb/common/.gitkeep; do
     mkdir -p "$(dirname "$WS/src/$f")"
     : > "$WS/src/$f"
 done
+expect_eq "fixture: skeleton without src/hdl/private (R1)" "" "$(ls -d "$WS/$WH/private" 2>/dev/null)"
 run_chk
-expect_rc "src skeleton only: exit 0" 0
-expect_out "src skeleton only: summary only" "$(summary_line 0)"
+expect_rc "src skeleton only, no src/hdl/private: exit 0 (R3)" 0
+expect_out "src skeleton only, no src/hdl/private: summary only (R3)" "$(summary_line 0)"
+make -C "$WS" --no-print-directory check-hdl-tree >"$RUN" 2>&1; RC=$?
+expect_rc "make check-hdl-tree on the skeleton without src/hdl/private: exit 0 (R3)" 0
+expect_line "make check-hdl-tree on the skeleton without src/hdl/private: summary (R3)" "$(summary_line 0)"
+
+# A checkout from before R1 still holds src/hdl/private/.gitkeep.
+mkdir -p "$WS/$WH/private"
+: > "$WS/$WH/private/.gitkeep"
+run_chk
+expect_rc "earlier skeleton with src/hdl/private/.gitkeep: exit 0" 0
+expect_out "earlier skeleton with src/hdl/private/.gitkeep: summary only" "$(summary_line 0)"
 
 # ============================================================
 # Correct Tree

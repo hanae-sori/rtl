@@ -64,8 +64,10 @@ IPs (a reserved name).
   repository, so it is never uploaded to GitHub. Every
   `src/hdl` directory is ignored by default. Tracked below
   the workspace `src/hdl`: the language directories of
-  `import/<name>/` and `ai/<name>/` and the `.gitkeep` of the
-  kind directories; below a system project's `src/hdl`: the
+  `import/<name>/` and `ai/<name>/` and the `.gitkeep` of
+  `import/` and `ai/` (`private/` is ignored as a whole and
+  is not in the repository: a new clone has none, `make ip`
+  creates it); below a system project's `src/hdl`: the
   HDL files of `instance/v_src/` and `instance/vhd_src/`;
   below an IP project's `src/hdl`: only its `.gitkeep`. Keep
   every `src/hdl` rule in the root `.gitignore`: any other
