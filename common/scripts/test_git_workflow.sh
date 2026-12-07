@@ -728,6 +728,12 @@ ign_matrix "tracking: .gitkeep files of make ip KIND=private ignored (A5)" yes \
 ign_matrix "tracking: src/fw, src/app, and src/tb/common not ignored" no \
     src/fw/t_ip/drv.c src/fw/t_ip/drv.h src/app/t_sys/main.c src/tb/common/include/sim.svh \
     src/tb/common/sv/check.sv
+# C1, E1: the .gitkeep files that make ip writes and representative
+# driver files of the four platform directories of src/fw/<ip>/.
+FW_PLAT="common/t_ip_regs.h standalone/x.c pynq/x.py pynq/__init__.py linux/x.c linux/Kbuild linux/Makefile"
+# shellcheck disable=SC2046
+ign_matrix "tracking: src/fw/<ip>/{common,standalone}/.gitkeep and platform driver files not ignored (C1, E1)" no \
+    src/fw/t_ip/common/.gitkeep src/fw/t_ip/standalone/.gitkeep $(printf 'src/fw/t_ip/%s ' $FW_PLAT)
 # Shared code at its V14 places (B4: src/hdl/private/v_src/common/):
 # private/ ignored, src/tb/common/ tracked (git add -A, dry run).
 for f in $H/private/common/v_src/x.sv $H/private/common/v_src/include/x.svh \
@@ -887,17 +893,18 @@ PH0="// Engineer     : <engineer>"
 expect_ok "make ip NAME=t_gai CATEGORY=mem KIND=ai" mk ip NAME=t_gai CATEGORY=mem KIND=ai
 expect_ok "git-commit accepts the project and sources of make ip KIND=ai (A5)" \
     commit_accepted "feat: generated ai IP"
-expect_eq "  committed the .gitkeep files of ai/{v_src,vhd_src}/mem/<ip> and src/fw/<ip> (A5)" \
+expect_eq "  committed the .gitkeep files of ai/{v_src,vhd_src}/mem/<ip> and src/fw/<ip>/{common,standalone} (A5, C1, E1)" \
     "$(printf '%s\n' $H/ai/v_src/mem/t_gai/include/.gitkeep $H/ai/vhd_src/mem/t_gai/.gitkeep \
-        src/fw/t_gai/.gitkeep | LC_ALL=C sort)" "$(gen_src t_gai)"
+        src/fw/t_gai/common/.gitkeep src/fw/t_gai/standalone/.gitkeep | LC_ALL=C sort)" "$(gen_src t_gai)"
 expect_eq "  committed the IP project (A5)" yes \
     "$(trk_last | grep -qx 'ip_projects/t_gai/Makefile' && echo yes || echo no)"
 expect_ok "make ip NAME=t_gim CATEGORY=bus KIND=import" mk ip NAME=t_gim CATEGORY=bus KIND=import
 expect_ok "git-commit accepts the project and sources of make ip KIND=import (A5)" \
     commit_accepted "feat: generated import IP"
-expect_eq "  committed the .gitkeep files of import/{v_src,vhd_src}/bus/<ip> and src/fw/<ip> (A5)" \
-    "$(printf '%s\n' src/fw/t_gim/.gitkeep $H/import/v_src/bus/t_gim/include/.gitkeep \
-        $H/import/vhd_src/bus/t_gim/.gitkeep | LC_ALL=C sort)" "$(gen_src t_gim | LC_ALL=C sort)"
+expect_eq "  committed the .gitkeep files of import/{v_src,vhd_src}/bus/<ip> and src/fw/<ip>/{common,standalone} (A5, C1, E1)" \
+    "$(printf '%s\n' src/fw/t_gim/common/.gitkeep src/fw/t_gim/standalone/.gitkeep \
+        $H/import/v_src/bus/t_gim/include/.gitkeep $H/import/vhd_src/bus/t_gim/.gitkeep | LC_ALL=C sort)" \
+    "$(gen_src t_gim | LC_ALL=C sort)"
 expect_ok "make ip NAME=t_gpv CATEGORY=cpu (KIND private)" mk ip NAME=t_gpv CATEGORY=cpu
 # CR-B-008: the exit status of git is part of each negative row.
 GPV_ST="$(w status --porcelain --untracked-files=all)"; GPV_RC=$?
@@ -905,11 +912,26 @@ expect_eq "  git status (exit 0) lists nothing below src/hdl/ after make ip KIND
     "$GPV_RC:$(printf '%s\n' "$GPV_ST" | grep -F " $H/")"
 expect_ok "git-commit accepts the project of make ip KIND=private" \
     commit_accepted "feat: generated private IP"
-expect_eq "  committed only src/fw/<ip> of the workspace sources (A5)" "src/fw/t_gpv/.gitkeep" \
+expect_eq "  committed only src/fw/<ip>/{common,standalone}/.gitkeep of the workspace sources (A5, C1, E1)" \
+    "$(printf '%s\n' src/fw/t_gpv/common/.gitkeep src/fw/t_gpv/standalone/.gitkeep)" \
     "$(gen_src t_gpv)"
 GPV_LS="$(w ls-files -- "$H/private")"; GPV_RC=$?
 expect_eq "  git ls-files (exit 0): nothing below src/hdl/private/ tracked (A5)" "0:" "$GPV_RC:$GPV_LS"
 w reset -q --hard "$TRK_BASE"
+trk_restore
+
+# C1, E1: driver files in the four platform directories of
+# src/fw/<ip>/ next to the .gitkeep files of make ip: git-commit
+# accepts them and commits exactly these files.
+mk_keep src/fw/t_ip/common/.gitkeep
+mk_keep src/fw/t_ip/standalone/.gitkeep
+for f in $FW_PLAT; do mk_src "src/fw/t_ip/$f" "dummy fixture text"; done
+expect_ok "git-commit accepts driver files in src/fw/<ip>/{common,standalone,pynq,linux} (C1, E1)" \
+    commit_accepted "feat: platform driver files"
+# shellcheck disable=SC2046
+expect_eq "  committed exactly the .gitkeep files and the platform driver files (C1, E1)" \
+    "$(printf '%s\n' src/fw/t_ip/common/.gitkeep src/fw/t_ip/standalone/.gitkeep \
+        $(printf 'src/fw/t_ip/%s ' $FW_PLAT) | LC_ALL=C sort)" "$(trk_last)"
 trk_restore
 
 # A5 boundary (D5): files the tree check lists but that lie inside
