@@ -18,13 +18,14 @@ make test-generator                           # Generator regression test
 - `make ip` also creates the source directories of the IP in
   the workspace:
   `src/hdl/<kind>/v_src/<category>/<ip_name>/include/`,
-  `src/hdl/<kind>/vhd_src/<category>/<ip_name>/`, and
-  `src/fw/<ip_name>/`. `CATEGORY` is required and is one of
-  the names in `common/scripts/hdl_categories.txt`; `KIND` is
-  `private` (default), `import`, or `ai`. Both are taken from
-  the `make` command line only: a `KIND` or `CATEGORY` value
-  that `make` takes from the environment is refused. (Not
-  refused: values given through `MAKEFLAGS` or
+  `src/hdl/<kind>/vhd_src/<category>/<ip_name>/`,
+  `src/fw/<ip_name>/common/`, and
+  `src/fw/<ip_name>/standalone/`. `CATEGORY` is required and
+  is one of the names in `common/scripts/hdl_categories.txt`;
+  `KIND` is `private` (default), `import`, or `ai`. Both are
+  taken from the `make` command line only: a `KIND` or
+  `CATEGORY` value that `make` takes from the environment is
+  refused. (Not refused: values given through `MAKEFLAGS` or
   `GNUMAKEFLAGS` in the environment, which `make` treats as
   command-line values, and values set in a makefile named in
   `MAKEFILES`.) Another value (also in another
@@ -77,7 +78,10 @@ src/hdl/<kind>/v_src/<category>/<ip_name>/           # .v .sv
 src/hdl/<kind>/v_src/<category>/<ip_name>/include/   # .vh .svh
 src/hdl/<kind>/vhd_src/<category>/<ip_name>/         # .vhd .vhdl
 src/hdl/private/v_src/common/                        # code shared by several IPs
-src/fw/<ip_name>/                                    # driver sources
+src/fw/<ip_name>/common/                             # register definitions
+src/fw/<ip_name>/standalone/                         # bare-metal driver
+src/fw/<ip_name>/pynq/                               # PYNQ driver
+src/fw/<ip_name>/linux/                              # Linux driver
 src/app/<project_name>/                              # application sources
 src/tb/common/                                       # shared simulation helpers
 ```
@@ -102,6 +106,14 @@ make test-hdl-tree    # Tree check regression test
   `common/rules/DESIGN_RULES.md`, Source Tree). `common` at
   the place of a category holds code shared by several IPs,
   in `private/` only.
+- Driver sources of an IP are sorted by platform below
+  `src/fw/<ip_name>/`. `make ip` creates `common/` and
+  `standalone/`; `pynq/` and `linux/` are created when that
+  driver is started. The register definitions exist once, in
+  `common/`. Build outputs of a driver do not belong below
+  `src/fw/`: not all of them are covered by an ignore rule
+  yet, for example `*.ko` (rules:
+  `common/rules/DESIGN_RULES.md`, Source Tree).
 - A project's own `src/hdl/` holds `enc/` (encrypted output
   and the wrapper of the encrypted top module; generated, not
   tracked) and, in system projects, `instance/` (modules for

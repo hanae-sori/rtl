@@ -19,8 +19,9 @@ set -euo pipefail
 # ip      : ip_projects/<name>/, and in the workspace source tree
 #           src/hdl/<kind>/v_src/<category>/<name>/include/,
 #           src/hdl/<kind>/vhd_src/<category>/<name>/ and
-#           src/fw/<name>/. An empty fpga_part selects the default
-#           part. category: one of the names that
+#           src/fw/<name>/common/, src/fw/<name>/standalone/ (pynq/
+#           and linux/ are created by hand). An empty fpga_part
+#           selects the default part. category: one of the names that
 #           common/scripts/hdl_categories.sh accepts from
 #           common/scripts/hdl_categories.txt (required, exact);
 #           kind: private (default), import, ai. With import or ai a
@@ -326,7 +327,7 @@ touch "$STAGE/TREE.md"
 if [[ "$TYPE" == ip ]]; then
     make_src_dir "src/hdl/$KIND/v_src/$CATEGORY/$NAME" include
     make_src_dir "src/hdl/$KIND/vhd_src/$CATEGORY/$NAME" .
-    make_src_dir "src/fw/$NAME" .
+    make_src_dir "src/fw/$NAME" common standalone
 else
     make_src_dir "src/app/$NAME" .
 fi

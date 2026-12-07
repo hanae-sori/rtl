@@ -66,7 +66,7 @@ help:
 	@echo "                          : Create IP project ip_projects/<name>/,"
 	@echo "                            src/hdl/<kind>/v_src/<category>/<name>/,"
 	@echo "                            src/hdl/<kind>/vhd_src/<category>/<name>/,"
-	@echo "                            and src/fw/<name>/"
+	@echo "                            and src/fw/<name>/{common,standalone}/"
 	@echo "                            (categories: common/scripts/hdl_categories.txt;"
 	@echo "                            kinds: private (default), import, ai;"
 	@echo "                            default part: xc7z020clg484-1)"

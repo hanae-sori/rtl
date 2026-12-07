@@ -186,6 +186,15 @@ src_added() {
     LC_ALL=C comm -13 "$TMP/src_before.txt" "$TMP/src_now.txt"
 }
 
+# fw_entries <workspace> <ip>: every path (directories too) below
+# src/fw/<ip>/, sorted.
+fw_entries() { (cd "$1/src/fw/$2" 2>/dev/null && find . -mindepth 1 -print | LC_ALL=C sort); }
+# C1, E1: what make ip creates below src/fw/<ip>/.
+FW_NEW="./common
+./common/.gitkeep
+./standalone
+./standalone/.gitkeep"
+
 no_stage_left() {
     [[ -z "$(find "$WS/ip_projects" -mindepth 1 -maxdepth 1 -name '.*')" &&
        -z "$(find "$WS/projects" -mindepth 1 -maxdepth 1 -name '.*')" &&
@@ -443,10 +452,14 @@ expect_eq "ip directory mode follows umask" \
 # Workspace source directories of the IP (requirements L5; B1, B5,
 # A2): below the default kind private, v_src/<category>/<ip>/include/
 # and vhd_src/<category>/<ip>/, each with an empty .gitkeep, and
-# src/fw/<ip>/ without a category level.
-expect_eq "ip workspace sources: exactly private/{v_src,vhd_src}/peripheral/<ip> and fw/<ip> (A2)" \
-    "$(lines ./fw/t_ip/.gitkeep ./hdl/private/v_src/peripheral/t_ip/include/.gitkeep \
+# src/fw/<ip>/ without a category level, holding common/ and
+# standalone/ with an empty .gitkeep each (C1, E1).
+expect_eq "ip workspace sources: exactly private/{v_src,vhd_src}/peripheral/<ip> and fw/<ip>/{common,standalone} (A2, C1, E1)" \
+    "$(lines ./fw/t_ip/common/.gitkeep ./fw/t_ip/standalone/.gitkeep \
+        ./hdl/private/v_src/peripheral/t_ip/include/.gitkeep \
         ./hdl/private/vhd_src/peripheral/t_ip/.gitkeep)" "$(src_added "$SRC0")"
+expect_eq "ip src/fw/<ip>: only common/.gitkeep and standalone/.gitkeep, no .gitkeep directly below, no pynq/ or linux/ (C1, E1)" \
+    "$FW_NEW" "$(fw_entries "$WS" t_ip)"
 expect_eq "ip workspace sources: directories below src/hdl are exactly the new layout (B1, A2)" \
     "$(lines ./ai ./import ./private ./private/v_src ./private/v_src/peripheral \
         ./private/v_src/peripheral/t_ip ./private/v_src/peripheral/t_ip/include ./private/vhd_src \
@@ -490,9 +503,11 @@ for kc in import:cpu ai:mem private:cpu import:peripheral ai:bus private:mem; do
         expect_eq "KIND=$k: notice that the sources are tracked and uploaded, KIND=private named (D10)" \
             "yes yes yes" "$(notice_words "$TMP/kind_out.txt")"
     fi
-    expect_eq "KIND=$k CATEGORY=$c: exactly $k/{v_src,vhd_src}/$c/<ip> and fw/<ip> created (A2)" \
-        "$(lines "./fw/$n/.gitkeep" "./hdl/$k/v_src/$c/$n/include/.gitkeep" \
-            "./hdl/$k/vhd_src/$c/$n/.gitkeep")" "$(src_added "$S0")"
+    expect_eq "KIND=$k CATEGORY=$c: exactly $k/{v_src,vhd_src}/$c/<ip> and fw/<ip>/{common,standalone} created (A2, C1, E1)" \
+        "$(lines "./fw/$n/common/.gitkeep" "./fw/$n/standalone/.gitkeep" \
+            "./hdl/$k/v_src/$c/$n/include/.gitkeep" "./hdl/$k/vhd_src/$c/$n/.gitkeep")" "$(src_added "$S0")"
+    expect_eq "KIND=$k CATEGORY=$c: src/fw/<ip> holds only common/.gitkeep and standalone/.gitkeep (C1, E1)" \
+        "$FW_NEW" "$(fw_entries "$WS" "$n")"
     expect_eq "KIND=$k CATEGORY=$c: project file list matches template" \
         "$(expected_list ip_project "$WS")" "$(file_list "$WS/ip_projects/$n")"
     check_hdl_vars "KIND=$k CATEGORY=$c" "$WS/ip_projects/$n/Makefile" "$n" "$k" "$c"
@@ -555,6 +570,28 @@ expect_eq "missing private/{v_src,vhd_src}/cpu/<ip> created, src/fw/<ip> untouch
     "$(lines ./hdl/private/v_src/cpu/t_part/include/.gitkeep ./hdl/private/vhd_src/cpu/t_part/.gitkeep)" \
     "$(src_added "$SRC1")"
 expect_eq "src/fw/<ip> with content unchanged" "$FWB" "$(tree_checksum "$WS/src/fw/t_part")"
+expect_eq "src/fw/<ip> with content: no common/ or standalone/ added (C1, E1)" "no no" \
+    "$(is_dir "$WS/src/fw/t_part/common") $(is_dir "$WS/src/fw/t_part/standalone")"
+
+# C1, E1: an existing src/fw/<ip>/ is left untouched as a whole and
+# reported, also when it is empty, holds only a .gitkeep (the earlier
+# layout), or holds only one platform directory.
+for fx in empty: old:.gitkeep plat:common/.gitkeep; do
+    lb="${fx%%:*}"; f="${fx#*:}"; n="t_fwx_$lb"
+    mkdir -p "$WS/src/fw/$n"
+    if [[ -n "$f" ]]; then mkdir -p "$(dirname "$WS/src/fw/$n/$f")"; : > "$WS/src/fw/$n/$f"; fi
+    FWB="$(tree_checksum "$WS/src/fw/$n")"
+    SRC1="$(src_files)"
+    expect_ok "make ip with an existing src/fw/<ip> ($lb)" mk ip NAME="$n" CATEGORY=bus
+    cp "$OUT" "$TMP/fwx_out.txt"
+    expect_eq "existing src/fw/<ip> ($lb) untouched as a whole (C1, E1)" "$FWB" \
+        "$(tree_checksum "$WS/src/fw/$n")"
+    expect_eq "existing src/fw/<ip> ($lb): only the HDL source directories created (C1, E1)" \
+        "$(lines "./hdl/private/v_src/bus/$n/include/.gitkeep" "./hdl/private/vhd_src/bus/$n/.gitkeep")" \
+        "$(src_added "$SRC1")"
+    expect_grep "existing src/fw/<ip> ($lb) reported (C1, E1, D1)" \
+        "^\[INFO\] Source directory exists, left untouched: (.*/)?src/fw/$n/\$" "$TMP/fwx_out.txt"
+done
 
 # Existing v_src/<category>/<ip>/ without include/: left untouched as
 # a whole; the missing vhd_src/<category>/<ip>/ and src/fw/<ip>/ are
@@ -572,8 +609,9 @@ expect_eq "partial v_src/<category>/<ip>: no include/ added (D1)" "no" \
 expect_grep "partial v_src/<category>/<ip> reported as existing (D1)" \
     '^\[INFO\] Source directory exists, left untouched: (.*/)?src/hdl/private/v_src/mem/t_half/$' \
     "$TMP/half_out.txt"
-expect_eq "partial v_src/<category>/<ip>: vhd_src/<category>/<ip> and src/fw/<ip> created (A2)" \
-    "$(lines ./fw/t_half/.gitkeep ./hdl/private/vhd_src/mem/t_half/.gitkeep)" "$(src_added "$SRC1")"
+expect_eq "partial v_src/<category>/<ip>: vhd_src/<category>/<ip> and src/fw/<ip>/{common,standalone} created (A2, C1, E1)" \
+    "$(lines ./fw/t_half/common/.gitkeep ./fw/t_half/standalone/.gitkeep \
+        ./hdl/private/vhd_src/mem/t_half/.gitkeep)" "$(src_added "$SRC1")"
 
 # A directory of the same IP name in another kind or category is not
 # a source directory of the run: left untouched, the chosen ones
@@ -586,9 +624,10 @@ SRC1="$(src_files)"
 expect_ok "make ip with the IP name present in another kind and category" mk ip NAME=t_kx CATEGORY=bus
 expect_eq "other kind and category of the same name untouched (A2)" "$OKB" \
     "$(tree_checksum "$WS/src/hdl/ai/v_src/bus/t_kx"; tree_checksum "$WS/src/hdl/private/v_src/cpu/t_kx")"
-expect_eq "the chosen kind and category created (A2)" \
-    "$(lines ./fw/t_kx/.gitkeep ./hdl/private/v_src/bus/t_kx/include/.gitkeep \
-        ./hdl/private/vhd_src/bus/t_kx/.gitkeep)" "$(src_added "$SRC1")"
+expect_eq "the chosen kind and category created (A2, C1, E1)" \
+    "$(lines ./fw/t_kx/common/.gitkeep ./fw/t_kx/standalone/.gitkeep \
+        ./hdl/private/v_src/bus/t_kx/include/.gitkeep ./hdl/private/vhd_src/bus/t_kx/.gitkeep)" \
+    "$(src_added "$SRC1")"
 
 # Reserved name common (shared code), in any letter case (A7).
 SRCB="$(tree_checksum "$WS/src")"
@@ -958,9 +997,9 @@ expect_eq "only .gitkeep: .gitkeep still empty" "0" "$(wc -c <"$WSK/ip_projects/
 dry_adds "$WSK" >"$TMP/m5_add1.txt"
 LC_ALL=C comm -13 "$TMP/m5_add0.txt" "$TMP/m5_add1.txt" >"$TMP/m5_new.txt"
 # git does not enter src/hdl/private/ (R1; SR-001 for <ip>/): only
-# the src/fw/<ip> skeleton is tracked.
-expect_eq "git add -A (dry run): IP workspace sources tracked as skeleton only" \
-    "src/fw/t_m5/.gitkeep" \
+# the src/fw/<ip> skeleton is tracked, its two .gitkeep files (C1, E1).
+expect_eq "git add -A (dry run): IP workspace sources tracked as skeleton only, src/fw/<ip>/{common,standalone} (C1, E1)" \
+    "$(lines src/fw/t_m5/common/.gitkeep src/fw/t_m5/standalone/.gitkeep)" \
     "$(grep -v '^ip_projects/' "$TMP/m5_new.txt")"
 # The IP project rows compare with the clean copy below.
 
@@ -972,9 +1011,9 @@ for kc in ai:mem import:bus; do
     dry_adds "$WSK" >"$TMP/m5_k0.txt"
     expect_ok "only .gitkeep: make ip KIND=$k CATEGORY=$c" mk_in "$WSK" ip NAME="$n" CATEGORY="$c" KIND="$k"
     dry_adds "$WSK" >"$TMP/m5_k1.txt"
-    expect_eq "git add -A (dry run): make ip KIND=$k adds its two .gitkeep files and src/fw/<ip> (A5)" \
-        "$(lines "src/fw/$n/.gitkeep" "src/hdl/$k/v_src/$c/$n/include/.gitkeep" \
-            "src/hdl/$k/vhd_src/$c/$n/.gitkeep")" \
+    expect_eq "git add -A (dry run): make ip KIND=$k adds its two .gitkeep files and those of src/fw/<ip> (A5, C1, E1)" \
+        "$(lines "src/fw/$n/common/.gitkeep" "src/fw/$n/standalone/.gitkeep" \
+            "src/hdl/$k/v_src/$c/$n/include/.gitkeep" "src/hdl/$k/vhd_src/$c/$n/.gitkeep")" \
         "$(LC_ALL=C comm -13 "$TMP/m5_k0.txt" "$TMP/m5_k1.txt" | grep -v '^ip_projects/')"
     expect_ignored "make ip KIND=$k: its .gitkeep files are not ignored (A5)" "$WSK" no \
         "src/hdl/$k/v_src/$c/$n/include/.gitkeep" "src/hdl/$k/vhd_src/$c/$n/.gitkeep"
@@ -1024,9 +1063,12 @@ fail_clean "src/app a regular file (make project)" "$TMP/ws_appfile" src/app \
 # another file stays (with its parents), with a warning; the other
 # directories it made are removed. A mkdir shim lets the first
 # source directory of the second kind (the HDL directories
-# src/hdl/private/{v_src,vhd_src}/cpu/<ip>, or src/fw/<ip>) fail,
-# after dropping a file into the directory last made of the first
-# kind (as a concurrent run would).
+# src/hdl/private/{v_src,vhd_src}/cpu/<ip>, or src/fw/<ip> with its
+# platform directories) fail, after dropping a file into the
+# directory last made of the first kind (as a concurrent run would).
+# The shim records every directory argument of a call: a guard in
+# case the generator passes several directories to one mkdir call
+# (today it makes one directory per call; C1).
 WSR="$TMP/ws_sr10"
 m5_ws "$WSR" yes
 mkdir -p "$WSR/projects" "$TMP/shim_mkdir"
@@ -1050,7 +1092,9 @@ if [ -n "\$first" ] && [ "\$first" != "\$kind" ]; then
 fi
 "$REAL_MKDIR" "\$@" || exit \$?
 [ -n "\$first" ] || echo "\$kind" >"$TMP/sr10_state"
-case "\$last" in /*) echo "\$last" ;; *) echo "\$(pwd)/\$last" ;; esac >>"$TMP/sr10_state"
+for a in "\$@"; do
+    case "\$a" in -*) ;; /*) echo "\$a" ;; *) echo "\$(pwd)/\$a" ;; esac
+done >>"$TMP/sr10_state"
 EOF
 chmod +x "$TMP/shim_mkdir/mkdir"
 (cd "$WSR" && find src -print | LC_ALL=C sort) >"$TMP/sr10_before.txt"
@@ -1096,6 +1140,45 @@ done
 expect_eq "every directory left is named in a warning (SR2-010)" "" "$missing"
 expect_eq "no project left behind (SR2-010)" "$PB10" \
     "$(tree_checksum "$WSR/ip_projects"; tree_checksum "$WSR/projects")"
+
+# C1, E1: a run that fails while making src/fw/<ip>/common/ or
+# src/fw/<ip>/standalone/ leaves nothing of src/fw/<ip>/ (rollback):
+# src/ and the project directories stay as before. A mkdir shim
+# refuses that directory in any argument of a call.
+# fw_fail <label> <workspace> <ip> <platform directory>
+fw_fail() {
+    local label="$1" d="$2" n="$3" sub="$4" pb sb rc=0
+    m5_ws "$d" yes
+    mkdir -p "$d/projects" "$TMP/shim_fw_$sub"
+    rm -f "$TMP/fw_hit_$sub"
+    cat >"$TMP/shim_fw_$sub/mkdir" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+    case "\$a" in
+        *src/fw/$n/$sub|*src/fw/$n/$sub/*)
+            echo "\$a" >>"$TMP/fw_hit_$sub"
+            echo "mkdir shim: failing on \$a" >&2
+            exit 1 ;;
+    esac
+done
+exec "$REAL_MKDIR" "\$@"
+EOF
+    chmod +x "$TMP/shim_fw_$sub/mkdir"
+    pb="$(tree_checksum "$d/ip_projects"; tree_checksum "$d/projects")"
+    sb="$(tree_checksum "$d/src")"
+    env PATH="$TMP/shim_fw_$sub:$PATH" make -C "$d" --no-print-directory ip NAME="$n" CATEGORY=cpu \
+        >"$TMP/fw_fail_$sub.txt" 2>&1 || rc=$?
+    expect_eq "$label: make ip fails (C1, E1)" "failed" "$([[ "$rc" != 0 ]] && echo failed || echo "exit 0")"
+    expect_ok "fixture: the shim refused src/fw/<ip>/$sub" test -s "$TMP/fw_hit_$sub"
+    expect_grep "$label: message names src/fw/<ip>/ (C1, E1)" \
+        "Cannot create source directory: (.*/)?src/fw/$n/\$" "$TMP/fw_fail_$sub.txt"
+    expect_eq "$label: nothing of src/fw/<ip>/ left (C1, E1)" "" "$(ls -d "$d/src/fw/$n" 2>/dev/null)"
+    expect_eq "$label: src/ unchanged (C1, E1)" "$sb" "$(tree_checksum "$d/src")"
+    expect_eq "$label: ip_projects/ and projects/ unchanged (C1, E1)" "$pb" \
+        "$(tree_checksum "$d/ip_projects"; tree_checksum "$d/projects")"
+}
+fw_fail "src/fw/<ip>/common cannot be made" "$TMP/ws_fwc" t_fwc common
+fw_fail "src/fw/<ip>/standalone cannot be made" "$TMP/ws_fws" t_fws standalone
 
 # ============================================================
 # Shared Project Make Rules

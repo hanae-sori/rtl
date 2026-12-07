@@ -21,7 +21,11 @@ through symbolic links.
     │   │       └── <category>/<ip_name>/   #   .vhd .vhdl
     │   ├── import/
     │   └── ai/
-    ├── fw/<ip_name>/           # driver sources of one IP
+    ├── fw/<ip_name>/           # driver sources of one IP:
+    │   ├── common/             #   register definitions, shared
+    │   ├── standalone/         #   bare-metal driver
+    │   ├── pynq/               #   PYNQ (Python) driver
+    │   └── linux/              #   Linux driver
     ├── app/<project_name>/     # application of one system project
     └── tb/common/              # shared simulation helpers
 
@@ -74,19 +78,49 @@ once in the workspace, whatever its kind and category
   in the same way; the project's own `src/drivers/` and
   `src/app/` are for files that exist only for that project.
   The testbench of an IP stays in its project (`src/tb/`).
+- The driver sources of an IP are sorted by platform below
+  `src/fw/<ip_name>/`: `common/` (register offsets and bit
+  fields, shared by every driver), `standalone/` (bare-metal
+  driver), `pynq/` (PYNQ driver, Python), and `linux/` (Linux
+  driver). `make ip` creates `common/` and `standalone/`;
+  create `pynq/` and `linux/` when that driver is started.
+  No tool checks these names.
+  The register definitions of an IP exist once, as the C
+  header `common/<ip_name>_regs.h`, which the standalone and
+  the Linux driver include by its name
+  (`#include "<ip_name>_regs.h"`, the directory given as an
+  include path). How the Python driver takes the same values
+  (generated from the header, or compared with it by a test)
+  and how the header reaches a packaged driver
+  (`make package`) are planned, NOT IMPLEMENTED.
+  The form of the Linux driver (kernel module, or user space
+  through UIO) is NOT DECIDED; nothing below `linux/` is
+  defined yet.
+  Files that belong to one system project and its board (PYNQ
+  notebooks and overlay code, a board device tree) go to
+  `src/app/<project_name>/`, not to `src/fw/`. Generated
+  outputs (bitstreams, images, kernel modules, object files)
+  go to a build directory that is not tracked, never below
+  `src/fw/` or `src/app/`. The general ignore rules cover
+  some outputs of a driver build in place (object files,
+  archives, ELF files, Python bytecode); ignore rules for
+  the others (for example `*.ko`, `*.mod.c`,
+  `Module.symvers`, `.ipynb_checkpoints/`) are NOT
+  IMPLEMENTED, so `make git-commit` would add such files.
 - `make ip NAME=<ip_name> CATEGORY=<category> [KIND=<kind>]`
   creates `src/hdl/<kind>/v_src/<category>/<ip_name>/include/`,
-  `src/hdl/<kind>/vhd_src/<category>/<ip_name>/`, and
-  `src/fw/<ip_name>/`; `<kind>` is `private` (default),
-  `import`, or `ai`, and `CATEGORY` is required; both come
-  from the `make` command line only (a `KIND` or `CATEGORY`
-  value that `make` takes from the environment is refused;
-  values given through `MAKEFLAGS` or `GNUMAKEFLAGS` in the
-  environment, which `make` treats as command-line values,
-  and values set in a makefile named in `MAKEFILES` are not
-  refused). `KIND=import` and
-  `KIND=ai` create tracked places: never put hand-written
-  design code there.
+  `src/hdl/<kind>/vhd_src/<category>/<ip_name>/`,
+  `src/fw/<ip_name>/common/`, and
+  `src/fw/<ip_name>/standalone/`; `<kind>` is `private`
+  (default), `import`, or `ai`, and `CATEGORY` is required;
+  both come from the `make` command line only (a `KIND` or
+  `CATEGORY` value that `make` takes from the environment is
+  refused; values given through `MAKEFLAGS` or
+  `GNUMAKEFLAGS` in the environment, which `make` treats as
+  command-line values, and values set in a makefile named in
+  `MAKEFILES` are not refused). `KIND=import` and `KIND=ai`
+  create tracked places: never put hand-written design code
+  there.
   `make project` creates `src/app/<project_name>/`.
   Put the licence and notice files of imported code into the
   IP's directory below `v_src/` or `vhd_src/`: only the
