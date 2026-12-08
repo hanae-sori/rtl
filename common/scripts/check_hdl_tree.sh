@@ -10,11 +10,17 @@ set -euo pipefail
 # 'make check-hdl-tree' at the workspace root.
 # Usage: check_hdl_tree.sh   (no arguments)
 #
-# Scans the workspace src/hdl, projects/<name>/src/hdl and
-# ip_projects/<name>/src/hdl. Symbolic links are never followed.
-# Each link that is skipped (src, src/hdl, projects, ip_projects,
-# a project directory, its src or src/hdl, or any link below a
-# scanned src/hdl) gets a
+# Scans the workspace src/hdl, projects/<name>/src/hdl,
+# ip_projects/<kind>/<category>/<name>/src/hdl and, below a first
+# level of ip_projects that is not a kind (private, import, ai),
+# the former flat place ip_projects/<name>/src/hdl, where every HDL
+# file is misplaced; so is every HDL file of a project
+# ip_projects/<x>/<c>/<name>/src/hdl whose <x> is not a kind or
+# whose <c> is not in the category list. Symbolic links are
+# never followed. Each link that is skipped (src, src/hdl,
+# projects, ip_projects, a kind or category directory of
+# ip_projects, a project directory, its src or src/hdl, or any link
+# below a scanned src/hdl) gets a
 # "[WARNING] Symbolic link not followed: <path>" line; a link
 # below src/hdl with an HDL name is still checked by its name
 # like a file.
@@ -87,7 +93,8 @@ is_category() {
 }
 
 # True for a path below src/hdl that is in place.
-# Args: path relative to src/hdl, tree (source | system | ip).
+# Args: path relative to src/hdl, tree (source | system | ip |
+# flat; nothing is in place in flat).
 in_place() {
     local rel="$1" tree="$2" kind lang category
     case "$rel" in
@@ -151,7 +158,7 @@ skip_link() {
 }
 
 # Scans one src/hdl directory.
-# Args: tree (source | system | ip), then the directories from the
+# Args: tree (source | system | ip | flat), then the directories from the
 # first one not yet checked for a link down to src/hdl itself.
 # The scan stops at the first symbolic link among them.
 scan_hdl() {
@@ -188,24 +195,62 @@ scan_hdl() {
 # Workspace source tree.
 scan_hdl source src src/hdl
 
-# System and IP projects: projects/<name>/src/hdl and
-# ip_projects/<name>/src/hdl.
-for top in projects ip_projects; do
-    if [[ -L "$top" ]]; then
-        skip_link "$top"
-        continue
-    fi
-    tree=system
-    if [[ "$top" == ip_projects ]]; then
-        tree=ip
-    fi
-    for project in "$top"/*; do
+# System projects: projects/<name>/src/hdl.
+if [[ -L projects ]]; then
+    skip_link projects
+else
+    for project in projects/*; do
         if [[ ! -e "$project" && ! -L "$project" ]]; then
             continue
         fi
-        scan_hdl "$tree" "$project" "$project/src" "$project/src/hdl"
+        scan_hdl system "$project" "$project/src" "$project/src/hdl"
     done
-done
+fi
+
+# IP projects: ip_projects/<kind>/<category>/<name>/src/hdl (any
+# kind and category directory). Below a first level that is not a
+# kind, also the former flat place <name>/src/hdl, as a whole; the
+# loop below then skips <name>/src as a category. A project below a
+# first level that is not a kind or below a category outside the
+# list is scanned like the flat place (all its HDL misplaced).
+if [[ -L ip_projects ]]; then
+    skip_link ip_projects
+else
+    for kind in ip_projects/*; do
+        if [[ -L "$kind" ]]; then
+            skip_link "$kind"
+            continue
+        fi
+        # The kinds, also listed in create_project.sh,
+        # common/make/ip.mk and hdl_categories.sh.
+        flat=""
+        case "${kind#ip_projects/}" in
+            private|import|ai) ;;
+            *)
+                flat="$kind/src"
+                scan_hdl flat "$flat" "$flat/hdl" ;;
+        esac
+        for category in "$kind"/*; do
+            if [[ "$category" == "$flat" ]]; then
+                continue
+            fi
+            if [[ -L "$category" ]]; then
+                skip_link "$category"
+                continue
+            fi
+            ip_tree=ip
+            if [[ -n "$flat" ]] || ! is_category "${category##*/}"; then
+                ip_tree=flat
+            fi
+            for project in "$category"/*; do
+                if [[ ! -e "$project" && ! -L "$project" ]]; then
+                    continue
+                fi
+                scan_hdl "$ip_tree" "$project" "$project/src" "$project/src/hdl"
+            done
+        done
+    done
+fi
 
 printf '%s' "$MISPLACED" | LC_ALL=C sort
 printf '%s' "$WARNINGS" | LC_ALL=C sort

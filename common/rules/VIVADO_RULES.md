@@ -49,7 +49,8 @@
 ## SDK/Vitis
 
 - Do not create vitis/, sw/, or vivado/sw/ directories.
-- Keep driver sources in the workspace `src/fw/<ip_name>/`
+- Keep driver sources in the workspace
+  `src/fw/<kind>/<category>/<ip_name>/`
   (the standalone driver for SDK/Vitis in its `standalone/`,
   the register definitions in `common/`)
   and application sources in `src/app/<project_name>/`; a

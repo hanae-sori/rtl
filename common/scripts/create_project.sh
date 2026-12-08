@@ -16,16 +16,29 @@ set -euo pipefail
 #   create_project.sh ip <name> <fpga_part> <category> [kind]
 #   create_project.sh project <name> <board>
 #
-# ip      : ip_projects/<name>/, and in the workspace source tree
+# ip      : ip_projects/<kind>/<category>/<name>/, and in the
+#           workspace source tree
 #           src/hdl/<kind>/v_src/<category>/<name>/include/,
 #           src/hdl/<kind>/vhd_src/<category>/<name>/ and
-#           src/fw/<name>/common/, src/fw/<name>/standalone/ (pynq/
-#           and linux/ are created by hand). An empty fpga_part
-#           selects the default part. category: one of the names that
-#           common/scripts/hdl_categories.sh accepts from
+#           src/fw/<kind>/<category>/<name>/common/ and standalone/
+#           (pynq/ and linux/ are created by hand). An empty
+#           fpga_part selects the default part. category: one of the
+#           names that common/scripts/hdl_categories.sh accepts from
 #           common/scripts/hdl_categories.txt (required, exact);
-#           kind: private (default), import, ai. With import or ai a
-#           notice says that the source directories are tracked.
+#           kind: private (default), import, ai. A name that exists
+#           as an IP project below any kind and category, or at the
+#           former place ip_projects/<name>/, is refused. A notice
+#           says what is uploaded: private the project and drivers,
+#           never the HDL; ai everything; import everything with the
+#           next commit when the name is in the import list
+#           common/scripts/upload_imports.txt (read through
+#           upload_list.sh; a refused list stops the run), else
+#           nothing until it is. A name that upload_list.sh refuses
+#           (for example upper case letters, non-ASCII letters
+#           where the locale lets the name check accept them, or a
+#           reserved name of the tree) can be in neither upload list:
+#           a warning says so, for the release list with every kind
+#           and for the import list with import.
 #           The names 'common' and 'rtl_common' are reserved (any
 #           letter case).
 # project : projects/<name>/ and src/app/<name>/.
@@ -44,11 +57,15 @@ CATEGORY="${4:-}"
 KIND="${5:-}"
 
 DEFAULT_IP_PART="xc7z020clg484-1"
-# The kinds, also listed in check_hdl_tree.sh, common/make/ip.mk and
-# hdl_categories.sh (reserved names); import and ai are the tracked
-# kinds of git_workflow.sh (READABLE_PATTERN).
+# The kinds, also listed in check_hdl_tree.sh, common/make/ip.mk,
+# hdl_categories.sh (reserved names) and git_workflow.sh
+# (IP_PATTERN; import and ai are the tracked kinds of its
+# READABLE_PATTERN).
 KINDS=(private import ai)
 CATEGORY_READER="$SCRIPT_DIR/hdl_categories.sh"
+UPLOAD_READER="$SCRIPT_DIR/upload_list.sh"
+UPLOAD_IMPORTS_FILE="common/scripts/upload_imports.txt"
+UPLOAD_RELEASES_FILE="common/scripts/upload_releases.txt"
 
 # Pathspec modes of the caller would make git check-ignore fail;
 # the check below uses the default mode.
@@ -192,7 +209,57 @@ case "$TYPE" in
             list_values "${KINDS[@]}"
             exit 1
         fi
-        DEST="$RTL_ROOT/ip_projects/$NAME"
+        # An IP name is used once in the workspace: an IP project of
+        # that name below any kind and category, or at the former
+        # place ip_projects/<name>/, refuses it.
+        for other in "$RTL_ROOT/ip_projects/$NAME" "$RTL_ROOT"/ip_projects/*/*/"$NAME"; do
+            if [[ -e "$other" || -L "$other" ]]; then
+                die "Project already exists: $other"
+            fi
+        done
+        # Upload lists, read only through upload_list.sh: a name that
+        # it refuses in a list of this one name can be in neither list
+        # (LIST_PROBLEM says why, classified like the reader, with the
+        # explicit letters: not a lower case letter first or a
+        # character other than a-z 0-9 _, else a reserved name). The file
+        # is removed on every exit from its creation on, also when the
+        # run is interrupted (TMPDIR may lie in the workspace).
+        # KIND=import reads the import list (LISTED); a refused list
+        # stops the run.
+        LIST_PROBLEM=""
+        name_file=""
+        trap 'if [[ -n "$name_file" ]]; then rm -f -- "$name_file"; fi' EXIT
+        name_file="$(mktemp "${TMPDIR:-/tmp}/rtl_ip_name.XXXXXX")" ||
+            die "Cannot check the name against the upload lists."
+        printf '%s\n' "$NAME" > "$name_file" ||
+            die "Cannot check the name against the upload lists."
+        status=0
+        "$UPLOAD_READER" releases "$name_file" > /dev/null 2>&1 || status=$?
+        rm -f -- "$name_file"
+        name_file=""
+        trap - EXIT
+        case "$status" in
+            0) ;;
+            1)
+                if [[ "$NAME" != [abcdefghijklmnopqrstuvwxyz]* ||
+                      "$NAME" == *[!abcdefghijklmnopqrstuvwxyz0123456789_]* ]]; then
+                    LIST_PROBLEM="it does not have the form of a list name: a lower case letter, then a-z, 0-9, _"
+                else
+                    LIST_PROBLEM="it is a reserved name of the tree"
+                fi ;;
+            *) die "Cannot check the name against the upload lists." ;;
+        esac
+        LISTED=""
+        if [[ "$KIND" == import ]]; then
+            list="$("$UPLOAD_READER" imports)" ||
+                die "The import list is refused (see above; $UPLOAD_IMPORTS_FILE); nothing was created."
+            while IFS= read -r line; do
+                if [[ "$line" == "$NAME" ]]; then
+                    LISTED=1
+                fi
+            done <<< "$list"
+        fi
+        DEST="$RTL_ROOT/ip_projects/$KIND/$CATEGORY/$NAME"
         TEMPLATE="$RTL_ROOT/common/templates/ip_project"
         PART="${OPTION:-$DEFAULT_IP_PART}"
         [[ "$PART" =~ ^[a-z0-9][a-z0-9-]*$ ]] ||
@@ -228,11 +295,25 @@ fi
 # A project that the repository would ignore as a whole (for
 # example NAME=obj_dir) is refused. Only in git mode, as in
 # print_tree.sh: the workspace root is the top of its repository.
+# The pattern that decides (check-ignore -v; a negation '!' means
+# not ignored) may be the default deny of imported IPs, the line
+# /ip_projects/import/*/* of the root .gitignore: that one is lifted
+# by the import list and does not count. Any other pattern does.
 top="$(git -C "$RTL_ROOT" rev-parse --show-toplevel 2>/dev/null)" || top=""
 if [[ -n "$top" && "$(cd "$top" && pwd -P)" == "$(cd "$RTL_ROOT" && pwd -P)" ]]; then
     rel="${DEST#"$RTL_ROOT"/}/Makefile"
     status=0
-    git -C "$RTL_ROOT" check-ignore -q --no-index "$rel" || status=$?
+    match="$(git -C "$RTL_ROOT" check-ignore -v --no-index "$rel")" || status=$?
+    if [[ "$status" == 0 ]]; then
+        match="${match%%$'\t'*}"
+        pattern="${match#*:}"
+        pattern="${pattern#*:}"
+        if [[ "$pattern" == '!'* ||
+              ( "$TYPE" == ip && "$KIND" == import &&
+                "$match" =~ ^\.gitignore:[0-9]+:/ip_projects/import/\*/\*$ ) ]]; then
+            status=1
+        fi
+    fi
     case "$status" in
         0) die "Name '$NAME' would be ignored as a whole by the .gitignore rules ($rel); choose another name." ;;
         1) ;;
@@ -327,7 +408,7 @@ touch "$STAGE/TREE.md"
 if [[ "$TYPE" == ip ]]; then
     make_src_dir "src/hdl/$KIND/v_src/$CATEGORY/$NAME" include
     make_src_dir "src/hdl/$KIND/vhd_src/$CATEGORY/$NAME" .
-    make_src_dir "src/fw/$NAME" common standalone
+    make_src_dir "src/fw/$KIND/$CATEGORY/$NAME" common standalone
 else
     make_src_dir "src/app/$NAME" .
 fi
@@ -349,9 +430,25 @@ SRC_DIRS=()
 SRC_FILES=()
 
 printf '%s\n' ${SRC_INFO[@]+"${SRC_INFO[@]}"}
-# import and ai are tracked kinds (root .gitignore, make git-commit).
-if [[ "$KIND" == import || "$KIND" == ai ]]; then
-    echo "[INFO] KIND=$KIND: src/hdl/$KIND/v_src/$CATEGORY/$NAME/ and src/hdl/$KIND/vhd_src/$CATEGORY/$NAME/ are tracked and uploaded with the repository; hand-written design code belongs to KIND=private."
+# Upload by kind (root .gitignore, make git-commit).
+if [[ "$TYPE" == ip ]]; then
+    case "$KIND" in
+        private)
+            echo "[INFO] KIND=private: src/hdl/private/ is never uploaded; ip_projects/private/$CATEGORY/$NAME/ and src/fw/private/$CATEGORY/$NAME/ are uploaded with the repository." ;;
+        ai)
+            echo "[INFO] KIND=ai: everything is uploaded with the repository: src/hdl/ai/{v_src,vhd_src}/$CATEGORY/$NAME/, ip_projects/ai/$CATEGORY/$NAME/ and src/fw/ai/$CATEGORY/$NAME/; hand-written design code belongs to KIND=private." ;;
+        import)
+            if [[ -n "$LIST_PROBLEM" ]]; then
+                echo "[WARNING] KIND=import: '$NAME' cannot be uploaded: the import list $UPLOAD_IMPORTS_FILE cannot hold it ($LIST_PROBLEM), so src/hdl/import/{v_src,vhd_src}/$CATEGORY/$NAME/, ip_projects/import/$CATEGORY/$NAME/ and src/fw/import/$CATEGORY/$NAME/ stay local; hand-written design code belongs to KIND=private."
+            elif [[ -n "$LISTED" ]]; then
+                echo "[INFO] KIND=import: '$NAME' is in the import list $UPLOAD_IMPORTS_FILE: src/hdl/import/{v_src,vhd_src}/$CATEGORY/$NAME/, ip_projects/import/$CATEGORY/$NAME/ and src/fw/import/$CATEGORY/$NAME/ are uploaded with the next make git-commit; hand-written design code belongs to KIND=private."
+            else
+                echo "[INFO] KIND=import: nothing is uploaded until '$NAME' is in the import list $UPLOAD_IMPORTS_FILE (then run make git-upload-list): src/hdl/import/{v_src,vhd_src}/$CATEGORY/$NAME/, ip_projects/import/$CATEGORY/$NAME/ and src/fw/import/$CATEGORY/$NAME/; hand-written design code belongs to KIND=private."
+            fi ;;
+    esac
+    if [[ -n "$LIST_PROBLEM" ]]; then
+        echo "[WARNING] '$NAME' cannot be in the release list $UPLOAD_RELEASES_FILE ($LIST_PROBLEM): a released IP of this name cannot be uploaded."
+    fi
 fi
 
 echo

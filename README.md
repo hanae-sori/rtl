@@ -7,7 +7,7 @@ the development rules and TREE.md for the directory structure.
 
 ```bash
 make ip NAME=<ip_name> CATEGORY=<category> [KIND=<kind>] [PART=<fpga_part>]
-                                              # ip_projects/<ip_name>/
+                                              # ip_projects/<kind>/<category>/<ip_name>/
 make project NAME=<name> BOARD=<board>        # projects/<name>/
 make test-generator                           # Generator regression test
 ```
@@ -15,12 +15,13 @@ make test-generator                           # Generator regression test
 - Projects are created from `common/templates/ip_project/`
   and `common/templates/project/`. Existing projects are
   never overwritten.
-- `make ip` also creates the source directories of the IP in
-  the workspace:
+- `make ip` creates the IP project
+  `ip_projects/<kind>/<category>/<ip_name>/` and the source
+  directories of the IP in the workspace:
   `src/hdl/<kind>/v_src/<category>/<ip_name>/include/`,
   `src/hdl/<kind>/vhd_src/<category>/<ip_name>/`,
-  `src/fw/<ip_name>/common/`, and
-  `src/fw/<ip_name>/standalone/`. `CATEGORY` is required and
+  `src/fw/<kind>/<category>/<ip_name>/common/`, and
+  `src/fw/<kind>/<category>/<ip_name>/standalone/`. `CATEGORY` is required and
   is one of the names in `common/scripts/hdl_categories.txt`;
   `KIND` is `private` (default), `import`, or `ai`. Both are
   taken from the `make` command line only: a `KIND` or
@@ -31,18 +32,34 @@ make test-generator                           # Generator regression test
   `MAKEFILES`.) Another value (also in another
   letter case) stops the run with the list, and nothing is
   created; so does a category list that cannot be used (see
-  Source Tree). The sources of `KIND=import` and `KIND=ai`
-  are tracked and uploaded (`make ip` says so): hand-written
-  design code belongs to `KIND=private`. An IP name is used
+  Source Tree). What is uploaded depends on the kind (see
+  Source Tree, Upload by kind), and `make ip` says so:
+  `KIND=private` never the HDL, always the project and the
+  drivers; `KIND=ai` everything; `KIND=import` everything
+  with the next `make git-commit` when the name is in the
+  import list, else nothing until it is (`make ip` reads the
+  list through `common/scripts/upload_list.sh` and stops,
+  creating nothing, when the list is refused). `make ip`
+  accepts names that the upload lists cannot hold (for
+  example upper case letters, non-ASCII letters where the
+  locale lets `make ip` accept them, or the reserved names;
+  see Source Tree, Upload lists); for such a name it
+  warns that its released IP cannot be uploaded and, with
+  `KIND=import`, that the IP cannot be uploaded as an
+  imported IP.
+  Hand-written design code belongs to `KIND=private`. An IP name is used
   once in the workspace, whatever its kind and category; this
-  is checked through `ip_projects/<ip_name>/` only, so a
-  source directory of that name left without its project is
-  not noticed.
+  is checked through the IP projects only (below every kind
+  and category of `ip_projects/`, and at the former place
+  `ip_projects/<ip_name>/`), so a source directory of that
+  name left without its project is not noticed.
   `make project` also creates `src/app/<name>/`. An existing
   source directory is left untouched. `common` and
   `rtl_common` are not allowed as an IP name, and no name
   whose project the `.gitignore` would ignore as a whole
-  (for example `obj_dir`; checked in a git workspace). A
+  (for example `obj_dir`; checked in a git workspace; the
+  default deny of imported IPs, lifted by the import list,
+  does not count). A
   failed run removes what it created; a source directory
   that got other content meanwhile stays and is named in a
   warning.
@@ -78,12 +95,13 @@ src/hdl/<kind>/v_src/<category>/<ip_name>/           # .v .sv
 src/hdl/<kind>/v_src/<category>/<ip_name>/include/   # .vh .svh
 src/hdl/<kind>/vhd_src/<category>/<ip_name>/         # .vhd .vhdl
 src/hdl/private/v_src/common/                        # code shared by several IPs
-src/fw/<ip_name>/common/                             # register definitions
-src/fw/<ip_name>/standalone/                         # bare-metal driver
-src/fw/<ip_name>/pynq/                               # PYNQ driver
-src/fw/<ip_name>/linux/                              # Linux driver
+src/fw/<kind>/<category>/<ip_name>/common/           # register definitions
+src/fw/<kind>/<category>/<ip_name>/standalone/       # bare-metal driver
+src/fw/<kind>/<category>/<ip_name>/pynq/             # PYNQ driver
+src/fw/<kind>/<category>/<ip_name>/linux/            # Linux driver
 src/app/<project_name>/                              # application sources
 src/tb/common/                                       # shared simulation helpers
+ip_projects/<kind>/<category>/<ip_name>/             # IP project
 ```
 
 ```bash
@@ -106,8 +124,16 @@ make test-hdl-tree    # Tree check regression test
   `common/rules/DESIGN_RULES.md`, Source Tree). `common` at
   the place of a category holds code shared by several IPs,
   in `private/` only.
+- The drivers and the IP projects are sorted the same way:
+  `src/fw/<kind>/<category>/<ip_name>/` and
+  `ip_projects/<kind>/<category>/<ip_name>/`, so the path
+  alone tells the kind and the category of an IP in each of
+  the three trees. `make ip` creates all three with the same
+  kind and category; no tool checks later that they still
+  agree. The former flat places `ip_projects/<ip_name>/` and
+  `src/fw/<ip_name>/` are not accepted any more.
 - Driver sources of an IP are sorted by platform below
-  `src/fw/<ip_name>/`. `make ip` creates `common/` and
+  `src/fw/<kind>/<category>/<ip_name>/`. `make ip` creates `common/` and
   `standalone/`; `pynq/` and `linux/` are created when that
   driver is started. The register definitions exist once, in
   `common/`. Build outputs of a driver do not belong below
@@ -130,12 +156,17 @@ make test-hdl-tree    # Tree check regression test
   project's `src/hdl`; adding raw sources of the workspace
   `src/hdl` by a file list is NOT IMPLEMENTED yet.
 - Tracking: hand-written design code is not tracked in this
-  repository, so it is never uploaded to GitHub. Every
+  repository, so it is never uploaded to GitHub; imported code
+  only for the IPs of the import list (see Upload by kind).
+  Every
   `src/hdl` directory is ignored by default (root
   `.gitignore`, section Design Sources). Tracked below the
   workspace `src/hdl`: the language directories `v_src/` and
-  `vhd_src/` of `import/` and `ai/` with everything in them,
-  and the `.gitkeep` of `import/` and `ai/`; below a system
+  `vhd_src/` of `ai/` with everything in them, the
+  `.gitkeep` of `import/` and `ai/`, and below
+  `import/v_src/` and `import/vhd_src/` the
+  `<category>/<ip_name>/` directories of the IPs in the import
+  list; below a system
   project's `src/hdl`:
   the HDL files of `instance/v_src/` and `instance/vhd_src/`;
   below an IP project's `src/hdl`: only its `.gitkeep`.
@@ -143,9 +174,11 @@ make test-hdl-tree    # Tree check regression test
   a whole: the directory itself is not in the repository, a
   new clone has none, and `make ip` creates it (with
   `KIND=private`, the default). Keep your own
-  backup of it. Released IP below `ip/hanaesori/`
-  is the exception: its files are tracked wherever they lie
-  (Vivado project files, logs, and key files excepted). It
+  backup of it. Released IP below `ip/hanaesori/` is
+  tracked only in the release directories of the release
+  list (see Upload by kind); there its files are tracked
+  wherever they lie (Vivado project files, logs, and key
+  files excepted). It
   must hold encrypted HDL only, and that is checked weakly:
   rule 6 of `make git-commit` only looks for a
   `protect begin_protected` line in files with an HDL
@@ -156,31 +189,133 @@ make test-hdl-tree    # Tree check regression test
   IMPLEMENTED: check by hand what you put there.
   `make git-commit` is the second barrier (see Git Workflow,
   Rules enforced).
+- Upload by kind (root `.gitignore`, section IP Projects,
+  Drivers, and Released IP; `make git-commit`, rules 7 to 9):
+
+  | Kind | HDL (`src/hdl/<kind>/`) | IP project and drivers |
+  |---|---|---|
+  | `private` | never | always |
+  | `ai` | always | always |
+  | `import` | only for an IP in the import list | only for an IP in the import list |
+
+  Inside an IP project its `src/hdl` (`enc/` included),
+  generated Vivado projects, build and simulation outputs,
+  logs, and the lint summaries are not uploaded; documents,
+  the testbench, the Makefile, Tcl, packaging sources, and
+  the other report summaries are. Released IP below
+  `ip/hanaesori/<ver>/` is uploaded, whatever the kind, only
+  in the release directories `<ip_name>_v<major>_<minor>/`
+  (digits, for example `spi_master_v1_0`) of the IPs in the
+  release list. Directly below `ip_projects/`, `src/fw/`,
+  `src/hdl/import/`, `ip/hanaesori/`, and
+  `ip/hanaesori/<ver>/` only an empty `.gitkeep` is uploaded:
+  the `.gitignore` tracks a `.gitkeep` there whatever it
+  holds, and `make git-commit` refuses one with content.
+  Below `ip/` only `hanaesori/` is tracked, and
+  `ip_projects/`, `src/fw/`, and `ip/` in another letter case
+  are ignored as a whole; `make git-commit` refuses all of
+  these paths. A path below `ip_projects/` or `src/fw/` outside
+  `<kind>/<category>/<ip_name>/` is ignored and refused by
+  `make git-commit`, which also refuses a category that is not
+  in `common/scripts/hdl_categories.txt` (the `.gitignore`
+  does not check the category).
+- Upload lists, two tracked files:
+  - `common/scripts/upload_imports.txt`: the imported IPs
+    whose HDL, IP project, and drivers are uploaded. A
+    `private` or `ai` IP named there is not affected.
+  - `common/scripts/upload_releases.txt`: the IPs whose
+    release directories are uploaded.
+
+  Both start empty. One IP name per line (a lower case
+  letter, then `a-z`, `0-9`, `_`); blank lines are skipped,
+  and there are no comments. This is not the name form of
+  `make ip`, which also accepts names the lists cannot hold
+  (for example upper case letters, non-ASCII letters where
+  the locale lets `make ip` accept them, or the
+  reserved names of the tree other than `common` and
+  `rtl_common`, such as `include`): an IP of such a name
+  can be in neither list, so it is never uploaded as an
+  imported IP or as a release. The match is exact: `spi`
+  opens neither `spi_master/` nor
+  `spi_master_v1_0/`. A list that is a symbolic link or not
+  a regular file, or holds a NUL byte, a line that is not
+  such a name, a reserved name of the tree, or a name twice,
+  is refused,
+  and the tools that need it stop (rules:
+  `common/rules/DESIGN_RULES.md`, Source Tree;
+  `common/scripts/upload_list.sh` is the only reader).
+
+  ```bash
+  make git-upload-list   # Rewrite the .gitignore block from the lists
+  ```
+
+  After changing a list, run `make git-upload-list`: it
+  rewrites only the generated block between the two marker
+  lines of the root `.gitignore` (section IP Projects,
+  Drivers, and Released IP) and refuses a refused list. Then
+  commit the list, the `.gitignore`, and the files with
+  `make git-commit`, which prints the names that the commit
+  adds to or removes from a list, and the lines that it adds
+  to or removes from the root `.gitignore` outside the
+  generated block, and the lines that diff shows at a new
+  place there (moved; without their position, and of two
+  swapped neighbours only one). Removing a name does not
+  untrack files that are already tracked; untrack them (for
+  a release, its release directories instead) and commit
+  with `make git-commit`:
+
+  ```bash
+  git rm -r --cached --ignore-unmatch -- \
+      src/hdl/import/v_src/<category>/<ip_name> \
+      src/hdl/import/vhd_src/<category>/<ip_name> \
+      ip_projects/import/<category>/<ip_name> \
+      src/fw/import/<category>/<ip_name>
+  ```
 - Limits of this protection:
   - Any `.gitignore` other than the root one overrides the
     root rules for the paths below it, the `.gitignore` of a
     project included: a `!` line there can re-open a
-    `src/hdl`. Keep every `src/hdl` rule in the root
+    `src/hdl` or, below `ip_projects/`, `src/fw/`, or
+    `ip/hanaesori/`, what the upload rules keep out. Keep
+    every `src/hdl` rule in the root
     `.gitignore`, add no `!` lines to other `.gitignore`
     files, and put no `.gitignore` below a `src/hdl`.
   - `git add -f` overrides the `.gitignore` files.
     `make git-commit` still refuses the paths of its rules
-    1 to 6 and the files that must not be tracked; other
+    1 to 9 and the files that must not be tracked; other
     ignored files (build and simulation outputs, the lint
     summaries of IP projects) are committed when
     force-added.
   - A direct `git commit` (also from an IDE) skips
     `make git-commit`, and nothing checks the commits at push
     time (NOT IMPLEMENTED): commit with `make git-commit`
-    only.
+    only. Only the `.gitignore` then keeps hand-written code,
+    unlisted imported IPs, and unlisted releases out.
   - A file put into a tracked place by mistake (a readable
-    language directory, a testbench, a document) is tracked:
-    no check detects design code by its content.
+    language directory, a testbench, a document, an uploaded
+    IP project or driver directory) is tracked: no check
+    detects hand-written or imported code by its content. An
+    imported IP created with the wrong `KIND` is uploaded
+    under the rule of that kind: with `KIND` left at its
+    default (`private`) its IP project and drivers, with
+    `KIND=ai` also its HDL.
+  - Removing a name from a list does not untrack the files
+    that are already tracked (see Upload lists).
+  - `make git-commit` checks the root `.gitignore` in the
+    working tree; that the staged one holds the same bytes is
+    not checked (NOT IMPLEMENTED): index flags such as
+    assume-unchanged or skip-worktree, or a change during the
+    commit, can make them differ.
 - Board directories (`boards/`) are not a place for HDL:
   `make git-commit` refuses HDL files there.
 - `make check-hdl-tree` scans the workspace `src/hdl`,
-  `projects/*/src/hdl`, and `ip_projects/*/src/hdl` and
-  prints one `MISPLACED: <path>` line per HDL file outside the
+  `projects/*/src/hdl`,
+  `ip_projects/<kind>/<category>/<ip_name>/src/hdl`, and the
+  former flat place `ip_projects/<ip_name>/src/hdl` (a first
+  level that is not a kind; every HDL file there is listed,
+  as in a project below such a first level or below a
+  category outside the list),
+  and prints one `MISPLACED: <path>` line per HDL file outside the
   tree (names only, never contents); exit code 1 when it lists
   any. Below the workspace `src/hdl` a file is in place in
   `<kind>/v_src/` or `<kind>/vhd_src/` (the directory of its
@@ -201,7 +336,7 @@ make test-hdl-tree    # Tree check regression test
 ## IP Lint
 
 ```bash
-make lint                     # In ip_projects/<ip_name>/
+make lint                     # In ip_projects/<kind>/<category>/<ip_name>/
 make lint LINT_DEFINES=DEBUG  # Optional defines, space-separated NAME or NAME=VALUE
 make test-lint                # Lint regression test (workspace root)
 ```
@@ -217,8 +352,8 @@ make test-lint                # Lint regression test (workspace root)
   Use
   `=` for `HDL_FILES` when it uses `$(RTL_SRC_DIR)`, because
   `ip.mk` is included at the end of the Makefile. The lint
-  runs only in `ip_projects/<ip_name>/` with a `Makefile`
-  (not a name starting with `.`).
+  runs only in `ip_projects/<kind>/<category>/<ip_name>/`
+  with a `Makefile` (no part starting with `.`).
 - `ip.mk` passes the values to `run_lint.sh` as environment
   variables, not as shell text: `HDL_TOP` must be an
   identifier and each `LINT_DEFINES` entry `NAME` or
@@ -239,7 +374,10 @@ make test-lint                # Lint regression test (workspace root)
   `HDL_CATEGORY` is not a name of
   `common/scripts/hdl_categories.txt`, when one of them
   comes from the environment, or when that list cannot be
-  used.
+  used. It does not compare them with the kind and the
+  category in the path of the project: a project moved to
+  another kind or category lints with the include directory
+  that its Makefile names.
 - PASS: Verilator exit code 0 and no `%Error` line. Warnings
   never fail the target; they are counted by type and file.
 - Outputs in `reports/lint/`: `lint.log` (full log, first line
@@ -322,11 +460,14 @@ Branches:
 
 One repository, `hanae-sori/rtl`: workspace, shared rules and
 scripts, system projects (`projects/`), IP projects
-(`ip_projects/`: file lists, testbenches, docs, report
-summaries except lint, packaging), the tracked part of
-`src/`, and
-released IP. Hand-written design code (`src/hdl/private/`) is
-not in it (see Source Tree).
+(`ip_projects/<kind>/<category>/<ip_name>/`: file lists,
+testbenches, docs, report summaries except lint, packaging)
+and drivers (`src/fw/<kind>/<category>/<ip_name>/`) of the
+kinds `private` and `ai`, the tracked part of `src/`, and the
+released IP of the IPs in the release list. Hand-written
+design code (`src/hdl/private/`) is not in it; imported IPs
+(HDL, project, and drivers) only once named in the import
+list (see Source Tree, Upload by kind).
 
 ### First-time setup after cloning
 
@@ -354,6 +495,7 @@ make git-new-branch                  # Create or switch to develop/develop_<toda
 make git-changes                     # Review changes
 make git-commit MSG="feat: add ..."  # Stage all changes and commit
 make git-push                        # Push the branch to origin
+make git-upload-list                 # After a change of an upload list
 ```
 
 Then open a pull request from the development branch to
@@ -395,13 +537,50 @@ make git-sync   # Fast-forward local main to origin/main
   `.gitignore` below a `src/hdl/`, and any `.gitignore`
   other than the root one that holds a `!` line; (3) a file
   with an HDL extension outside those places,
-  `src/tb/common/`, a project's `src/tb/`, and
+  `src/tb/common/`, a project's `src/tb/` (an IP project's at
+  `ip_projects/<kind>/<category>/<ip_name>/src/tb/`), and
   `ip/hanaesori/`; (4) the local assistant configuration
   named in the root `.gitignore`; (5) a path below
   `rtl_common/hdl/`; (6) a file with an HDL extension below
   `ip/hanaesori/` that holds no `protect begin_protected`
-  line (see the limits under Source Tree). Deleting or
+  line (see the limits under Source Tree); (7) a path below
+  `src/hdl/import/`, `ip_projects/import/`, or
+  `src/fw/import/` outside
+  `src/hdl/import/{v_src,vhd_src}/<category>/<ip_name>/`,
+  `ip_projects/import/<category>/<ip_name>/`, and
+  `src/fw/import/<category>/<ip_name>/` of an IP of the
+  import list (directly below `src/hdl/import/`, only an
+  empty `.gitkeep`); (8) a path below `ip_projects/` or
+  `src/fw/` outside `<kind>/<category>/<ip_name>/` with the
+  kind `private`, `import`, or `ai` (directly below, only an
+  empty `.gitkeep`); (9) a path below `ip/` outside a release
+  directory `ip/hanaesori/<ver>/<ip_name>_v<major>_<minor>/`
+  of an IP of the release list (directly below
+  `ip/hanaesori/` and `<ver>/`, only an empty `.gitkeep`). In rules 7 and 8
+  `<category>` is a name of `common/scripts/hdl_categories.txt`.
+  Rules 7 and 9 compare the IP name exactly, and rules 7 to 9
+  refuse these places in another letter case. Deleting or
   untracking such a path is allowed.
+- `git-commit` refuses the whole commit when the root
+  `.gitignore` is missing, a symbolic link (git does not
+  follow it), not a regular file, or holds a byte other than
+  printable ASCII and LF (the root `.gitignore` is plain
+  ASCII with LF line ends: git ends a pattern at a NUL and
+  takes CR, TAB, and invisible characters literally; checked
+  first, before the paths are listed), when an attribute
+  gives the root `.gitignore` a `filter` or a
+  `working-tree-encoding` (checked before anything is
+  staged, as `git check-attr` reads the attributes from the
+  working tree), when an upload list
+  or the category list is refused, or when the generated
+  block of the root `.gitignore` differs from the lists (run
+  `make git-upload-list`; it refuses such a root
+  `.gitignore` too). When the commit changes a list,
+  it prints the names added and removed before it commits,
+  and when it changes the root `.gitignore` outside the
+  generated block, the lines added and removed there and the
+  lines that moved (see Upload lists; a notice, not a
+  refusal).
 - `git-commit` refuses HDL files with an `Engineer` line
   that is not `<engineer>`
   (detected forms and limits: see RTL File Headers).

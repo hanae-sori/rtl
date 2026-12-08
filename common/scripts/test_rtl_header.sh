@@ -228,7 +228,9 @@ mkdir -p "$WS/local" "$PRV" "$IPD" "$PJD" "$WS/projects/p 2/src/hdl" \
          "$WS/src/hdl/import/demo_ip/v_src" "$WS/src/hdl/ai/demo_ip/v_src/include" \
          "$WS/src/tb/common/sv" "$WS/ip_projects/demo_ip/src/tb" "$VPD" \
          "$WS/src/hdl/private/v_src/cpu/demo_ip/include" "$WS/src/hdl/private/v_src/common/include" \
-         "$WS/src/hdl/ai/v_src/mem/demo_ip/include" "$WS/src/hdl/import/v_src/bus/demo_ip"
+         "$WS/src/hdl/ai/v_src/mem/demo_ip/include" "$WS/src/hdl/import/v_src/bus/demo_ip" \
+         "$WS/ip_projects/private/cpu/demo_ip/src/tb" "$WS/ip_projects/import/cpu/demo_ip/src/tb" \
+         "$WS/ip_projects/ai/cpu/demo_ip/src/tb" "$WS/ip_projects/private/cpu/demo_ip/src/hdl/enc/v_src"
 chmod 700 "$WS/local"
 write_env "$NAME_VALUE"
 
@@ -237,6 +239,7 @@ ln -s "$PRV" "$PJD/prvlink"
 ln -s ../../src/hdl/private/demo_ip/v_src "$WS/projects/p1/rel_prvlink"
 ln -s "$PJD" "$PRV/pjlink"
 ln -s "$PRV" "$WS/ip_projects/demo_ip/srclink"
+ln -s "$PRV" "$WS/ip_projects/private/cpu/demo_ip/srclink"
 ln -s "$IPD" "$PJD/iplink"
 ln -s "$OUTSIDE" "$PJD/outlink"
 ln -s "$PRV/existing.sv" "$PRV/link.sv"
@@ -371,6 +374,17 @@ expect_block "src/tb/common path prints <engineer>" foo "$PH" "$DEF_CLOCK" \
     "$TOOL" foo "$WS/src/tb/common/sv/foo.sv"
 expect_block "IP testbench below ip_projects prints <engineer>" foo "$PH" "$DEF_CLOCK" \
     "$TOOL" foo "$WS/ip_projects/demo_ip/src/tb/foo.sv"
+# Upload rules R1, I6: IP projects at ip_projects/<kind>/<category>/<ip>/
+# of every kind print <engineer>; a link from there into
+# src/hdl/private/ prints the name.
+for k in private import ai; do
+    expect_block "IP testbench below ip_projects/$k/<category>/<ip>/src/tb prints <engineer> (upload rules I6)" \
+        foo "$PH" "$DEF_CLOCK" "$TOOL" foo "$WS/ip_projects/$k/cpu/demo_ip/src/tb/foo.sv"
+done
+expect_block "wrapper below ip_projects/private/<category>/<ip>/src/hdl/enc/v_src prints <engineer> (upload rules I6)" \
+    foo "$PH" "$DEF_CLOCK" "$TOOL" foo "$WS/ip_projects/private/cpu/demo_ip/src/hdl/enc/v_src/foo_wrapper.v"
+expect_block "symlinked dir from ip_projects/<kind>/<category>/<ip> into src/hdl/private prints the name (upload rules I6)" \
+    foo "$NAME_VALUE" "$DEF_CLOCK" "$TOOL" foo "$WS/ip_projects/private/cpu/demo_ip/srclink/foo.sv"
 expect_block "workspace path with a space" foo "$PH" "$DEF_CLOCK" \
     "$TOOL" foo "$WS/projects/p 2/src/hdl/foo.sv"
 expect_block "src/hdl/private path with a space" foo "$NAME_VALUE" "$DEF_CLOCK" \

@@ -9,7 +9,8 @@ set -euo pipefail
 # common/scripts/run_verilator.sh. Called by common/make/ip.mk,
 # which passes the inputs as environment variables, never as
 # shell text:
-#   LINT_ARG_PROJECT  Project directory (ip_projects/<ip_name>).
+#   LINT_ARG_PROJECT  Project directory
+#                     (ip_projects/<kind>/<category>/<ip_name>).
 #   LINT_ARG_TOP      Top module (HDL_TOP).
 #   LINT_ARG_FILES    .sv files (HDL_FILES).
 #   LINT_ARG_DEFINES  NAME or NAME=VALUE defines (LINT_DEFINES).
@@ -44,12 +45,13 @@ set -- ${LINT_ARG_FILES:-}
 
 PROJECT_DIR="$(cd -P -- "$PROJECT_ARG" 2>/dev/null && pwd -P)" ||
     { echo "[ERROR] Project directory not found: $PROJECT_ARG"; exit 1; }
-# Only ip_projects/<ip_name> (physical path) with a Makefile, never
-# a hidden name.
-IP_NAME="${PROJECT_DIR#"$RTL_ROOT"/ip_projects/}"
-if [[ "$IP_NAME" == "$PROJECT_DIR" || -z "$IP_NAME" || "$IP_NAME" == */* ||
-    "$IP_NAME" == .* || ! -f "$PROJECT_DIR/Makefile" ]]; then
-    echo "[ERROR] Not an IP project directory (ip_projects/<ip_name>): $PROJECT_ARG"
+# Only ip_projects/<kind>/<category>/<ip_name> (physical path) with
+# a Makefile, never a hidden name.
+IP_DIR_PATTERN='^[^/.][^/]*/[^/.][^/]*/[^/.][^/]*$'
+IP_REL="${PROJECT_DIR#"$RTL_ROOT"/ip_projects/}"
+if [[ "$IP_REL" == "$PROJECT_DIR" || ! "$IP_REL" =~ $IP_DIR_PATTERN ||
+    ! -f "$PROJECT_DIR/Makefile" ]]; then
+    echo "[ERROR] Not an IP project directory (ip_projects/<kind>/<category>/<ip_name>): $PROJECT_ARG"
     exit 1
 fi
 cd "$PROJECT_DIR"
@@ -374,7 +376,8 @@ fail_closed() {
 # Path tokens of the record file and message fields must stay
 # inside RTL_ROOT: a home path ("~", "~/..." : the home directory is
 # outside the workspace once masked) fails; "<RTL_ROOT>/..." starts
-# at depth 0, a relative path at depth 2 (ip_projects/<ip_name>);
+# at depth 0, a relative path at depth 4
+# (ip_projects/<kind>/<category>/<ip_name>);
 # a ".." below depth 0 fails. Absolute paths are left to the scan.
 OUTSIDE="$(printf '%s\n' "$PARSED" | awk -F"$TAB" '
 function outside(s,   n, t, k, m, c, d, j) {
@@ -383,7 +386,7 @@ function outside(s,   n, t, k, m, c, d, j) {
         sub(/^-[IyFfv]/, "", t[k])
         if (t[k] == "~" || substr(t[k], 1, 2) == "~/") return 1
         if (substr(t[k], 1, 1) == "/") continue
-        d = 2
+        d = 4
         if (substr(t[k], 1, 10) == "<RTL_ROOT>") { d = 0; t[k] = substr(t[k], 11) }
         m = split(t[k], c, "/")
         for (j = 1; j <= m; j++) {

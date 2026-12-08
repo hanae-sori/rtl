@@ -46,7 +46,7 @@ GIT_WORKFLOW := "$(SCRIPT_DIR)/git_workflow.sh"
 .PHONY: env-cpu env-vivado env-verilator clean-local
 .PHONY: git-status git-check git-branch git-pull
 .PHONY: git-guard git-remote-guard
-.PHONY: git-new-branch git-changes git-commit git-push git-sync
+.PHONY: git-new-branch git-changes git-commit git-upload-list git-push git-sync
 .PHONY: git-hooks-install git-hooks-status git-test
 
 # ============================================================
@@ -63,10 +63,12 @@ help:
 	@echo "                          : Create FPGA system project projects/<name>/"
 	@echo "                            and src/app/<name>/"
 	@echo " make ip NAME=<name> CATEGORY=<category> [KIND=<kind>] [PART=<fpga_part>]"
-	@echo "                          : Create IP project ip_projects/<name>/,"
+	@echo "                          : Create IP project"
+	@echo "                            ip_projects/<kind>/<category>/<name>/,"
 	@echo "                            src/hdl/<kind>/v_src/<category>/<name>/,"
 	@echo "                            src/hdl/<kind>/vhd_src/<category>/<name>/,"
-	@echo "                            and src/fw/<name>/{common,standalone}/"
+	@echo "                            and src/fw/<kind>/<category>/<name>/"
+	@echo "                            {common,standalone}/"
 	@echo "                            (categories: common/scripts/hdl_categories.txt;"
 	@echo "                            kinds: private (default), import, ai;"
 	@echo "                            default part: xc7z020clg484-1)"
@@ -96,6 +98,11 @@ help:
 	@echo " make git-new-branch      : Create or switch to develop/develop_<today>"
 	@echo " make git-changes         : Show branch and working tree changes"
 	@echo " make git-commit MSG=\"..\" : Stage all changes and commit (develop only)"
+	@echo " make git-upload-list     : Rewrite the .gitignore upload list block from"
+	@echo "                            common/scripts/upload_imports.txt (imported"
+	@echo "                            IPs) and upload_releases.txt (released IP);"
+	@echo "                            private: HDL never, project and drivers always;"
+	@echo "                            ai: everything; import: only if listed"
 	@echo " make git-push            : Push the development branch (develop only)"
 	@echo " make git-sync            : Fast-forward local main to origin/main"
 	@echo " make git-hooks-install   : Activate common/hooks (FORCE=1 to replace)"
@@ -355,6 +362,11 @@ git-changes: git-guard
 
 git-commit: git-guard
 	@$(GIT_WORKFLOW) commit "$$MSG"
+
+# Rewrite the upload list block of the root .gitignore from
+# common/scripts/upload_imports.txt and upload_releases.txt.
+git-upload-list: git-guard
+	@$(GIT_WORKFLOW) upload-list
 
 git-push: git-remote-guard
 	@$(GIT_WORKFLOW) push
