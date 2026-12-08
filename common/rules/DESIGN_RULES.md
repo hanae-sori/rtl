@@ -21,11 +21,12 @@ through symbolic links.
     │   │       └── <category>/<ip_name>/   #   .vhd .vhdl
     │   ├── import/
     │   └── ai/
-    ├── fw/<ip_name>/           # driver sources of one IP:
-    │   ├── common/             #   register definitions, shared
-    │   ├── standalone/         #   bare-metal driver
-    │   ├── pynq/               #   PYNQ (Python) driver
-    │   └── linux/              #   Linux driver
+    ├── fw/
+    │   └── <kind>/<category>/<ip_name>/    # driver sources of one IP:
+    │       ├── common/                     #   register definitions, shared
+    │       ├── standalone/                 #   bare-metal driver
+    │       ├── pynq/                       #   PYNQ (Python) driver
+    │       └── linux/                      #   Linux driver
     ├── app/<project_name>/     # application of one system project
     └── tb/common/              # shared simulation helpers
 
@@ -33,12 +34,15 @@ through symbolic links.
     ├── enc/                    # generated, not tracked
     └── instance/               # system projects only: v_src/, vhd_src/
 
+    ip_projects/<kind>/<category>/<ip_name>/   # IP project
+
 `<category>` places an IP from the SoC point of view: `cpu`,
 `bus`, `peripheral`, or `mem`. The list is the file
 `common/scripts/hdl_categories.txt`: one name per line, lower
 case letters, digits, and `_`; a regular file, not a symbolic
 link. `common/scripts/hdl_categories.sh` is its only reader;
-the generator, `make check-hdl-tree`, and `make lint` use it
+the generator, `make check-hdl-tree`, `make lint`, and
+`make git-commit` use it
 and stop when it refuses the list. The names of the tree
 (`common`, `private`, `import`, `ai`, `v_src`, `vhd_src`,
 `include`, `enc`, `instance`, `rtl_common`, `src`, `hdl`) are
@@ -51,15 +55,29 @@ several IPs; it exists in `private/` only (`v_src/common/`,
 `vhd_src/common/`), is listed as misplaced below `import/`
 and `ai/`, and is reserved as an IP name. An IP name is used
 once in the workspace, whatever its kind and category
-(checked through `ip_projects/<ip_name>/`).
+(checked through the IP projects, below every kind and
+category of `ip_projects/` and at the former place
+`ip_projects/<ip_name>/`).
 
-| Directory | Content | Written by |
-|---|---|---|
-| `src/hdl/private/` | Hand-written design code | User |
-| `src/hdl/import/` | Public source taken from outside, for review and modification | Placed by the user; may be changed |
-| `src/hdl/ai/` | Design attempts written with an AI assistant, for evaluation | AI assistant; the user reviews |
-| `<project>/src/hdl/enc/` | Encrypted output of `private/` code and, beside it, the plain wrapper `<top>_wrapper.v` of the encrypted top module (`enc/v_src/`) | Tool (generated, not tracked); the wrapper also by hand |
-| `<project>/src/hdl/instance/` | Simple modules for block design Add Module, in system projects | User or AI assistant |
+| Directory | Content | Written by | Uploaded |
+|---|---|---|---|
+| `src/hdl/private/` | Hand-written design code | User | Never |
+| `src/hdl/import/` | Public source taken from outside, for review and modification | Placed by the user; may be changed | Only for an IP in the import list |
+| `src/hdl/ai/` | Design attempts written with an AI assistant, for evaluation | AI assistant; the user reviews | Always (the language directories) |
+| `<project>/src/hdl/enc/` | Encrypted output of `private/` code and, beside it, the plain wrapper `<top>_wrapper.v` of the encrypted top module (`enc/v_src/`) | Tool (generated, not tracked); the wrapper also by hand | Never |
+| `<project>/src/hdl/instance/` | Simple modules for block design Add Module, in system projects | User or AI assistant | With the system project |
+
+The IP projects and the drivers are sorted like `src/hdl`, by
+kind and category: `ip_projects/<kind>/<category>/<ip_name>/`
+and `src/fw/<kind>/<category>/<ip_name>/<platform>/`, so the
+path alone tells the kind and the category of an IP in each
+tree (the former flat places `ip_projects/<ip_name>/` and
+`src/fw/<ip_name>/` are not accepted). The project and the
+drivers of a `private` or `ai` IP are uploaded always; those
+of an `import` IP, with its HDL, only when it is named in the
+import list; released IP below `ip/hanaesori/`, whatever the
+kind, only when the IP is named in the release list (see
+Upload lists below).
 
 - `v_src/` holds `.v` and `.sv` files; the headers (`.vh`,
   `.svh`) of an IP go to its `include/`
@@ -67,7 +85,8 @@ once in the workspace, whatever its kind and category
   `.vhd` (and `.vhdl`) files. Subdirectories below an IP
   directory are allowed. A project's `enc/` and `instance/`
   have `v_src/` and `vhd_src/` without the category level.
-- Project directories: an IP project (`ip_projects/<ip_name>/`)
+- Project directories: an IP project
+  (`ip_projects/<kind>/<category>/<ip_name>/`)
   has `src/drivers/`, `src/hdl/`, and `src/tb/`; a system
   project (`projects/<project_name>/`) has `src/app/`,
   `src/constraints/`, `src/hdl/`, and `src/tb/`. The `src/hdl`
@@ -79,7 +98,7 @@ once in the workspace, whatever its kind and category
   `src/app/` are for files that exist only for that project.
   The testbench of an IP stays in its project (`src/tb/`).
 - The driver sources of an IP are sorted by platform below
-  `src/fw/<ip_name>/`: `common/` (register offsets and bit
+  `src/fw/<kind>/<category>/<ip_name>/`: `common/` (register offsets and bit
   fields, shared by every driver), `standalone/` (bare-metal
   driver), `pynq/` (PYNQ driver, Python), and `linux/` (Linux
   driver). `make ip` creates `common/` and `standalone/`;
@@ -108,33 +127,38 @@ once in the workspace, whatever its kind and category
   `Module.symvers`, `.ipynb_checkpoints/`) are NOT
   IMPLEMENTED, so `make git-commit` would add such files.
 - `make ip NAME=<ip_name> CATEGORY=<category> [KIND=<kind>]`
-  creates `src/hdl/<kind>/v_src/<category>/<ip_name>/include/`,
+  creates `ip_projects/<kind>/<category>/<ip_name>/`,
+  `src/hdl/<kind>/v_src/<category>/<ip_name>/include/`,
   `src/hdl/<kind>/vhd_src/<category>/<ip_name>/`,
-  `src/fw/<ip_name>/common/`, and
-  `src/fw/<ip_name>/standalone/`; `<kind>` is `private`
+  `src/fw/<kind>/<category>/<ip_name>/common/`, and
+  `src/fw/<kind>/<category>/<ip_name>/standalone/`; `<kind>` is `private`
   (default), `import`, or `ai`, and `CATEGORY` is required;
   both come from the `make` command line only (a `KIND` or
   `CATEGORY` value that `make` takes from the environment is
   refused; values given through `MAKEFLAGS` or
   `GNUMAKEFLAGS` in the environment, which `make` treats as
   command-line values, and values set in a makefile named in
-  `MAKEFILES` are not refused). `KIND=import` and `KIND=ai`
-  create tracked places: never put hand-written design code
-  there.
+  `MAKEFILES` are not refused). `KIND=ai` creates tracked
+  places and `KIND=import` places that are tracked once the
+  IP is named in the import list: never put hand-written
+  design code there.
   `make project` creates `src/app/<project_name>/`.
   Put the licence and notice files of imported code into the
   IP's directory below `v_src/` or `vhd_src/`: only the
   language directories are tracked.
 - Tracking: hand-written design code (`private/`, and every
   HDL file outside the tree) is not tracked in this
-  repository, so it is never uploaded to GitHub. Every
+  repository, so it is never uploaded to GitHub; imported
+  code (`import/`) only for the IPs of the import list. Every
   `src/hdl` directory is ignored by default. Tracked below
   the workspace `src/hdl`: the language directories of
-  `import/` and `ai/` (`v_src/`, `vhd_src/`, with everything
-  in them) and the `.gitkeep` of
-  `import/` and `ai/` (`private/` is ignored as a whole and
-  is not in the repository: a new clone has none, `make ip`
-  creates it); below a system project's `src/hdl`: the
+  `ai/` (`v_src/`, `vhd_src/`, with everything in them), below
+  the language directories of `import/` the
+  `<category>/<ip_name>/` directories of the IPs of the import
+  list, and the `.gitkeep` of `import/` and `ai/` (`private/`
+  is ignored as a whole and is not in the repository: a new
+  clone has none, `make ip` creates it); below a system
+  project's `src/hdl`: the
   HDL files of `instance/v_src/` and `instance/vhd_src/`;
   below an IP project's `src/hdl`: only its `.gitkeep`. Keep
   every `src/hdl` rule in the root `.gitignore`: any other
@@ -143,7 +167,8 @@ once in the workspace, whatever its kind and category
   `.gitignore` below a `src/hdl`. `make git-commit` refuses
   paths outside these places, HDL files outside the HDL
   places (these, `src/tb/common/`, a project's `src/tb/`,
-  `ip/hanaesori/`), and files with an HDL extension below
+  `ip/hanaesori/`), the paths of the upload rules below, and
+  files with an HDL extension below
   `ip/hanaesori/` that hold no `protect begin_protected`
   line; a direct `git commit` skips these checks. That last
   check is weak: plain code beside a protected block and
@@ -155,6 +180,57 @@ once in the workspace, whatever its kind and category
   and `*.gen/` are ignored there). The limits are listed in
   `README.md`, Source Tree; the lint summaries of IP projects
   stay local (`README.md`, IP Lint).
+- Upload lists: below `ip_projects/` and `src/fw/` only the
+  kind directories `private/`, `import/`, and `ai/` are
+  used, and in them only `<category>/<ip_name>/`. The IPs of
+  `private/` and `ai/` are tracked; an imported IP
+  (`src/hdl/import/{v_src,vhd_src}/<category>/<ip_name>/`,
+  `ip_projects/import/<category>/<ip_name>/`,
+  `src/fw/import/<category>/<ip_name>/`) only when it is named
+  in `common/scripts/upload_imports.txt` (a `private` or `ai`
+  IP named there is not affected). Below
+  `ip/hanaesori/<ver>/` only the release directories
+  `<ip_name>_v<major>_<minor>/` (digits, for example
+  `spi_master_v1_0`, below every `<ver>`) of the IPs named in
+  `common/scripts/upload_releases.txt` are tracked. The name
+  matches exactly: `spi` in a list opens neither `spi_master/`
+  nor `spi_master_v1_0/`. Directly below `ip_projects/`,
+  `src/fw/`, `src/hdl/import/`, `ip/hanaesori/`, and
+  `ip/hanaesori/<ver>/` only an empty `.gitkeep` is uploaded
+  (the `.gitignore` tracks a `.gitkeep` there whatever it
+  holds; `make git-commit` refuses one with content). Below
+  `ip/` only `hanaesori/` is tracked, and `ip_projects/`,
+  `src/fw/`, and `ip/` in another letter case are ignored
+  as a whole. Both lists start empty. A list
+  holds one IP name per line (a lower case letter, then
+  `a-z`, `0-9`, `_`); blank lines are skipped, and there are
+  no comments. `make ip` accepts names the lists cannot hold
+  (for example upper case letters, non-ASCII letters where
+  the locale lets `make ip` accept them, or the
+  reserved names below other than `common` and
+  `rtl_common`): an IP of such a name can be in neither
+  list, so it is never uploaded as an imported IP or as a
+  release, and `make ip` warns. A list is refused, and the
+  tools that need it stop, when it is a symbolic link or not
+  a regular file,
+  holds a NUL byte, a line that is not such a name, a
+  reserved name of the tree
+  (`common`, `private`, `import`, `ai`, `src`, `hdl`, `v_src`,
+  `vhd_src`, `include`, `enc`, `instance`, `rtl_common`), or a
+  name twice. `common/scripts/upload_list.sh` is the only
+  reader of both lists. After a
+  list changes, `make git-upload-list` rewrites the generated
+  block between the two marker lines of the root `.gitignore`;
+  `make git-commit` refuses a block that differs from the
+  lists. Removing a name does not untrack files that are
+  already tracked: untrack them with
+  `git rm -r --cached -- <path>` and commit with
+  `make git-commit`. No check recognizes imported or
+  hand-written code by its content: an imported IP created
+  with another `KIND` is uploaded under the rule of that
+  kind (with `KIND` left at its default, `private`, its
+  project and drivers). The limits are listed in
+  `README.md`, Source Tree.
 - `make check-hdl-tree` (workspace root) lists HDL files (the
   six extensions `.v .sv .vh .svh .vhd .vhdl`) that are
   outside the tree, also one in the wrong language directory,
@@ -164,7 +240,12 @@ once in the workspace, whatever its kind and category
   `common/` (a category that is not in the list included);
   below a system project's `src/hdl` everything outside the
   language directories of `enc/` and `instance/`; below an IP
-  project's `src/hdl` everything outside those of `enc/`.
+  project's `src/hdl`
+  (`ip_projects/<kind>/<category>/<ip_name>/src/hdl`)
+  everything outside those of `enc/`; at the former flat
+  place `ip_projects/<ip_name>/src/hdl` (a first level that
+  is not a kind) everything, and so in an IP project below
+  such a first level or below a category outside the list.
 - The Vivado project flow (`make vivado-project`,
   `::rtl::add_sources`) adds every HDL file below the
   project's `src/hdl` to one fileset. Adding raw sources of

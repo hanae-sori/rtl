@@ -22,7 +22,7 @@ set -uo pipefail
 #   (B1, B2, B4, A6);
 # - projects/<project>/src/hdl: enc/v_src/**, enc/vhd_src/**,
 #   instance/v_src/**, instance/vhd_src/**;
-# - ip_projects/<ip>/src/hdl: enc/v_src/**, enc/vhd_src/** only
+# - ip_projects/<kind>/<category>/<ip>/src/hdl: enc/v_src/**, enc/vhd_src/** only
 #   (an IP project has no instance/).
 # Everything else below a scanned src/hdl is misplaced, and so is
 # a file in the wrong language directory.
@@ -160,14 +160,14 @@ fi
 # Workspace src/hdl, a system project, an IP project.
 WH="src/hdl"
 PS="projects/t_sys/src/hdl"
-PI="ip_projects/t_ip/src/hdl"
+PI="ip_projects/private/peripheral/t_ip/src/hdl"
 
 # ============================================================
 # Empty Workspace (no src/hdl at all), Skeleton Only
 # ============================================================
 
-mkdir -p "$WS/ip_projects/t_empty/docs" "$WS/projects/t_nohdl/src/tb"
-echo "doc" > "$WS/ip_projects/t_empty/docs/README.md"
+mkdir -p "$WS/ip_projects/private/cpu/t_empty/docs" "$WS/projects/t_nohdl/src/tb"
+echo "doc" > "$WS/ip_projects/private/cpu/t_empty/docs/README.md"
 run_chk
 expect_rc "no src/hdl: exit 0" 0
 expect_out "no src/hdl: summary only" "$(summary_line 0)"
@@ -250,7 +250,9 @@ projects/t_old/src/hdl/instance/v_src/o_glue.v
 projects/t_new/src/hdl/enc/vhd_src/n_ent.vhdl
 $PI/enc/v_src/t_ip_wrapper.v
 $PI/enc/v_src/e_ip.sv
-$PI/enc/vhd_src/e_ip.vhd"
+$PI/enc/vhd_src/e_ip.vhd
+ip_projects/ai/mem/t_aip/src/hdl/enc/v_src/t_aip_wrapper.v
+ip_projects/import/bus/t_imp/src/hdl/enc/vhd_src/e_imp.vhd"
 mk_files "$GOOD"
 
 # Not HDL, or not below a scanned src/hdl: ignored.
@@ -267,11 +269,13 @@ $WH/xsv
 src/t_root.sv
 src/tb/common/sv/sim_x.sv
 src/tb/common/include/sim_x.svh
-src/fw/t_ip/drv_x.v
+src/fw/private/peripheral/t_ip/drv_x.v
 src/app/t_sys/app_x.sv
-ip_projects/t_ip/src/tb/t_tb.sv
-ip_projects/t_ip/t_root.sv
-ip_projects/t_ip/sub/src/hdl/deep_bad.sv
+ip_projects/private/peripheral/t_ip/src/tb/t_tb.sv
+ip_projects/private/peripheral/t_ip/t_root.sv
+ip_projects/private/peripheral/t_ip/sub/src/hdl/deep_bad.sv
+ip_projects/t_flat/src/tb/tb_flat.sv
+ip_projects/t_flat/flat_root.sv
 ip_projects/rtl_common/hdl/rst_x.sv
 ip_projects/rtl_common/hdl/include/defs_x.svh
 projects/t_sys/src/tb/s_tb.sv
@@ -330,9 +334,16 @@ run_chk
 MEM_BAD="$(printf '%s\n' "$GOOD" | grep -E "^$WH/[a-z]+/(v_src|vhd_src)/mem/" | LC_ALL=C sort)"
 expect_eq "fixture: the correct tree holds files below mem/ of three kinds" "3" \
     "$(printf '%s\n' "$MEM_BAD" | grep -c .)"
+# Review CR-011: an IP project below a category that is not in the
+# list is listed too (the correct tree holds one, of kind ai).
+MEM_BAD_IP="$(printf '%s\n' "$GOOD" | grep -E '^ip_projects/[a-z]+/mem/')"
+expect_eq "fixture: the correct tree holds one IP project file below mem/" "1" \
+    "$(printf '%s\n' "$MEM_BAD_IP" | grep -c .)"
+MEM_BAD="$(printf '%s\n' "$MEM_BAD" "$MEM_BAD_IP" | LC_ALL=C sort)"
 expect_rc "category list: mem removed from the list, exit 1 (one place, B2)" 1
-expect_out "category list: mem removed from the list, exactly its files listed (one place, B2)" \
-    "$(printf '%s\n' "$MEM_BAD" | sed 's/^/MISPLACED: /')"$'\n'"$(summary_line "$(printf '%s\n' "$MEM_BAD" | grep -c .)")"
+expect_eq "category list: mem removed from the list, exactly its files listed, IP projects included (one place, B2, review CR-011)" \
+    "$(printf '%s\n' "$MEM_BAD" | sed 's/^/MISPLACED: /')"$'\n'"$(summary_line "$(printf '%s\n' "$MEM_BAD" | grep -c .)")" \
+    "$(grep '^MISPLACED: ' "$RUN" | LC_ALL=C sort)"$'\n'"$(grep -v '^MISPLACED: ' "$RUN")"
 cp "$TMP/cats.orig" "$CATS"
 run_chk
 expect_out "category list restored: summary only" "$(summary_line 0)"
@@ -536,14 +547,57 @@ misplaced_case "project: .sv below enc vhd_src" "$PS/enc/vhd_src/w.sv"
 misplaced_case "project: another project" "projects/t_old/src/hdl/top.v"
 
 # IP project, also the earlier layout of an existing IP.
-misplaced_case "ip project: directly below src/hdl (earlier layout)" "ip_projects/t_leg/src/hdl/leg_top.sv"
-misplaced_case "ip project: src/hdl/include (earlier layout)" "ip_projects/t_leg/src/hdl/include/leg.svh"
+misplaced_case "ip project: directly below src/hdl (earlier layout)" "ip_projects/private/cpu/t_leg/src/hdl/leg_top.sv"
+misplaced_case "ip project: src/hdl/include (earlier layout)" "ip_projects/private/cpu/t_leg/src/hdl/include/leg.svh"
+# Upload rules R1, I6: the src/hdl of a project of every kind is
+# scanned at the new depth.
+misplaced_case "ip project of kind ai: directly below src/hdl (upload rules I6)" "ip_projects/ai/mem/t_aip/src/hdl/a_top.sv"
+misplaced_case "ip project of kind import: src/hdl/include (upload rules I6)" \
+    "ip_projects/import/bus/t_imp/src/hdl/include/i.svh"
 misplaced_case "ip project: private kind inside a project" "$PI/private/v_src/p.sv"
 misplaced_case "ip project: ai kind inside a project" "$PI/ai/v_src/a.sv"
 misplaced_case "ip project: .v below enc vhd_src" "$PI/enc/vhd_src/w.v"
 misplaced_case "ip project: instance/v_src (no instance in IP projects)" "$PI/instance/v_src/n_mod.v"
 misplaced_case "ip project: instance/vhd_src (no instance in IP projects)" "$PI/instance/vhd_src/n_ent.vhd"
 misplaced_case "ip project: instance/v_src subdirectory" "$PI/instance/v_src/sub/n_deep.v"
+# Review CR-003 (A5, I6): an IP project left at the old flat place
+# ip_projects/<ip>/ (the first level is not a kind): every HDL file
+# below its src/hdl is listed, enc/ included, once. Its HDL outside
+# src/hdl stays out of the scan (IGNORED above: src/tb/, the root).
+misplaced_case "ip project at the old flat place: below src/hdl (A5, review CR-003)" "ip_projects/t_flat/src/hdl/flat_x.sv"
+misplaced_case "ip project at the old flat place: enc/v_src (A5, review CR-003)" \
+    "ip_projects/t_flat/src/hdl/enc/v_src/t_flat_wrapper.v"
+misplaced_case "ip project at the old flat place: deep below src/hdl (A5, review CR-003)" \
+    "ip_projects/t_flat/src/hdl/a/b/deep.vhd"
+misplaced_case "ip project at the old flat place: header in src/hdl/include (A5, review CR-003)" \
+    "ip_projects/t_flat/src/hdl/include/f.svh"
+misplaced_case "ip project below a kind name in another letter case (Private/src/hdl, review CR-003)" \
+    "ip_projects/Private/src/hdl/p.sv"
+misplaced_case "ip project named like a category at the first level (cpu/src/hdl, review CR-003)" \
+    "ip_projects/cpu/src/hdl/c.v"
+# Review CR-011 (A5, I6): an IP project at the full depth below a first
+# level that is not a kind, or below a category that is not in the
+# list, is outside R1: its HDL is listed, enc/ included (the place of
+# encrypted output and the wrapper in a valid project).
+misplaced_case "ip project below a kind name in another letter case: enc/v_src (Private/cpu/<ip>, review CR-011)" \
+    "ip_projects/Private/cpu/t_cx/src/hdl/enc/v_src/t_cx_wrapper.v"
+misplaced_case "ip project below a first level of an old name: enc/v_src (t_old/cpu/<ip>, review CR-011)" \
+    "ip_projects/t_old/cpu/t_oy/src/hdl/enc/v_src/t_oy_wrapper.v"
+misplaced_case "ip project below a category not in the list: enc/v_src (private/badcat/<ip>, review CR-011)" \
+    "ip_projects/private/badcat/t_bz/src/hdl/enc/v_src/t_bz_wrapper.v"
+misplaced_case "ip project below a category in another letter case: enc/vhd_src (ai/CPU/<ip>, review CR-011)" \
+    "ip_projects/ai/CPU/t_cu/src/hdl/enc/vhd_src/t_cu.vhd"
+misplaced_case "ip project of kind import below a category not in the list: enc/v_src (review CR-011)" \
+    "ip_projects/import/badcat/t_ib/src/hdl/enc/v_src/t_ib.sv"
+misplaced_case "ip project below a category not in the list: directly below src/hdl (review CR-011)" \
+    "ip_projects/private/badcat/t_bz/src/hdl/t_bz_top.sv"
+# Boundary: the same enc/ file of a project of a valid kind and
+# category stays in place (the correct tree above holds such files).
+mk_file "ip_projects/ai/cpu/t_ok/src/hdl/enc/v_src/t_ok_wrapper.v"
+run_chk
+expect_rc "valid kind and category: enc/v_src in place: exit 0 (review CR-011 boundary)" 0
+expect_out "valid kind and category: enc/v_src in place: summary only (review CR-011 boundary)" "$(summary_line 0)"
+rm -f "$WS/ip_projects/ai/cpu/t_ok/src/hdl/enc/v_src/t_ok_wrapper.v"
 
 
 # Unreadable misplaced file: reported by name.
@@ -598,18 +652,18 @@ for f in odir/x_out.sv oproj/src/hdl/bad_lnk.sv osrc/hdl/bad_src.sv ohdl/bad_hdl
     over/t_x/src/hdl/bad_ver.sv; do
     printf 'dummy %s\n' "$TOKEN" > "$TMP/outside/$f"
 done
-mkdir -p "$WS/projects/t_lnksrc" "$WS/ip_projects/t_lnkhdl/src"
-ln -s "$TMP/outside/oproj" "$WS/ip_projects/t_lnkproj"
+mkdir -p "$WS/projects/t_lnksrc" "$WS/ip_projects/private/peripheral/t_lnkhdl/src"
+ln -s "$TMP/outside/oproj" "$WS/ip_projects/private/peripheral/t_lnkproj"
 ln -s "$TMP/outside/oproj" "$WS/projects/t_lnksys"
 ln -s "$TMP/outside/osrc" "$WS/projects/t_lnksrc/src"
-ln -s "$TMP/outside/ohdl" "$WS/ip_projects/t_lnkhdl/src/hdl"
+ln -s "$TMP/outside/ohdl" "$WS/ip_projects/private/peripheral/t_lnkhdl/src/hdl"
 ln -s "$TMP/outside/odir" "$WS/$WH/private/v_src/peripheral/t_lnk"
 ln -s "$TMP/outside/odir" "$WS/$PS/instance/lnkdir"
 ln -s ../../../../private/v_src/peripheral/t_ip/p_top.sv "$WS/$WH/ai/v_src/cpu/t_ip/l_ok.sv"
-LINKS="ip_projects/t_lnkproj
+LINKS="ip_projects/private/peripheral/t_lnkproj
 projects/t_lnksys
 projects/t_lnksrc/src
-ip_projects/t_lnkhdl/src/hdl
+ip_projects/private/peripheral/t_lnkhdl/src/hdl
 $WH/private/v_src/peripheral/t_lnk
 $PS/instance/lnkdir
 $WH/ai/v_src/cpu/t_ip/l_ok.sv"
@@ -636,15 +690,28 @@ EOF
 run_chk
 expect_out "links removed: summary only" "$(summary_line 0)"
 
+# Review CR-003: at the old flat place, a linked src/ or src/hdl is
+# reported and not scanned (the targets hold misplaced HDL).
+mkdir -p "$WS/ip_projects/t_flnk" "$WS/ip_projects/t_flnk2/src"
+ln -s "$TMP/outside/osrc" "$WS/ip_projects/t_flnk/src"
+ln -s "$TMP/outside/ohdl" "$WS/ip_projects/t_flnk2/src/hdl"
+run_chk
+expect_lines "links: linked src/ and src/hdl of a project at the old flat place reported and not scanned (review CR-003)" \
+    0 "$(warn_line ip_projects/t_flnk/src)" "$(warn_line ip_projects/t_flnk2/src/hdl)" "$(summary_line 0)"
+expect_no_text "links: flat-place links, no file contents printed" "$TOKEN"
+rm -rf "$WS/ip_projects/t_flnk" "$WS/ip_projects/t_flnk2"
+run_chk
+expect_out "flat-place links removed: summary only" "$(summary_line 0)"
+
 # Linked ip_projects/ and src/ (second workspace): reported, not
 # scanned; projects/ is still checked.
 WS2="$TMP/ws2"
-mkdir -p "$WS2/common/scripts" "$TMP/outside/oip/t_x/src/hdl" "$TMP/outside/osrc2/hdl"
+mkdir -p "$WS2/common/scripts" "$TMP/outside/oip/private/cpu/t_x/src/hdl" "$TMP/outside/osrc2/hdl"
 # The check, the list reader (D9), and the category list (B2) form
 # the tool.
 cp "$CHK" "$WS2/common/scripts/"
 cp "$CATS" "$WS/common/scripts/hdl_categories.sh" "$WS2/common/scripts/" 2>/dev/null || :
-printf 'dummy %s\n' "$TOKEN" > "$TMP/outside/oip/t_x/src/hdl/bad_ip.sv"
+printf 'dummy %s\n' "$TOKEN" > "$TMP/outside/oip/private/cpu/t_x/src/hdl/bad_ip.sv"
 printf 'dummy %s\n' "$TOKEN" > "$TMP/outside/osrc2/hdl/bad_ws.sv"
 ln -s "$TMP/outside/oip" "$WS2/ip_projects"
 ln -s "$TMP/outside/osrc2" "$WS2/src"
@@ -666,6 +733,25 @@ ln -s "$TMP/outside/over" "$WS3/projects"
 expect_lines "links: linked src/hdl and projects reported and not scanned, exit 0" \
     0 "$(warn_line src/hdl)" "$(warn_line projects)" "$(summary_line 0)"
 
+# Upload rules R1, I6: a linked kind or category directory below
+# ip_projects/ (fourth workspace) is reported and not scanned; a
+# misplaced file in a real project of the same workspace is listed.
+WS4="$TMP/ws4"
+mkdir -p "$WS4/common/scripts" "$WS4/ip_projects/import" "$WS4/ip_projects/private/cpu/t_r/src/hdl" \
+    "$TMP/outside/okind/mem/t_k/src/hdl" "$TMP/outside/ocat/t_c/src/hdl"
+cp "$CHK" "$WS4/common/scripts/"
+cp "$CATS" "$WS/common/scripts/hdl_categories.sh" "$WS4/common/scripts/" 2>/dev/null || :
+printf 'dummy %s\n' "$TOKEN" > "$TMP/outside/okind/mem/t_k/src/hdl/bad_kind.sv"
+printf 'dummy %s\n' "$TOKEN" > "$TMP/outside/ocat/t_c/src/hdl/bad_cat.sv"
+printf 'dummy %s\n' "$TOKEN" > "$WS4/ip_projects/private/cpu/t_r/src/hdl/r.sv"
+ln -s "$TMP/outside/okind" "$WS4/ip_projects/ai"
+ln -s "$TMP/outside/ocat" "$WS4/ip_projects/import/lnkcat"
+"$WS4/common/scripts/check_hdl_tree.sh" >"$RUN" 2>&1; RC=$?
+expect_lines "links: linked kind and category directories below ip_projects reported and not scanned (upload rules I6)" \
+    1 "MISPLACED: ip_projects/private/cpu/t_r/src/hdl/r.sv" "$(warn_line ip_projects/ai)" \
+    "$(warn_line ip_projects/import/lnkcat)" "$(summary_line 1)"
+expect_no_text "links: linked kind and category directories, no file contents printed" "$TOKEN"
+
 # ============================================================
 # Several Misplaced Files (all trees, sorted)
 # ============================================================
@@ -673,7 +759,7 @@ expect_lines "links: linked src/hdl and projects reported and not scanned, exit 
 # Created in an order different from the sorted one.
 BAD="projects/t_sys/src/hdl/zz_glue.v
 $WH/private/vhd_src/peripheral/t_ip/w.sv
-ip_projects/t_ab/src/hdl/top.sv
+ip_projects/ai/mem/t_ab/src/hdl/top.sv
 $WH/my dir/a b.sv
 $WH/private/v_src/x.sv
 projects/t_aa/src/hdl/include/g.vh

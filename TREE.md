@@ -48,7 +48,10 @@
 │   │   ├── test_create_project.sh
 │   │   ├── test_git_workflow.sh
 │   │   ├── test_lint.sh
-│   │   └── test_rtl_header.sh
+│   │   ├── test_rtl_header.sh
+│   │   ├── upload_imports.txt
+│   │   ├── upload_list.sh
+│   │   └── upload_releases.txt
 │   ├── tcl
 │   │   ├── create_project.tcl
 │   │   └── rtl_common.tcl
@@ -110,5 +113,5 @@
     └── tb
         └── common
 
-52 directories, 55 files
+52 directories, 58 files
 ~~~

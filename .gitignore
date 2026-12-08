@@ -14,16 +14,6 @@
 .env.example/
 
 # ============================================================
-# IP Development Projects
-# ============================================================
-# ip_projects/ is tracked like projects/; its generated paths
-# are listed in the Design Sources, Generated Vivado Projects,
-# and Reports sections. ip_projects/rtl_common/ is the former
-# place of the shared code and is never tracked.
-
-/ip_projects/rtl_common/
-
-# ============================================================
 # Design Sources
 # ============================================================
 # Every src/hdl/ directory, at any depth and in any letter case,
@@ -43,13 +33,16 @@
 
 **/[Ss][Rr][Cc]/[Hh][Dd][Ll]/
 
-# Workspace src/hdl/: import/ and ai/ keep their .gitkeep and
-# track their language directories v_src/ and vhd_src/ as a whole
-# (<category>/<ip_name>/ and common/ below them). private/ and
-# every other entry (also the former <kind>/<name>/ layout and
-# files directly below a kind) are ignored as a whole: private/
-# is not in the repository (make ip creates it with KIND=private,
-# the default).
+# Workspace src/hdl/: ai/ keeps its .gitkeep and tracks its
+# language directories v_src/ and vhd_src/ as a whole
+# (<category>/<ip_name>/ and common/ below them). import/ keeps its
+# .gitkeep; below its language directories every
+# <category>/<ip_name>/ is ignored, except for the IPs of the
+# import list (see Upload Lists), and nothing else is tracked.
+# private/ and every other entry (also the former <kind>/<name>/
+# layout and files directly below a kind) are ignored as a whole:
+# private/ is not in the repository (make ip creates it with
+# KIND=private, the default).
 !/src/hdl/
 /src/hdl/*
 !/src/hdl/import/
@@ -60,6 +53,12 @@
 !/src/hdl/import/vhd_src/
 !/src/hdl/ai/v_src/
 !/src/hdl/ai/vhd_src/
+/src/hdl/import/v_src/*
+/src/hdl/import/vhd_src/*
+!/src/hdl/import/v_src/*/
+!/src/hdl/import/vhd_src/*/
+/src/hdl/import/v_src/*/*
+/src/hdl/import/vhd_src/*/*
 
 # System projects: only the HDL files of block design modules
 # (instance/v_src/, instance/vhd_src/, also in subdirectories).
@@ -81,10 +80,10 @@
 !/projects/*/src/hdl/instance/vhd_src/**/*.[vV][hH][dD]
 !/projects/*/src/hdl/instance/vhd_src/**/*.[vV][hH][dD][lL]
 
-# IP projects: nothing below src/hdl/ but its .gitkeep (enc/ is
-# generated).
-!/ip_projects/*/src/hdl/
-/ip_projects/*/src/hdl/*
+# IP projects (ip_projects/<kind>/<category>/<ip_name>/): nothing
+# below src/hdl/ but its .gitkeep (enc/ is generated).
+!/ip_projects/*/*/*/src/hdl/
+/ip_projects/*/*/*/src/hdl/*
 
 # Project templates: the skeleton of the projects above, nothing
 # but .gitkeep files.
@@ -98,6 +97,77 @@
 /common/templates/project/src/hdl/instance/vhd_src/*
 !/common/templates/ip_project/src/hdl/
 /common/templates/ip_project/src/hdl/*
+
+# ============================================================
+# IP Projects, Drivers, and Released IP
+# ============================================================
+# IP projects and drivers are sorted like src/hdl:
+# ip_projects/<kind>/<category>/<ip_name>/ and
+# src/fw/<kind>/<category>/<ip_name>/<platform>/. ip_projects/,
+# src/fw/ and ip/ in another letter case are ignored as a whole.
+# Only the kind directories private/, import/, ai/ are entered;
+# every other entry directly below ip_projects/ and src/fw/ is
+# ignored (also the former flat <ip_name>/), and so are the files
+# directly below a kind or a category directory. Below private/
+# and ai/ the IPs are tracked; below import/ every
+# <category>/<ip_name>/ is ignored, except for the IPs of the
+# import list. Released IP: below ip/ only hanaesori/ is entered;
+# the files directly below ip/hanaesori/ and everything directly
+# below ip/hanaesori/<ver>/ are ignored, except the release
+# directories <ip_name>_v<major>_<minor>/ (digits) of the IPs of
+# the release list. The rules for the inside of an IP project are
+# in the Design Sources, Generated Vivado Projects, and Reports
+# sections. The .gitkeep files come back at the end of this file,
+# and the Final Guard ignores .env.example again at these levels.
+# ip_projects/rtl_common/ is the former place of the shared code
+# and is never tracked.
+
+/[Ii][Pp]_[Pp][Rr][Oo][Jj][Ee][Cc][Tt][Ss]/
+!/ip_projects/
+/ip_projects/*
+!/ip_projects/private/
+!/ip_projects/import/
+!/ip_projects/ai/
+/ip_projects/*/*
+!/ip_projects/*/*/
+/ip_projects/*/*/*
+!/ip_projects/*/*/*/
+/ip_projects/import/*/*
+/[Ss][Rr][Cc]/[Ff][Ww]/
+!/src/fw/
+/src/fw/*
+!/src/fw/private/
+!/src/fw/import/
+!/src/fw/ai/
+/src/fw/*/*
+!/src/fw/*/*/
+/src/fw/*/*/*
+!/src/fw/*/*/*/
+/src/fw/import/*/*
+/[Ii][Pp]/
+!/ip/
+/ip/*
+!/ip/hanaesori/
+/ip/hanaesori/*
+!/ip/hanaesori/*/
+/ip/hanaesori/*/*
+
+/ip_projects/rtl_common/
+
+# Upload Lists: the lines between the marker lines track again,
+# for each IP of the import list common/scripts/upload_imports.txt,
+# its src/hdl/import/{v_src,vhd_src}/<category>/<ip_name>/,
+# ip_projects/import/<category>/<ip_name>/ and
+# src/fw/import/<category>/<ip_name>/, and for each IP of the
+# release list common/scripts/upload_releases.txt, its release
+# directories ip/hanaesori/<ver>/<ip_name>_v<major>_<minor>/. The
+# block is generated: make git-upload-list rewrites it from the
+# lists, and make git-commit refuses a block that differs from
+# them. It comes after the default rules above and before the
+# generic patterns below, so that these still apply inside.
+
+# BEGIN UPLOAD LISTS (generated by make git-upload-list; do not edit)
+# END UPLOAD LISTS
 
 # ============================================================
 # Local Assistant Configuration (machine-specific, never tracked)
@@ -124,7 +194,7 @@ CLAUDE.local.md
 # ============================================================
 
 /projects/*/vivado/build/
-/ip_projects/*/vivado/build/
+/ip_projects/*/*/*/vivado/build/
 
 # Encrypted RTL output: see Design Sources.
 
@@ -205,30 +275,34 @@ CLAUDE.local.md
 /projects/*/reports/sim/*
 /projects/*/reports/STA/*
 /projects/*/reports/resource/*
-/ip_projects/*/reports/lint/*
-/ip_projects/*/reports/sim/*
-/ip_projects/*/reports/STA/*
-/ip_projects/*/reports/resource/*
+/ip_projects/*/*/*/reports/lint/*
+/ip_projects/*/*/*/reports/sim/*
+/ip_projects/*/*/*/reports/STA/*
+/ip_projects/*/*/*/reports/resource/*
 
 # Keep verification summaries
 !/projects/*/reports/*/*.md
-!/ip_projects/*/reports/*/*.md
+!/ip_projects/*/*/*/reports/*/*.md
 
 # Lint summaries of IP projects quote messages about hand-written
 # code: they stay local.
-/ip_projects/*/reports/lint/*.md
+/ip_projects/*/*/*/reports/lint/*.md
 
 # ============================================================
 # Released IP Repository
 # ============================================================
 
 # Released IP files may contain generated files required
-# for Vivado IP Catalog and IP synthesis.
+# for Vivado IP Catalog and IP synthesis. Only inside a release
+# directory that the upload list block tracks (see IP Projects,
+# Drivers, and Released IP): what lies directly below
+# ip/hanaesori/ and ip/hanaesori/<ver>/ is not re-included here.
 
 !/ip/
 !/ip/hanaesori/
-!/ip/hanaesori/**/
-!/ip/hanaesori/**
+!/ip/hanaesori/*/
+!/ip/hanaesori/*/*/**/
+!/ip/hanaesori/*/*/**
 
 # Never include credentials in released IP repositories.
 /ip/hanaesori/**/*.key
@@ -258,6 +332,20 @@ Thumbs.db
 !.gitkeep
 .gitkeep/
 
+# Not in a kind or category directory of src/hdl/import/,
+# ip_projects/ and src/fw/ (only inside an IP directory, and
+# directly below src/hdl/import/, ip_projects/ and src/fw/), and
+# not directly below ip/ (ip/hanaesori/ has its own). The
+# .gitignore cannot tell an empty .gitkeep from one with content;
+# make git-commit refuses one with content at these levels.
+/src/hdl/import/*/.gitkeep
+/src/hdl/import/*/*/.gitkeep
+/ip_projects/*/.gitkeep
+/ip_projects/*/*/.gitkeep
+/src/fw/*/.gitkeep
+/src/fw/*/*/.gitkeep
+/ip/.gitkeep
+
 # ============================================================
 # Final Guard: Credentials, Licenses, Logs, Local Assistant
 # Configuration, Vivado Projects, and Vivado WebTalk
@@ -265,7 +353,8 @@ Thumbs.db
 # Keep this section at the end of the file.
 # Git applies the last matching pattern, so these rules
 # override every exception above, including the released
-# IP repository exception (!/ip/hanaesori/**).
+# IP repository exception (!/ip/hanaesori/*/*/**) and the
+# upload list block.
 
 CLAUDE.md
 CLAUDE.local.md
@@ -299,6 +388,20 @@ wi_authentication_key
 .env.*
 !.env.example
 .env.example/
+# Not below any src/hdl/ (any depth, any letter case; see Design
+# Sources), and not at the levels of the IP trees and of ip/ where
+# only .gitkeep files are tracked (see IP Projects, Drivers, and
+# Released IP).
+**/[Ss][Rr][Cc]/[Hh][Dd][Ll]/**/.env.example
+/ip_projects/.env.example
+/ip_projects/*/.env.example
+/ip_projects/*/*/.env.example
+/src/fw/.env.example
+/src/fw/*/.env.example
+/src/fw/*/*/.env.example
+/ip/.env.example
+/ip/hanaesori/.env.example
+/ip/hanaesori/*/.env.example
 
 *webtalk*
 usage_statistics_webtalk.*

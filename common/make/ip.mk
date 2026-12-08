@@ -1,7 +1,7 @@
 # ============================================================
 # RTL Workspace Shared Make Rules: IP Projects
 # ============================================================
-# Included by ip_projects/<name>/Makefile.
+# Included by ip_projects/<kind>/<category>/<name>/Makefile.
 # Add IP-specific shared targets (lint, sim, package) here.
 
 PROJECT_TYPE := ip

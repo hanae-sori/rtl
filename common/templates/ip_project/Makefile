@@ -18,4 +18,4 @@ HDL_CATEGORY := @CATEGORY@
 # HDL_FILES  = $(RTL_SRC_DIR)/hdl/@KIND@/v_src/@CATEGORY@/@NAME@/<top_module>.sv \
 #              $(RTL_SRC_DIR)/hdl/private/v_src/common/rst_sync.sv
 
-include $(dir $(abspath $(lastword $(MAKEFILE_LIST))))../../common/make/ip.mk
+include $(dir $(abspath $(lastword $(MAKEFILE_LIST))))../../../../common/make/ip.mk

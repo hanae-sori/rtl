@@ -20,9 +20,14 @@ set -euo pipefail
 # excludes (core.excludesFile) are not read, so a clean clone
 # gives the same list. Directories without such a file are not
 # shown. An untracked <dir> works the same way: the generator's
-# stage (projects/.<name>.XXXXXX or ip_projects/.<name>.XXXXXX)
-# gets the root rules for projects/*/ or ip_projects/*/ and its
-# own .gitignore, as the installed project does.
+# stage (projects/.<name>.XXXXXX or
+# ip_projects/<kind>/<category>/.<name>.XXXXXX) gets the root rules
+# for projects/*/ or ip_projects/*/*/*/ and its own .gitignore, as
+# the installed project does. An imported IP project
+# (<dir> is ip_projects/import/<category>/<name> or a stage there)
+# is listed although the root .gitignore ignores it until its name
+# is in the import list: the command line re-includes <dir> itself
+# (git ls-files -x), and every other rule still applies inside.
 # Fallback, outside a git repository, when the workspace root is
 # not the top of its own repository, or when <dir> lies in
 # another (nested) repository: the file system without the
@@ -68,8 +73,16 @@ NL=$'\n'
 
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
 if [[ -n "$top" && "$(cd "$top" && pwd -P)" == "$RTL_ROOT" ]]; then
+    # An imported IP project, by its physical path (names without
+    # pattern characters only).
+    LIFT=()
+    here="$(pwd -P)"
+    if [[ "${here#"$RTL_ROOT"/}" =~ ^ip_projects/import/[A-Za-z0-9_]+/[.A-Za-z0-9_]+$ ]]; then
+        LIFT=(-x "!/${here#"$RTL_ROOT"/}/")
+    fi
     # Newlines in names are shown as '?' (tree reads lines).
-    git ls-files -z -c -o --exclude-per-directory=.gitignore -- . |
+    git ls-files -z -c -o --exclude-per-directory=.gitignore \
+        ${LIFT[@]+"${LIFT[@]}"} -- . |
         while IFS= read -r -d '' f; do
             if [[ -e "$f" || -L "$f" ]]; then
                 printf '%s\n' "${f//$NL/?}"

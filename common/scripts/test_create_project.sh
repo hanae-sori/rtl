@@ -135,6 +135,30 @@ check_hdl_vars() {
         "^# HDL_FILES .*\\\$\\(RTL_SRC_DIR\\)/hdl/($k|\\\$\\(HDL_KIND\\))/v_src/($c|\\\$\\(HDL_CATEGORY\\))/$ip/" "$mf"
 }
 
+# Upload rules I5 (requirements v2): the notice of make ip per kind.
+# notice_line <kind> <category> <ip>: the expected line.
+notice_line() {
+    case "$1" in
+        private) printf '%s' "[INFO] KIND=private: src/hdl/private/ is never uploaded; ip_projects/private/$2/$3/ and src/fw/private/$2/$3/ are uploaded with the repository." ;;
+        ai) printf '%s' "[INFO] KIND=ai: everything is uploaded with the repository: src/hdl/ai/{v_src,vhd_src}/$2/$3/, ip_projects/ai/$2/$3/ and src/fw/ai/$2/$3/; hand-written design code belongs to KIND=private." ;;
+        import) printf '%s' "[INFO] KIND=import: nothing is uploaded until '$3' is in the import list common/scripts/upload_imports.txt (then run make git-upload-list): src/hdl/import/{v_src,vhd_src}/$2/$3/, ip_projects/import/$2/$3/ and src/fw/import/$2/$3/; hand-written design code belongs to KIND=private." ;;
+    esac
+}
+# check_notice <label> <output file> <kind> <category> <ip>: the
+# notice of the kind once, no notice of another kind, and no
+# "tracked and uploaded" sentence (upload rules I5).
+check_notice() {
+    local k other=""
+    expect_eq "$1: the notice of KIND=$3 once (upload rules I5)" 1 \
+        "$(grep -cxF -- "$(notice_line "$3" "$4" "$5")" "$2")"
+    for k in private ai import; do
+        if [[ "$k" != "$3" ]] && grep -qF "[INFO] KIND=$k: " "$2"; then other="$other $k"; fi
+    done
+    expect_eq "$1: no notice of another kind (upload rules I5)" "" "$other"
+    expect_eq "$1: no 'tracked and uploaded' sentence (upload rules I5)" "" \
+        "$(grep -iF 'tracked and uploaded' "$2")"
+}
+
 mk() { make -C "$WS" --no-print-directory "$@"; }
 
 lines() { printf '%s\n' "$@"; }
@@ -186,17 +210,20 @@ src_added() {
     LC_ALL=C comm -13 "$TMP/src_before.txt" "$TMP/src_now.txt"
 }
 
-# fw_entries <workspace> <ip>: every path (directories too) below
-# src/fw/<ip>/, sorted.
+# fw_entries <workspace> <kind>/<category>/<ip>: every path
+# (directories too) below src/fw/<kind>/<category>/<ip>/, sorted
+# (upload rules R1).
 fw_entries() { (cd "$1/src/fw/$2" 2>/dev/null && find . -mindepth 1 -print | LC_ALL=C sort); }
-# C1, E1: what make ip creates below src/fw/<ip>/.
+# C1, E1: what make ip creates below src/fw/<kind>/<category>/<ip>/.
 FW_NEW="./common
 ./common/.gitkeep
 ./standalone
 ./standalone/.gitkeep"
 
+# Upload rules R1: a stage directory may sit at the kind, category,
+# or project level below ip_projects/ (depth 1 to 3).
 no_stage_left() {
-    [[ -z "$(find "$WS/ip_projects" -mindepth 1 -maxdepth 1 -name '.*')" &&
+    [[ -z "$(find "$WS/ip_projects" -mindepth 1 -maxdepth 3 -name '.*' ! -name .gitkeep)" &&
        -z "$(find "$WS/projects" -mindepth 1 -maxdepth 1 -name '.*')" &&
        -z "$(find "$WS/src" -name '.*' ! -name .gitkeep)" ]]
 }
@@ -293,18 +320,21 @@ check_sys_tracking() {
     expect_ignored "$label tracking: tool directories below instance/ ignored" "$repo" yes $tools
 }
 
-# check_ip_tracking <label> <.gitignore>: IP project .gitignore
-# at ip_projects/t_ip/ of the one repository, alone and below the
-# workspace .gitignore. In the one repository the project
-# .gitignore always sits below the workspace .gitignore, which
-# alone decides below src/hdl (SR-001): the src/hdl rows run with
-# the workspace .gitignore only.
+# check_ip_tracking <label> <.gitignore> [<project path> [<root
+# .gitignore>]]: IP project .gitignore at <project path> (default
+# ip_projects/private/peripheral/t_ip, upload rules R1) of the one
+# repository, alone and below the workspace .gitignore (default the
+# shipped one). In the one repository the project .gitignore always
+# sits below the workspace .gitignore, which alone decides below
+# src/hdl (SR-001): the src/hdl rows run with the workspace
+# .gitignore only.
 check_ip_tracking() {
-    local label="$1" repo mode d=ip_projects/t_ip r=ip_projects/t_ip/src/hdl
+    local label="$1" repo mode d="${3:-ip_projects/private/peripheral/t_ip}" root_gi="${4:-$RTL_ROOT/.gitignore}" r
+    r="$d/src/hdl"
     for mode in alone root; do
         repo="$TMP/track_$RANDOM$RANDOM"
         mkdir -p "$repo/$d" && git init -q "$repo"
-        [[ "$mode" == root ]] && cp "$RTL_ROOT/.gitignore" "$repo/.gitignore"
+        [[ "$mode" == root ]] && cp "$root_gi" "$repo/.gitignore"
         cp "$2" "$repo/$d/.gitignore"
         if [[ "$mode" == root ]]; then
             expect_ignored "$label tracking ($mode): every file below src/hdl ignored" "$repo" yes \
@@ -332,6 +362,39 @@ check_ip_tracking() {
         $d/reports/lint/SUMMARY.md $d/reports/lint/notes.md
     expect_ignored "$label tracking (root): other report summaries and ip_projects/.gitkeep not ignored" \
         "$repo" no $d/reports/sim/SUMMARY.md $d/reports/STA/SUMMARY.md ip_projects/.gitkeep
+}
+
+# check_ip_all_ignored <label> <.gitignore> <project path>: below the
+# shipped workspace .gitignore every file of the project is ignored
+# (an imported IP that is not in the import list, upload rules R2).
+check_ip_all_ignored() {
+    local label="$1" repo d="$3" r="$3/src/hdl"
+    repo="$TMP/track_$RANDOM$RANDOM"
+    mkdir -p "$repo/$d" && git init -q "$repo"
+    cp "$RTL_ROOT/.gitignore" "$repo/.gitignore"
+    cp "$2" "$repo/$d/.gitignore"
+    expect_ignored "$label tracking (shipped root, not in the import list): every project file ignored (upload rules R2)" \
+        "$repo" yes $d/Makefile $d/.gitignore $d/README.md $d/TREE.md $d/vivado/config.tcl $d/src/tb/tb.sv \
+        $d/src/drivers/drv.c $d/docs/SPEC.md $d/package/config.tcl $d/reports/sim/SUMMARY.md $r/.gitkeep
+}
+
+# listed_gitignore <out> <import names> <release names>: the root
+# .gitignore that make git-upload-list writes for these lists (upload
+# rules I3), made in a scratch git copy of the workspace (Makefile,
+# .gitignore, common/).
+listed_gitignore() {
+    local d="$TMP/glw_$RANDOM$RANDOM" n
+    mkdir -p "$d"
+    cp "$RTL_ROOT/Makefile" "$RTL_ROOT/.gitignore" "$d/"
+    cp -R "$RTL_ROOT/common" "$d/"
+    git init -q "$d"
+    : >"$d/common/scripts/upload_imports.txt"
+    : >"$d/common/scripts/upload_releases.txt"
+    for n in $2; do echo "$n" >>"$d/common/scripts/upload_imports.txt"; done
+    for n in $3; do echo "$n" >>"$d/common/scripts/upload_releases.txt"; done
+    make -C "$d" --no-print-directory git-upload-list >"$TMP/glw_out.txt" 2>&1 ||
+        { cat "$TMP/glw_out.txt"; return 1; }
+    cp "$d/.gitignore" "$1"
 }
 
 # ignored_names <.gitignore>: plain-name patterns (no wildcard,
@@ -363,6 +426,11 @@ mkdir -p "$WS/ip_projects" "$WS/projects" "$WS/local"
 cp "$RTL_ROOT/Makefile" "$WS/"
 cp -R "$RTL_ROOT/common" "$RTL_ROOT/boards" "$WS/"
 mk_skeleton "$WS"
+
+# Upload rules I3: the root .gitignore with t_ip in the import list.
+GI_LISTED_T_IP="$TMP/gi_listed_t_ip"
+listed_gitignore "$GI_LISTED_T_IP" t_ip "" >"$OUT" 2>&1 ||
+    { cat "$OUT"; echo "[ERROR] fixture: make git-upload-list failed."; exit 1; }
 
 # Minimal machine configuration for make info.
 write_env "$WS"
@@ -422,6 +490,16 @@ EOF
     fi
     expect_eq "repository: paths tracked in the earlier layout src/hdl/{import,ai}/<name>/<lang>/ (count, A5)" \
         "0" "$pv_old"
+    # Upload rules A5: the repository holds no IP, only .gitkeep files
+    # below ip_projects/ and src/fw/ (a count, any letter case).
+    if [[ "$pv_rc" == 0 ]]; then
+        pv_ipf="$(tr '\0' '\n' <"$TMP/ls_c.bin" | LC_ALL=C grep -i -E '^(ip_projects|src/fw)/' |
+            LC_ALL=C grep -v -E '(^|/)\.gitkeep$' | grep -c .)"
+    else
+        pv_ipf="$pv_priv"
+    fi
+    expect_eq "repository: files other than .gitkeep tracked below ip_projects/ and src/fw/ (count, upload rules A5)" \
+        "0" "$pv_ipf"
 else
     echo "[NOT TESTED] Tracked skeleton of the repository: not a git work tree."
 fi
@@ -430,18 +508,26 @@ fi
 # IP Project
 # ============================================================
 
-IP="$WS/ip_projects/t_ip"
+IP="$WS/ip_projects/private/peripheral/t_ip"
 SRC0="$(src_files)"
 expect_ok "make ip creates project" mk ip NAME=t_ip CATEGORY=peripheral
 expect_eq "ip file list matches template" "$(expected_list ip_project "$WS")" "$(file_list "$IP")"
 check_layout "ip" ip "$IP"
 expect_grep "ip Makefile name" '^PROJECT_NAME := t_ip$' "$IP/Makefile"
-expect_grep "ip Makefile includes ip.mk two levels up" \
-    '^include \$\(dir \$\(abspath \$\(lastword \$\(MAKEFILE_LIST\)\)\)\)\.\./\.\./common/make/ip\.mk$' "$IP/Makefile"
+# Upload rules R1, I5 (changed-rows.md): the project sits four levels
+# below the workspace root.
+expect_grep "ip Makefile includes ip.mk four levels up" \
+    '^include \$\(dir \$\(abspath \$\(lastword \$\(MAKEFILE_LIST\)\)\)\)\.\./\.\./\.\./\.\./common/make/ip\.mk$' "$IP/Makefile"
 # A3: HDL_KIND (default private) and HDL_CATEGORY in the Makefile,
 # once each; the HDL_FILES example uses the same values.
 check_hdl_vars "ip (KIND default)" "$IP/Makefile" t_ip private peripheral
 check_ip_tracking "ip" "$IP/.gitignore"
+# Upload rules R2: an ai project is tracked under the same rules with
+# the shipped .gitignore; an imported one only when it is in the import
+# list, else every file of it is ignored.
+check_ip_tracking "ip (ai)" "$IP/.gitignore" ip_projects/ai/mem/t_ip
+check_ip_tracking "ip (import, listed)" "$IP/.gitignore" ip_projects/import/bus/t_ip "$GI_LISTED_T_IP"
+check_ip_all_ignored "ip (import)" "$IP/.gitignore" ip_projects/import/bus/t_ip
 expect_grep "ip default FPGA part" '^set FPGA_PART xc7z020clg484-1$' "$IP/vivado/config.tcl"
 expect_grep "ip default VLNV name" '^set IP_NAME    t_ip$' "$IP/package/config.tcl"
 expect_eq "ip no unresolved placeholders" "" "$(grep -rlE '@[A-Z][A-Z_]*@' "$IP")"
@@ -455,11 +541,11 @@ expect_eq "ip directory mode follows umask" \
 # src/fw/<ip>/ without a category level, holding common/ and
 # standalone/ with an empty .gitkeep each (C1, E1).
 expect_eq "ip workspace sources: exactly private/{v_src,vhd_src}/peripheral/<ip> and fw/<ip>/{common,standalone} (A2, C1, E1)" \
-    "$(lines ./fw/t_ip/common/.gitkeep ./fw/t_ip/standalone/.gitkeep \
+    "$(lines ./fw/private/peripheral/t_ip/common/.gitkeep ./fw/private/peripheral/t_ip/standalone/.gitkeep \
         ./hdl/private/v_src/peripheral/t_ip/include/.gitkeep \
         ./hdl/private/vhd_src/peripheral/t_ip/.gitkeep)" "$(src_added "$SRC0")"
 expect_eq "ip src/fw/<ip>: only common/.gitkeep and standalone/.gitkeep, no .gitkeep directly below, no pynq/ or linux/ (C1, E1)" \
-    "$FW_NEW" "$(fw_entries "$WS" t_ip)"
+    "$FW_NEW" "$(fw_entries "$WS" private/peripheral/t_ip)"
 expect_eq "ip workspace sources: directories below src/hdl are exactly the new layout (B1, A2)" \
     "$(lines ./ai ./import ./private ./private/v_src ./private/v_src/peripheral \
         ./private/v_src/peripheral/t_ip ./private/v_src/peripheral/t_ip/include ./private/vhd_src \
@@ -467,27 +553,31 @@ expect_eq "ip workspace sources: directories below src/hdl are exactly the new l
     "$(cd "$WS/src/hdl" && find . -mindepth 1 -type d | LC_ALL=C sort)"
 expect_eq "ip workspace sources: the .gitkeep files are empty" "" \
     "$(find "$WS/src" -name .gitkeep -size +0)"
+# Upload rules R1 (changed-rows.md): src/fw/peripheral is a place of
+# the new shape no more; the old flat places src/fw/<ip>/ and
+# ip_projects/<ip>/, and the kind directories of another kind, are
+# checked instead.
 expect_eq "ip workspace sources: no earlier-layout, import, ai, or app directory" "" \
     "$(ls -d "$WS/src/hdl/private/t_ip" "$WS/src/hdl/import/t_ip" "$WS/src/hdl/ai/t_ip" \
         "$WS/src/hdl/import/v_src" "$WS/src/hdl/ai/v_src" "$WS/src/app/t_ip" \
-        "$WS/src/fw/peripheral" 2>/dev/null)"
+        "$WS/src/fw/t_ip" "$WS/src/fw/peripheral" "$WS/src/fw/import" "$WS/src/fw/ai" \
+        "$WS/ip_projects/t_ip" "$WS/ip_projects/peripheral" "$WS/ip_projects/import" "$WS/ip_projects/ai" \
+        2>/dev/null)"
+expect_eq "ip project: the directories of ip_projects/ are exactly private/peripheral/t_ip/ (upload rules R1)" \
+    "$(lines ./private ./private/peripheral ./private/peripheral/t_ip)" \
+    "$(cd "$WS/ip_projects" && find . -mindepth 1 -maxdepth 3 -type d | LC_ALL=C sort)"
 
 expect_ok "make ip with PART" mk ip NAME=t_ip2 CATEGORY=bus PART=xc7a35tcpg236-1
+cp "$OUT" "$TMP/part_out.txt"
+# Upload rules I5 (changed-rows.md): the default kind now prints what
+# is uploaded; it still prints no "tracked and uploaded" sentence.
 expect_eq "default KIND (private): no notice about tracked and uploaded sources (D10)" "" \
-    "$(grep -i 'upload' "$OUT")"
+    "$(grep -iF 'tracked and uploaded' "$TMP/part_out.txt")"
+check_notice "default KIND (private)" "$TMP/part_out.txt" private bus t_ip2
 expect_grep "ip custom FPGA part" '^set FPGA_PART xc7a35tcpg236-1$' \
-    "$WS/ip_projects/t_ip2/vivado/config.tcl"
+    "$WS/ip_projects/private/bus/t_ip2/vivado/config.tcl"
 expect_file "ip with PART: workspace sources created" "$WS/src/hdl/private/vhd_src/bus/t_ip2/.gitkeep"
 
-# D10: notice_words <output>: "yes" for each of the words tracked,
-# upload, and KIND=private found in the output of make ip.
-notice_words() {
-    local w r=""
-    for w in tracked upload KIND=private; do
-        if grep -qiF -- "$w" "$1"; then r="$r yes"; else r="$r no($w)"; fi
-    done
-    printf '%s' "${r# }"
-}
 # B3, A2, A3: KIND chooses the kind directory, CATEGORY the
 # category directory; every kind (KIND=private given explicitly as
 # well) and every category of the list.
@@ -496,21 +586,23 @@ for kc in import:cpu ai:mem private:cpu import:peripheral ai:bus private:mem; do
     S0="$(src_files)"
     expect_ok "make ip KIND=$k CATEGORY=$c" mk ip NAME="$n" CATEGORY="$c" KIND="$k"
     cp "$OUT" "$TMP/kind_out.txt"
-    if [[ "$k" == private ]]; then
-        expect_eq "KIND=$k: no notice about tracked and uploaded sources (D10)" "" \
-            "$(grep -i 'upload' "$TMP/kind_out.txt")"
-    else
-        expect_eq "KIND=$k: notice that the sources are tracked and uploaded, KIND=private named (D10)" \
-            "yes yes yes" "$(notice_words "$TMP/kind_out.txt")"
-    fi
-    expect_eq "KIND=$k CATEGORY=$c: exactly $k/{v_src,vhd_src}/$c/<ip> and fw/<ip>/{common,standalone} created (A2, C1, E1)" \
-        "$(lines "./fw/$n/common/.gitkeep" "./fw/$n/standalone/.gitkeep" \
+    # Upload rules I5 (changed-rows.md): every kind prints what is
+    # uploaded (private: the HDL never, the project and the drivers;
+    # ai: everything; import: nothing until the import list names it);
+    # the "tracked and uploaded" sentence is gone.
+    check_notice "KIND=$k" "$TMP/kind_out.txt" "$k" "$c" "$n"
+    expect_grep "KIND=$k: src/fw/<kind>/<category>/<ip>/ reported as created (upload rules R1, I5)" \
+        "^\[INFO\] Source directory created: (.*/)?src/fw/$k/$c/$n/\$" "$TMP/kind_out.txt"
+    expect_eq "KIND=$k CATEGORY=$c: exactly $k/{v_src,vhd_src}/$c/<ip> and fw/$k/$c/<ip>/{common,standalone} created (A2, C1, E1, upload rules R1)" \
+        "$(lines "./fw/$k/$c/$n/common/.gitkeep" "./fw/$k/$c/$n/standalone/.gitkeep" \
             "./hdl/$k/v_src/$c/$n/include/.gitkeep" "./hdl/$k/vhd_src/$c/$n/.gitkeep")" "$(src_added "$S0")"
-    expect_eq "KIND=$k CATEGORY=$c: src/fw/<ip> holds only common/.gitkeep and standalone/.gitkeep (C1, E1)" \
-        "$FW_NEW" "$(fw_entries "$WS" "$n")"
+    expect_eq "KIND=$k CATEGORY=$c: src/fw/<kind>/<category>/<ip> holds only common/.gitkeep and standalone/.gitkeep (C1, E1)" \
+        "$FW_NEW" "$(fw_entries "$WS" "$k/$c/$n")"
     expect_eq "KIND=$k CATEGORY=$c: project file list matches template" \
-        "$(expected_list ip_project "$WS")" "$(file_list "$WS/ip_projects/$n")"
-    check_hdl_vars "KIND=$k CATEGORY=$c" "$WS/ip_projects/$n/Makefile" "$n" "$k" "$c"
+        "$(expected_list ip_project "$WS")" "$(file_list "$WS/ip_projects/$k/$c/$n")"
+    expect_eq "KIND=$k CATEGORY=$c: nothing at the old flat places ip_projects/<ip>/ and src/fw/<ip>/ (upload rules R1)" \
+        "" "$(ls -d "$WS/ip_projects/$n" "$WS/src/fw/$n" 2>/dev/null)"
+    check_hdl_vars "KIND=$k CATEGORY=$c" "$WS/ip_projects/$k/$c/$n/Makefile" "$n" "$k" "$c"
 done
 expect_eq "every kind and category: the .gitkeep files are empty" "" \
     "$(find "$WS/src" -name .gitkeep -size +0)"
@@ -525,9 +617,25 @@ expect_fail "existing project with another CATEGORY is not overwritten (B5)" "al
     mk ip NAME=t_import_cpu CATEGORY=bus KIND=import
 expect_eq "existing project unchanged" "$BEFORE" "$(tree_checksum "$IP")"
 expect_eq "existing project: workspace src unchanged" "$SRCB" "$(tree_checksum "$WS/src")"
+# Upload rules R1, I5: the name is unique across the kind and category
+# levels of ip_projects/: a project below any kind and category stops
+# make ip, which names it, and nothing is created.
+IPB="$(tree_checksum "$WS/ip_projects")"
+for kc in private:cpu ai:peripheral import:mem import:peripheral; do
+    k="${kc%%:*}"; c="${kc#*:}"
+    expect_fail "existing project private/peripheral/t_ip: make ip KIND=$k CATEGORY=$c refused, the project named (upload rules R1, I5)" \
+        "Project already exists: (.*/)?ip_projects/private/peripheral/t_ip/?\$" mk ip NAME=t_ip CATEGORY="$c" KIND="$k"
+done
+expect_fail "existing project ai/mem/t_ai_mem: make ip KIND=private CATEGORY=mem refused, the project named (upload rules R1, I5)" \
+    "Project already exists: (.*/)?ip_projects/ai/mem/t_ai_mem/?\$" mk ip NAME=t_ai_mem CATEGORY=mem
+expect_fail "existing project import/cpu/t_import_cpu: make ip KIND=ai CATEGORY=bus refused (upload rules R1, I5)" \
+    "Project already exists: (.*/)?ip_projects/import/cpu/t_import_cpu/?\$" mk ip NAME=t_import_cpu CATEGORY=bus KIND=ai
+expect_eq "uniqueness refusals: ip_projects/ unchanged (upload rules R1, I5)" "$IPB" "$(tree_checksum "$WS/ip_projects")"
+expect_eq "uniqueness refusals: workspace src unchanged (upload rules R1, I5)" "$SRCB" "$(tree_checksum "$WS/src")"
 
 # An existing project directory stops the command before any
-# workspace source directory is created.
+# workspace source directory is created. Upload rules I5: t_pre sits
+# at the old flat place ip_projects/<ip>/, which still stops make ip.
 mkdir -p "$WS/ip_projects/t_pre/docs"
 echo "keep" > "$WS/ip_projects/t_pre/docs/note.md"
 SRCB="$(tree_checksum "$WS/src")"
@@ -535,62 +643,78 @@ expect_fail "existing project directory stops make ip" "already exists" mk ip NA
 expect_fail "existing project directory stops make ip KIND=ai" "already exists" \
     mk ip NAME=t_pre CATEGORY=cpu KIND=ai
 expect_eq "stopped make ip creates no workspace source directory" "$SRCB" "$(tree_checksum "$WS/src")"
+expect_eq "old flat place: no project made at the new depth (upload rules I5)" "" \
+    "$(ls -d "$WS"/ip_projects/*/*/t_pre 2>/dev/null)"
+# Upload rules R1, I5: a directory (no Makefile) of the name at the new
+# depth, of another or the same kind and category, stops make ip too.
+mkdir -p "$WS/ip_projects/ai/mem/t_pre2/docs" "$WS/ip_projects/private/bus/t_pre3/docs"
+echo "keep" > "$WS/ip_projects/ai/mem/t_pre2/docs/note.md"
+echo "keep" > "$WS/ip_projects/private/bus/t_pre3/docs/note.md"
+IPB="$(tree_checksum "$WS/ip_projects")"
+expect_fail "existing directory ai/mem/t_pre2 stops make ip CATEGORY=bus (upload rules R1, I5)" \
+    "already exists" mk ip NAME=t_pre2 CATEGORY=bus
+expect_fail "existing directory private/bus/t_pre3 stops make ip CATEGORY=bus (upload rules I5)" \
+    "already exists" mk ip NAME=t_pre3 CATEGORY=bus
+expect_eq "existing directories at the new depth: ip_projects/ and src/ unchanged (upload rules R1, I5)" \
+    "$IPB:$SRCB" "$(tree_checksum "$WS/ip_projects"):$(tree_checksum "$WS/src")"
 
 # Existing source directories: each left untouched and reported (A2).
 VS="src/hdl/private/v_src/bus/t_src"
 HS="src/hdl/private/vhd_src/bus/t_src"
-mkdir -p "$WS/$VS/include" "$WS/$HS" "$WS/src/fw/t_src"
+mkdir -p "$WS/$VS/include" "$WS/$HS" "$WS/src/fw/private/bus/t_src"
 echo "dummy fixture text" > "$WS/$VS/x.sv"
 echo "dummy fixture text" > "$WS/$HS/y.vhd"
-echo "dummy fixture text" > "$WS/src/fw/t_src/drv.c"
+echo "dummy fixture text" > "$WS/src/fw/private/bus/t_src/drv.c"
 VSB="$(tree_checksum "$WS/$VS")"
 HSB="$(tree_checksum "$WS/$HS")"
-FWB="$(tree_checksum "$WS/src/fw/t_src")"
+FWB="$(tree_checksum "$WS/src/fw/private/bus/t_src")"
 expect_ok "make ip with existing source directories" mk ip NAME=t_src CATEGORY=bus
 cp "$OUT" "$TMP/src_exist.txt"
-expect_file "existing source directories: project created" "$WS/ip_projects/t_src/Makefile"
+expect_file "existing source directories: project created" "$WS/ip_projects/private/bus/t_src/Makefile"
 expect_eq "existing $VS untouched (A2)" "$VSB" "$(tree_checksum "$WS/$VS")"
 expect_eq "existing $HS untouched (A2)" "$HSB" "$(tree_checksum "$WS/$HS")"
-expect_eq "existing src/fw/<ip> untouched" "$FWB" "$(tree_checksum "$WS/src/fw/t_src")"
+expect_eq "existing src/fw/<ip> untouched" "$FWB" "$(tree_checksum "$WS/src/fw/private/bus/t_src")"
 # D1: today's message form, one line per directory.
 expect_grep "existing $VS reported (A2, D1)" \
     "^\[INFO\] Source directory exists, left untouched: (.*/)?$VS/\$" "$TMP/src_exist.txt"
 expect_grep "existing $HS reported (A2, D1)" \
     "^\[INFO\] Source directory exists, left untouched: (.*/)?$HS/\$" "$TMP/src_exist.txt"
 expect_grep "existing src/fw/<ip> reported (D1)" \
-    '^\[INFO\] Source directory exists, left untouched: (.*/)?src/fw/t_src/$' "$TMP/src_exist.txt"
+    '^\[INFO\] Source directory exists, left untouched: (.*/)?src/fw/private/bus/t_src/$' "$TMP/src_exist.txt"
 
 # Only src/fw/<ip> exists: both HDL source directories are created.
-mkdir -p "$WS/src/fw/t_part"
-echo "dummy fixture text" > "$WS/src/fw/t_part/drv.c"
-FWB="$(tree_checksum "$WS/src/fw/t_part")"
+mkdir -p "$WS/src/fw/private/cpu/t_part"
+echo "dummy fixture text" > "$WS/src/fw/private/cpu/t_part/drv.c"
+FWB="$(tree_checksum "$WS/src/fw/private/cpu/t_part")"
 SRC1="$(src_files)"
 expect_ok "make ip with only src/fw/<ip> existing" mk ip NAME=t_part CATEGORY=cpu
 expect_eq "missing private/{v_src,vhd_src}/cpu/<ip> created, src/fw/<ip> untouched (A2)" \
     "$(lines ./hdl/private/v_src/cpu/t_part/include/.gitkeep ./hdl/private/vhd_src/cpu/t_part/.gitkeep)" \
     "$(src_added "$SRC1")"
-expect_eq "src/fw/<ip> with content unchanged" "$FWB" "$(tree_checksum "$WS/src/fw/t_part")"
+expect_eq "src/fw/<ip> with content unchanged" "$FWB" "$(tree_checksum "$WS/src/fw/private/cpu/t_part")"
 expect_eq "src/fw/<ip> with content: no common/ or standalone/ added (C1, E1)" "no no" \
-    "$(is_dir "$WS/src/fw/t_part/common") $(is_dir "$WS/src/fw/t_part/standalone")"
+    "$(is_dir "$WS/src/fw/private/cpu/t_part/common") $(is_dir "$WS/src/fw/private/cpu/t_part/standalone")"
 
 # C1, E1: an existing src/fw/<ip>/ is left untouched as a whole and
 # reported, also when it is empty, holds only a .gitkeep (the earlier
 # layout), or holds only one platform directory.
 for fx in empty: old:.gitkeep plat:common/.gitkeep; do
     lb="${fx%%:*}"; f="${fx#*:}"; n="t_fwx_$lb"
-    mkdir -p "$WS/src/fw/$n"
-    if [[ -n "$f" ]]; then mkdir -p "$(dirname "$WS/src/fw/$n/$f")"; : > "$WS/src/fw/$n/$f"; fi
-    FWB="$(tree_checksum "$WS/src/fw/$n")"
+    mkdir -p "$WS/src/fw/private/bus/$n"
+    if [[ -n "$f" ]]; then
+        mkdir -p "$(dirname "$WS/src/fw/private/bus/$n/$f")"; : > "$WS/src/fw/private/bus/$n/$f"
+    fi
+    FWB="$(tree_checksum "$WS/src/fw/private/bus/$n")"
     SRC1="$(src_files)"
     expect_ok "make ip with an existing src/fw/<ip> ($lb)" mk ip NAME="$n" CATEGORY=bus
     cp "$OUT" "$TMP/fwx_out.txt"
     expect_eq "existing src/fw/<ip> ($lb) untouched as a whole (C1, E1)" "$FWB" \
-        "$(tree_checksum "$WS/src/fw/$n")"
+        "$(tree_checksum "$WS/src/fw/private/bus/$n")"
     expect_eq "existing src/fw/<ip> ($lb): only the HDL source directories created (C1, E1)" \
         "$(lines "./hdl/private/v_src/bus/$n/include/.gitkeep" "./hdl/private/vhd_src/bus/$n/.gitkeep")" \
         "$(src_added "$SRC1")"
     expect_grep "existing src/fw/<ip> ($lb) reported (C1, E1, D1)" \
-        "^\[INFO\] Source directory exists, left untouched: (.*/)?src/fw/$n/\$" "$TMP/fwx_out.txt"
+        "^\[INFO\] Source directory exists, left untouched: (.*/)?src/fw/private/bus/$n/\$" "$TMP/fwx_out.txt"
 done
 
 # Existing v_src/<category>/<ip>/ without include/: left untouched as
@@ -610,7 +734,7 @@ expect_grep "partial v_src/<category>/<ip> reported as existing (D1)" \
     '^\[INFO\] Source directory exists, left untouched: (.*/)?src/hdl/private/v_src/mem/t_half/$' \
     "$TMP/half_out.txt"
 expect_eq "partial v_src/<category>/<ip>: vhd_src/<category>/<ip> and src/fw/<ip>/{common,standalone} created (A2, C1, E1)" \
-    "$(lines ./fw/t_half/common/.gitkeep ./fw/t_half/standalone/.gitkeep \
+    "$(lines ./fw/private/mem/t_half/common/.gitkeep ./fw/private/mem/t_half/standalone/.gitkeep \
         ./hdl/private/vhd_src/mem/t_half/.gitkeep)" "$(src_added "$SRC1")"
 
 # A directory of the same IP name in another kind or category is not
@@ -625,7 +749,7 @@ expect_ok "make ip with the IP name present in another kind and category" mk ip 
 expect_eq "other kind and category of the same name untouched (A2)" "$OKB" \
     "$(tree_checksum "$WS/src/hdl/ai/v_src/bus/t_kx"; tree_checksum "$WS/src/hdl/private/v_src/cpu/t_kx")"
 expect_eq "the chosen kind and category created (A2, C1, E1)" \
-    "$(lines ./fw/t_kx/common/.gitkeep ./fw/t_kx/standalone/.gitkeep \
+    "$(lines ./fw/private/bus/t_kx/common/.gitkeep ./fw/private/bus/t_kx/standalone/.gitkeep \
         ./hdl/private/v_src/bus/t_kx/include/.gitkeep ./hdl/private/vhd_src/bus/t_kx/.gitkeep)" \
     "$(src_added "$SRC1")"
 
@@ -638,8 +762,7 @@ expect_fail "IP name COMMON rejected" "[Rr]eserved" mk ip NAME=COMMON CATEGORY=m
 expect_fail "IP name common rejected with KIND=ai (A7)" "[Rr]eserved" mk ip NAME=common CATEGORY=peripheral KIND=ai
 expect_fail "IP name cOmmon rejected with KIND=import (A7)" "[Rr]eserved" mk ip NAME=cOmmon CATEGORY=cpu KIND=import
 expect_eq "reserved IP names: no project created" "" \
-    "$(ls -d "$WS/ip_projects/common" "$WS/ip_projects/Common" "$WS/ip_projects/COMMON" \
-        "$WS/ip_projects/cOmmon" 2>/dev/null)"
+    "$(find "$WS/ip_projects" -iname common)"
 expect_eq "reserved IP names: ip_projects/ unchanged" "$IPB" "$(tree_checksum "$WS/ip_projects")"
 expect_eq "reserved IP names: workspace src unchanged" "$SRCB" "$(tree_checksum "$WS/src")"
 expect_ok "IP name with common as a prefix accepted" mk ip NAME=common_ip CATEGORY=cpu
@@ -658,7 +781,7 @@ expect_fail "IP name rtl_common rejected with KIND=ai (A7)" "Reserved IP name: '
 expect_eq "reserved IP name rtl_common: ip_projects/ unchanged" "$IPB" "$(tree_checksum "$WS/ip_projects")"
 expect_eq "reserved IP name rtl_common: workspace src unchanged" "$SRCB" "$(tree_checksum "$WS/src")"
 expect_ok "IP name with rtl_common as a prefix accepted" mk ip NAME=rtl_common_x CATEGORY=bus
-expect_file "IP name rtl_common_x: project created" "$WS/ip_projects/rtl_common_x/Makefile"
+expect_file "IP name rtl_common_x: project created" "$WS/ip_projects/private/bus/rtl_common_x/Makefile"
 
 SRCB="$(tree_checksum "$WS/src")"
 expect_fail "invalid name rejected" "Invalid project name" mk ip NAME=1bad CATEGORY=cpu
@@ -666,7 +789,8 @@ expect_fail "empty name rejected" "Invalid project name" mk ip CATEGORY=cpu
 expect_fail "name with a path rejected" "Invalid project name" mk ip NAME=../t_up CATEGORY=cpu
 expect_fail "invalid part rejected" "Invalid FPGA part" mk ip NAME=t_badpart CATEGORY=cpu PART='Bad Part'
 expect_eq "rejected projects not created" "" \
-    "$(ls -d "$WS/ip_projects/1bad" "$WS/ip_projects/t_badpart" "$WS/t_up" 2>/dev/null)"
+    "$(ls -d "$WS"/ip_projects/*/*/1bad "$WS"/ip_projects/*/*/t_badpart "$WS/t_up" "$WS"/ip_projects/*/t_up \
+        "$WS/ip_projects/t_up" 2>/dev/null)"
 expect_eq "rejected projects: workspace src unchanged" "$SRCB" "$(tree_checksum "$WS/src")"
 
 # ============================================================
@@ -697,8 +821,8 @@ else
     report ok "CATEGORY=dsp KIND=enc refused"
 fi
 expect_eq "CATEGORY and KIND refusals: no project created" "" \
-    "$(ls -d "$WS/ip_projects/t_nocat" "$WS/ip_projects/t_badcat" "$WS/ip_projects/t_badkind" \
-        "$WS/ip_projects/t_badboth" 2>/dev/null)"
+    "$(ls -d "$WS"/ip_projects/*/*/t_nocat "$WS"/ip_projects/*/*/t_badcat "$WS"/ip_projects/*/*/t_badkind \
+        "$WS"/ip_projects/*/*/t_badboth 2>/dev/null)"
 expect_eq "CATEGORY and KIND refusals: ip_projects/ unchanged" "$IPB" "$(tree_checksum "$WS/ip_projects")"
 expect_eq "CATEGORY and KIND refusals: workspace src unchanged (no directory, no parent)" "$SRCB" \
     "$(tree_checksum "$WS/src")"
@@ -708,10 +832,10 @@ expect_ok "CATEGORY and KIND refusals: no temporary stage directories left" no_s
 # empty equals CATEGORY missing (refused above, also with KIND).
 expect_cat_refused "CATEGORY empty with KIND=ai (D2)" mk ip NAME=t_nocat CATEGORY= KIND=ai
 expect_cat_refused "CATEGORY empty with KIND empty (D2)" mk ip NAME=t_nocat CATEGORY= KIND=
-expect_eq "CATEGORY empty: no project created (D2)" "" "$(ls -d "$WS/ip_projects/t_nocat" 2>/dev/null)"
+expect_eq "CATEGORY empty: no project created (D2)" "" "$(ls -d "$WS"/ip_projects/*/*/t_nocat 2>/dev/null)"
 expect_ok "KIND empty equals KIND omitted: make ip NAME=t_kempty CATEGORY=cpu KIND= (D2)" \
     mk ip NAME=t_kempty CATEGORY=cpu KIND=
-check_hdl_vars "KIND empty (D2)" "$WS/ip_projects/t_kempty/Makefile" t_kempty private cpu
+check_hdl_vars "KIND empty (D2)" "$WS/ip_projects/private/cpu/t_kempty/Makefile" t_kempty private cpu
 expect_eq "KIND empty: private v_src/cpu/<ip>/include and vhd_src/cpu/<ip> created (D2)" "yes yes" \
     "$(is_dir "$WS/src/hdl/private/v_src/cpu/t_kempty/include") $(is_dir "$WS/src/hdl/private/vhd_src/cpu/t_kempty")"
 expect_eq "KIND empty: nothing below import/ or ai/ for the IP (D2)" "" \
@@ -743,7 +867,7 @@ env_refused() {
     expect_fail "$name: refused, message says $var comes from the environment (D10)" \
         "($var) comes from the environment" \
         env "${MK_ENV_UNSET[@]}" "${ev[@]}" make -C "$WS" --no-print-directory ip NAME="$n" "$@"
-    expect_eq "$name: no project created (D10)" "" "$(ls -d "$WS/ip_projects/$n" 2>/dev/null)"
+    expect_eq "$name: no project created (D10)" "" "$(ls -d "$WS"/ip_projects/*/*/"$n" 2>/dev/null)"
     expect_eq "$name: ip_projects/ unchanged (D10)" "$ipb" "$(tree_checksum "$WS/ip_projects")"
     expect_eq "$name: src/ unchanged, nothing below src/hdl/ai (D10)" "$srcb:" \
         "$(tree_checksum "$WS/src"):$(ls -d "$WS"/src/hdl/ai/*/*/"$n" 2>/dev/null)"
@@ -776,7 +900,7 @@ expect_ok "KIND=ai on the command line wins over KIND=import in the environment 
     env KIND=import make -C "$WS" --no-print-directory ip NAME=t_cl_win CATEGORY=cpu KIND=ai
 expect_eq "command line wins: ai/v_src/cpu/<ip> created, nothing below import (D10)" "yes:" \
     "$(is_dir "$WS/src/hdl/ai/v_src/cpu/t_cl_win/include"):$(ls -d "$WS"/src/hdl/import/*/*/t_cl_win 2>/dev/null)"
-check_hdl_vars "command line wins (D10)" "$WS/ip_projects/t_cl_win/Makefile" t_cl_win ai cpu
+check_hdl_vars "command line wins (D10)" "$WS/ip_projects/ai/cpu/t_cl_win/Makefile" t_cl_win ai cpu
 # make ip called from another make: the values on the command line of
 # the calling make (passed through MAKEFLAGS), and on the command line
 # of the recipe.
@@ -796,11 +920,12 @@ expect_eq "make ip from another make (recipe command line): import/{v_src,vhd_sr
     "yes yes" "$(is_dir "$WS/src/hdl/import/v_src/mem/t_sub_a/include") $(is_dir "$WS/src/hdl/import/vhd_src/mem/t_sub_a")"
 # D13 (documented limit): values in a MAKEFLAGS taken from the
 # environment count as the command line; make ip accepts them and still
-# prints the tracked-kind notice for KIND=ai.
+# prints the notice of KIND=ai. Upload rules I5 (changed-rows.md): the
+# notice of KIND=ai is the one of requirements v2.
 expect_ok "D13 limit: KIND=ai CATEGORY=cpu in an environment MAKEFLAGS accepted as the command line" \
     env MAKEFLAGS="KIND=ai CATEGORY=cpu" make -C "$WS" --no-print-directory ip NAME=t_env_mf
-expect_eq "D13 limit: MAKEFLAGS KIND=ai prints the notice that the sources are tracked and uploaded (D10, D13)" \
-    "yes yes yes:yes" "$(notice_words "$OUT"):$(is_dir "$WS/src/hdl/ai/v_src/cpu/t_env_mf/include")"
+expect_eq "D13 limit: MAKEFLAGS KIND=ai prints the notice of KIND=ai (D10, D13, upload rules I5)" \
+    "1:yes" "$(grep -cxF -- "$(notice_line ai cpu t_env_mf)" "$OUT"):$(is_dir "$WS/src/hdl/ai/v_src/cpu/t_env_mf/include")"
 
 # ============================================================
 # System Project
@@ -909,7 +1034,7 @@ expect_fail "unresolved placeholder rejected (KIND=ai)" "Unresolved template pla
 expect_fail "unresolved placeholder rejected (KIND=import, new category directory)" \
     "Unresolved template placeholders" mk ip NAME=t_bad CATEGORY=bus KIND=import
 rm -f "$WS/common/templates/ip_project/bad.txt"
-expect_eq "failed project not created" "" "$(ls -d "$WS/ip_projects/t_bad" 2>/dev/null)"
+expect_eq "failed project not created" "" "$(ls -d "$WS"/ip_projects/*/*/t_bad "$WS/ip_projects/t_bad" 2>/dev/null)"
 expect_eq "failed make ip: workspace src unchanged" "$SRCB" "$(tree_checksum "$WS/src")"
 expect_ok "no temporary stage directories left" no_stage_left
 
@@ -958,11 +1083,16 @@ expect_eq "no ip_projects/: failed runs leave the workspace src unchanged" "$SRC
     "$(tree_checksum "$WSN/src")"
 expect_eq "no ip_projects/: failed runs leave no src/hdl/private/ and no language directory (B3)" "" \
     "$(ls -d "$WSN/src/hdl/private" "$WSN/src/hdl/ai/v_src" "$WSN/src/hdl/ai/vhd_src" \
-        "$WSN/src/fw/t_m5" 2>/dev/null)"
+        "$WSN/src/fw/t_m5" "$WSN/src/fw/private" "$WSN/src/fw/ai" 2>/dev/null)"
 expect_ok "no ip_projects/: make ip" mk_in "$WSN" ip NAME=t_m5 CATEGORY=cpu
-expect_eq "no ip_projects/: created with the project only" "t_m5" "$(ls -A "$WSN/ip_projects")"
+# Upload rules R1 (changed-rows.md): the project sits below its kind
+# and category directories.
+expect_eq "no ip_projects/: created with the project only" "private" "$(ls -A "$WSN/ip_projects")"
+expect_eq "no ip_projects/: the project below private/cpu/ (upload rules R1)" \
+    "$(lines ./private ./private/cpu ./private/cpu/t_m5)" \
+    "$(cd "$WSN/ip_projects" && find . -mindepth 1 -maxdepth 3 -type d | LC_ALL=C sort)"
 expect_eq "no ip_projects/: project file list matches template" \
-    "$(expected_list ip_project "$WSN")" "$(file_list "$WSN/ip_projects/t_m5")"
+    "$(expected_list ip_project "$WSN")" "$(file_list "$WSN/ip_projects/private/cpu/t_m5")"
 
 WSK="$TMP/ws_keep"
 m5_ws "$WSK" yes
@@ -991,33 +1121,59 @@ expect_eq "make ip without src/hdl/private/: git status lists nothing below src/
     "$(git -C "$WSK" status --short --untracked-files=all | grep -F 'src/hdl/private')"
 expect_ignored "make ip KIND=private: its .gitkeep files are ignored (A5)" "$WSK" yes \
     src/hdl/private/v_src/cpu/t_m5/include/.gitkeep src/hdl/private/vhd_src/cpu/t_m5/.gitkeep
-expect_eq "only .gitkeep: .gitkeep kept, project added" "$(lines .gitkeep t_m5)" \
+# Upload rules R1 (changed-rows.md): the project is added below its
+# kind and category directories.
+expect_eq "only .gitkeep: .gitkeep kept, project added" "$(lines .gitkeep private)" \
     "$(ls -A "$WSK/ip_projects" | LC_ALL=C sort)"
+expect_eq "only .gitkeep: the project below private/cpu/ (upload rules R1)" \
+    "$(lines ./private ./private/cpu ./private/cpu/t_m5)" \
+    "$(cd "$WSK/ip_projects" && find . -mindepth 1 -maxdepth 3 -type d | LC_ALL=C sort)"
 expect_eq "only .gitkeep: .gitkeep still empty" "0" "$(wc -c <"$WSK/ip_projects/.gitkeep" | tr -d ' ')"
 dry_adds "$WSK" >"$TMP/m5_add1.txt"
 LC_ALL=C comm -13 "$TMP/m5_add0.txt" "$TMP/m5_add1.txt" >"$TMP/m5_new.txt"
 # git does not enter src/hdl/private/ (R1; SR-001 for <ip>/): only
 # the src/fw/<ip> skeleton is tracked, its two .gitkeep files (C1, E1).
 expect_eq "git add -A (dry run): IP workspace sources tracked as skeleton only, src/fw/<ip>/{common,standalone} (C1, E1)" \
-    "$(lines src/fw/t_m5/common/.gitkeep src/fw/t_m5/standalone/.gitkeep)" \
+    "$(lines src/fw/private/cpu/t_m5/common/.gitkeep src/fw/private/cpu/t_m5/standalone/.gitkeep)" \
     "$(grep -v '^ip_projects/' "$TMP/m5_new.txt")"
 # The IP project rows compare with the clean copy below.
 
 # A5: make ip KIND=ai and KIND=import create .gitkeep files that git
 # tracks (git add -A, dry run; check-ignore); git-commit accepts them
-# (test_git_workflow.sh).
+# (test_git_workflow.sh). Upload rules R2 (changed-rows.md): an
+# imported IP adds nothing until its name is in the import list; then
+# its three trees are added.
 for kc in ai:mem import:bus; do
     k="${kc%%:*}"; c="${kc#*:}"; n="t_g${k}"
     dry_adds "$WSK" >"$TMP/m5_k0.txt"
     expect_ok "only .gitkeep: make ip KIND=$k CATEGORY=$c" mk_in "$WSK" ip NAME="$n" CATEGORY="$c" KIND="$k"
     dry_adds "$WSK" >"$TMP/m5_k1.txt"
-    expect_eq "git add -A (dry run): make ip KIND=$k adds its two .gitkeep files and those of src/fw/<ip> (A5, C1, E1)" \
-        "$(lines "src/fw/$n/common/.gitkeep" "src/fw/$n/standalone/.gitkeep" \
+    if [[ "$k" == import ]]; then
+        expect_eq "git add -A (dry run): make ip KIND=$k of a name not in the import list adds nothing (upload rules R2, MI-05)" \
+            "" "$(LC_ALL=C comm -13 "$TMP/m5_k0.txt" "$TMP/m5_k1.txt")"
+        expect_ignored "make ip KIND=$k, not in the import list: its .gitkeep files and project ignored (upload rules R2)" \
+            "$WSK" yes "src/hdl/$k/v_src/$c/$n/include/.gitkeep" "src/hdl/$k/vhd_src/$c/$n/.gitkeep" \
+            "src/fw/$k/$c/$n/common/.gitkeep" "ip_projects/$k/$c/$n/Makefile"
+        printf '%s\n' "$n" >"$WSK/common/scripts/upload_imports.txt"
+        expect_ok "fixture: $n in the import list (make git-upload-list)" mk_in "$WSK" git-upload-list
+        dry_adds "$WSK" >"$TMP/m5_k1.txt"
+        LC_ALL=C comm -13 "$TMP/m5_k0.txt" "$TMP/m5_k1.txt" |
+            grep -vxF -e .gitignore -e common/scripts/upload_imports.txt >"$TMP/m5_kn.txt"
+    else
+        LC_ALL=C comm -13 "$TMP/m5_k0.txt" "$TMP/m5_k1.txt" >"$TMP/m5_kn.txt"
+    fi
+    expect_eq "git add -A (dry run): make ip KIND=$k adds its two .gitkeep files and those of src/fw/$k/$c/<ip> (A5, C1, E1, upload rules R1, R2)" \
+        "$(lines "src/fw/$k/$c/$n/common/.gitkeep" "src/fw/$k/$c/$n/standalone/.gitkeep" \
             "src/hdl/$k/v_src/$c/$n/include/.gitkeep" "src/hdl/$k/vhd_src/$c/$n/.gitkeep")" \
-        "$(LC_ALL=C comm -13 "$TMP/m5_k0.txt" "$TMP/m5_k1.txt" | grep -v '^ip_projects/')"
+        "$(grep -v '^ip_projects/' "$TMP/m5_kn.txt")"
+    expect_eq "git add -A (dry run): make ip KIND=$k adds its project, the same files as for KIND=private (upload rules R2)" \
+        "$(grep '^ip_projects/' "$TMP/m5_new.txt" | sed "s|^ip_projects/private/cpu/t_m5/|ip_projects/$k/$c/$n/|")" \
+        "$(grep '^ip_projects/' "$TMP/m5_kn.txt")"
     expect_ignored "make ip KIND=$k: its .gitkeep files are not ignored (A5)" "$WSK" no \
         "src/hdl/$k/v_src/$c/$n/include/.gitkeep" "src/hdl/$k/vhd_src/$c/$n/.gitkeep"
 done
+: >"$WSK/common/scripts/upload_imports.txt"
+expect_ok "fixture: the import list emptied again (make git-upload-list)" mk_in "$WSK" git-upload-list
 
 # A failure after the project is installed leaves nothing behind
 # (CR-003): a regular file where the workspace source directory
@@ -1063,7 +1219,7 @@ fail_clean "src/app a regular file (make project)" "$TMP/ws_appfile" src/app \
 # another file stays (with its parents), with a warning; the other
 # directories it made are removed. A mkdir shim lets the first
 # source directory of the second kind (the HDL directories
-# src/hdl/private/{v_src,vhd_src}/cpu/<ip>, or src/fw/<ip> with its
+# src/hdl/private/{v_src,vhd_src}/cpu/<ip>, or src/fw/private/cpu/<ip> with its
 # platform directories) fail, after dropping a file into the
 # directory last made of the first kind (as a concurrent run would).
 # The shim records every directory argument of a call: a guard in
@@ -1079,7 +1235,7 @@ for a in "\$@"; do last="\$a"; done
 case "\$last" in
     *src/hdl/private/v_src/cpu/t_sr|*src/hdl/private/v_src/cpu/t_sr/*) kind=hdl ;;
     *src/hdl/private/vhd_src/cpu/t_sr|*src/hdl/private/vhd_src/cpu/t_sr/*) kind=hdl ;;
-    *src/fw/t_sr|*src/fw/t_sr/*) kind=fw ;;
+    *src/fw/private/cpu/t_sr|*src/fw/private/cpu/t_sr/*) kind=fw ;;
     *) exec "$REAL_MKDIR" "\$@" ;;
 esac
 first="\$(sed -n 1p "$TMP/sr10_state" 2>/dev/null)"
@@ -1155,7 +1311,7 @@ fw_fail() {
 #!/bin/sh
 for a in "\$@"; do
     case "\$a" in
-        *src/fw/$n/$sub|*src/fw/$n/$sub/*)
+        *src/fw/private/cpu/$n/$sub|*src/fw/private/cpu/$n/$sub/*)
             echo "\$a" >>"$TMP/fw_hit_$sub"
             echo "mkdir shim: failing on \$a" >&2
             exit 1 ;;
@@ -1171,8 +1327,9 @@ EOF
     expect_eq "$label: make ip fails (C1, E1)" "failed" "$([[ "$rc" != 0 ]] && echo failed || echo "exit 0")"
     expect_ok "fixture: the shim refused src/fw/<ip>/$sub" test -s "$TMP/fw_hit_$sub"
     expect_grep "$label: message names src/fw/<ip>/ (C1, E1)" \
-        "Cannot create source directory: (.*/)?src/fw/$n/\$" "$TMP/fw_fail_$sub.txt"
-    expect_eq "$label: nothing of src/fw/<ip>/ left (C1, E1)" "" "$(ls -d "$d/src/fw/$n" 2>/dev/null)"
+        "Cannot create source directory: (.*/)?src/fw/private/cpu/$n/\$" "$TMP/fw_fail_$sub.txt"
+    expect_eq "$label: nothing of src/fw/<ip>/ left (C1, E1)" "" \
+        "$(ls -d "$d/src/fw/private/cpu/$n" "$d/src/fw/$n" 2>/dev/null)"
     expect_eq "$label: src/ unchanged (C1, E1)" "$sb" "$(tree_checksum "$d/src")"
     expect_eq "$label: ip_projects/ and projects/ unchanged (C1, E1)" "$pb" \
         "$(tree_checksum "$d/ip_projects"; tree_checksum "$d/projects")"
@@ -1268,13 +1425,13 @@ mk_skeleton "$WSC"
 write_env "$WSC"
 expect_ok "clean copy: make ip" make -C "$WSC" --no-print-directory ip NAME=t_ip CATEGORY=peripheral
 expect_eq "clean copy: ip file list matches its template" \
-    "$(expected_list ip_project "$WSC")" "$(file_list "$WSC/ip_projects/t_ip")"
+    "$(expected_list ip_project "$WSC")" "$(file_list "$WSC/ip_projects/private/peripheral/t_ip")"
 
 # The IP project made in the full copy (ignored template files
 # present): git add -A adds exactly the files of the clean template.
 if [[ "$CLEAN_COPY" == yes ]]; then
     expect_eq "git add -A (dry run): generated IP project tracked as the clean template" \
-        "$(expected_list ip_project "$WSC" | sed 's|^\./|ip_projects/t_m5/|')" \
+        "$(expected_list ip_project "$WSC" | sed 's|^\./|ip_projects/private/cpu/t_m5/|')" \
         "$(grep '^ip_projects/' "$TMP/m5_new.txt")"
 else
     echo "[NOT TESTED] git add -A of the generated IP project: no clean copy (not a git work tree)."
@@ -1286,11 +1443,11 @@ expect_eq "clean copy: project file list matches its template" \
 # The generated TREE.md is the same with and without ignored
 # template files, and names no ignored file.
 expect_eq "ip TREE.md the same with and without ignored template files" \
-    "$(cat "$WS/ip_projects/t_ip/TREE.md")" "$(cat "$WSC/ip_projects/t_ip/TREE.md")"
+    "$(cat "$WS/ip_projects/private/peripheral/t_ip/TREE.md")" "$(cat "$WSC/ip_projects/private/peripheral/t_ip/TREE.md")"
 expect_eq "project TREE.md the same with and without ignored template files" \
     "$(cat "$WS/projects/t_sys/TREE.md")" "$(cat "$WSC/projects/t_sys/TREE.md")"
 named=""
-for pair in "ip_project:ip_projects/t_ip" "project:projects/t_sys"; do
+for pair in "ip_project:ip_projects/private/peripheral/t_ip" "project:projects/t_sys"; do
     while IFS= read -r n; do
         [[ -n "$n" ]] || continue
         grep -qF -- "$n" "$WS/${pair#*:}/TREE.md" && named="$named ${pair#*:}:$n"
@@ -1332,6 +1489,10 @@ for f in src/hdl/private/x/v_src/x.sv src/hdl/private/x/v_src/include/x.svh \
     src/hdl/import/o.sv src/hdl/ai/o.v \
     ip_projects/rtl_common/hdl/y.sv ip_projects/old_ip/src/hdl/z.sv \
     ip_projects/old_ip/vivado/build/2023_1/xc7z020clg484-1/old_ip.xpr \
+    ip_projects/private/cpu/old_ip/src/hdl/z.sv \
+    ip_projects/private/cpu/old_ip/vivado/build/2023_1/xc7z020clg484-1/old_ip.xpr \
+    ip_projects/import/bus/u_ip/docs/SPEC.md src/fw/import/bus/u_ip/common/u_ip_regs.h \
+    src/hdl/import/v_src/bus/u_ip/u.v src/fw/old_fw/common/x.h ip_projects/private/README.md \
     projects/t_gone/vivado/build/2023_1/zedboard/t_gone.xpr local/logs/vivado/v.log \
     common/templates/ip_project/vivado/build/old/x.txt common/templates/project/vivado/build/old/x.txt \
     common/templates/ip_project/reports/lint/lint.log; do
@@ -1349,8 +1510,18 @@ expect_ok "make tree in the clean clone" mk_in "$WTC" tree
 expect_eq "make tree: TREE.md equals the clean clone (CR-008)" \
     "$(cat "$WTC/TREE.md")" "$(cat "$WST/TREE.md")"
 expect_eq "make tree: no ignored-only directory named" "" \
-    "$(grep -E '── (empty_dir|old_ip|old|rtl_common|t_gone|x|o\.sv|o\.v)$' "$WST/TREE.md")"
-expect_eq "make tree: src/hdl/private/ not named (R1)" "" "$(grep -E '── private$' "$WST/TREE.md")"
+    "$(grep -E '── (empty_dir|old_ip|old|rtl_common|t_gone|x|o\.sv|o\.v|u_ip|old_fw)$' "$WST/TREE.md")"
+# Upload rules R1 (changed-rows.md): ip_projects/private/ and
+# src/fw/private/ are tracked kind directories now; only the src/hdl/
+# subtree of TREE.md must not name private/. tree_hdl <TREE.md>: the
+# lines below the entry hdl of the top-level entry src.
+tree_hdl() {
+    awk '/^(├|└)── src$/ { s = 1; next } /^(├|└)── / { s = 0 }
+        s && /^(    |│   )(├|└)── hdl$/ { f = 1; next } s && /^(    |│   )(├|└)── / { f = 0 }
+        s && f' "$1"
+}
+expect_ok "fixture: TREE.md has the entry src/hdl" test -n "$(tree_hdl "$WST/TREE.md")"
+expect_eq "make tree: src/hdl/private/ not named (R1)" "" "$(tree_hdl "$WST/TREE.md" | grep -E '── private$')"
 
 expect_ok "make ip with ignored template directories present" mk_in "$WST" ip NAME=t_tr CATEGORY=cpu
 expect_ok "make ip in the clean clone" mk_in "$WTC" ip NAME=t_tr CATEGORY=cpu
@@ -1364,9 +1535,26 @@ expect_eq "clean clone: git status after make ip lists nothing below src/hdl/pri
     "$(tg -C "$WTC" status --short --untracked-files=all | grep -F 'src/hdl/private')"
 expect_ok "clean clone: make tree after make ip (R3)" mk_in "$WTC" tree
 expect_eq "clean clone: TREE.md after make ip does not name src/hdl/private/ (R1)" "" \
-    "$(grep -E '── private$' "$WTC/TREE.md")"
+    "$(tree_hdl "$WTC/TREE.md" | grep -E '── private$')"
 expect_eq "generated ip TREE.md equals the clean clone (CR-008)" \
-    "$(cat "$WTC/ip_projects/t_tr/TREE.md")" "$(cat "$WST/ip_projects/t_tr/TREE.md")"
+    "$(cat "$WTC/ip_projects/private/cpu/t_tr/TREE.md")" "$(cat "$WST/ip_projects/private/cpu/t_tr/TREE.md")"
+# Upload rules I5, MI-08: the TREE.md of an imported IP that is not in
+# the import list (its project ignored as a whole) lists the files of
+# the project as for a private IP, in the checkout and in the clean
+# clone.
+expect_ok "make ip KIND=import (not in the import list) with ignored template directories present" \
+    mk_in "$WST" ip NAME=t_tim CATEGORY=bus KIND=import
+expect_ok "make ip KIND=import (not in the import list) in the clean clone" \
+    mk_in "$WTC" ip NAME=t_tim CATEGORY=bus KIND=import
+expect_ok "fixture: the project of the imported IP is ignored" \
+    tg -C "$WTC" check-ignore -q ip_projects/import/bus/t_tim/Makefile
+expect_eq "TREE.md of an imported IP not in the import list lists the project files like a private IP (upload rules I5)" \
+    "$(sed 's/t_tr/t_tim/g' "$WTC/ip_projects/private/cpu/t_tr/TREE.md")" \
+    "$(cat "$WTC/ip_projects/import/bus/t_tim/TREE.md")"
+expect_eq "TREE.md of the imported IP: the same with and without ignored template files (CR-008, upload rules I5)" \
+    "$(cat "$WTC/ip_projects/import/bus/t_tim/TREE.md")" "$(cat "$WST/ip_projects/import/bus/t_tim/TREE.md")"
+expect_ok "fixture: the TREE.md of the imported IP names its Makefile" \
+    grep -qE '── Makefile$' "$WTC/ip_projects/import/bus/t_tim/TREE.md"
 expect_ok "make project with ignored template directories present" \
     mk_in "$WST" project NAME=t_trs BOARD=zedboard
 expect_ok "make project in the clean clone" mk_in "$WTC" project NAME=t_trs BOARD=zedboard
@@ -1444,7 +1632,10 @@ WSI="$TMP/ws_ign"
 m5_ws "$WSI" yes
 mkdir -p "$WSI/projects"
 tg -C "$WSI" init -q
-for p in ip_projects/obj_dir projects/verilator_out ip_projects/verilator_out projects/obj_dir; do
+# Upload rules R1 (changed-rows.md): the IP project places of the new
+# shape.
+for p in ip_projects/private/cpu/obj_dir projects/verilator_out ip_projects/private/cpu/verilator_out \
+    ip_projects/ai/bus/obj_dir ip_projects/import/mem/verilator_out projects/obj_dir; do
     expect_ok "fixture: the workspace .gitignore ignores $p/Makefile" \
         tg -C "$WSI" check-ignore -q --no-index "$p/Makefile"
 done
@@ -1460,10 +1651,235 @@ expect_eq "ignored project names: ip_projects/ and projects/ unchanged" "$IGB" \
     "$(tree_checksum "$WSI/ip_projects"; tree_checksum "$WSI/projects")"
 expect_eq "ignored project names: workspace src unchanged" "$SRCB" "$(tree_checksum "$WSI/src")"
 expect_ok "ordinary IP name accepted in the git workspace" mk_in "$WSI" ip NAME=t_ok CATEGORY=cpu
-expect_file "ordinary IP name: project created" "$WSI/ip_projects/t_ok/Makefile"
+expect_file "ordinary IP name: project created" "$WSI/ip_projects/private/cpu/t_ok/Makefile"
 expect_ok "ordinary project name accepted in the git workspace" \
     mk_in "$WSI" project NAME=t_oks BOARD=zedboard
 expect_file "ordinary project name: project created" "$WSI/projects/t_oks/Makefile"
+# Upload rules I5, MI-04, MI-05: in the git workspace make ip creates an
+# IP of every kind, an imported one too although the default deny of
+# imports ignores its project; a name that another rule ignores as a
+# whole stays refused for every kind.
+for kn in ai:t_ok_ai import:t_ok_imp; do
+    k="${kn%%:*}"; n="${kn#*:}"
+    expect_ok "ordinary IP name accepted in the git workspace with KIND=$k (upload rules I5)" \
+        mk_in "$WSI" ip NAME="$n" CATEGORY=cpu KIND="$k"
+    expect_file "ordinary IP name with KIND=$k: project created (upload rules I5)" \
+        "$WSI/ip_projects/$k/cpu/$n/Makefile"
+done
+expect_ok "fixture: the default deny of imports ignores the project of t_ok_imp (upload rules R2)" \
+    tg -C "$WSI" check-ignore -q ip_projects/import/cpu/t_ok_imp/Makefile
+IGB="$(tree_checksum "$WSI/ip_projects"; tree_checksum "$WSI/projects")"
+SRCB="$(tree_checksum "$WSI/src")"
+expect_fail "make ip NAME=obj_dir KIND=import still refused (kept, CR2-004, upload rules I5)" "$IGN_MSG" \
+    mk_in "$WSI" ip NAME=obj_dir CATEGORY=bus KIND=import
+expect_fail "make ip NAME=obj_dir KIND=ai still refused (kept, CR2-004, upload rules I5)" "$IGN_MSG" \
+    mk_in "$WSI" ip NAME=obj_dir CATEGORY=cpu KIND=ai
+expect_fail "make ip NAME=verilator_out KIND=import still refused (kept, CR2-004, upload rules I5)" "$IGN_MSG" \
+    mk_in "$WSI" ip NAME=verilator_out CATEGORY=mem KIND=import
+expect_eq "ignored project names with KIND=ai and KIND=import: ip_projects/ and projects/ unchanged" "$IGB" \
+    "$(tree_checksum "$WSI/ip_projects"; tree_checksum "$WSI/projects")"
+expect_eq "ignored project names with KIND=ai and KIND=import: workspace src unchanged" "$SRCB" \
+    "$(tree_checksum "$WSI/src")"
+
+# ============================================================
+# Upload Lists at make ip (review CR-001, SR-005)
+# ============================================================
+# I5 (make ip prints what is uploaded) and I1/I2 (the lists hold only
+# names upload_list.sh accepts; every tool that needs a list reads it
+# through upload_list.sh and stops when it fails). Bound with the
+# developer (round 1): make ip accepts the same names as before; for a
+# name the lists cannot hold it warns; KIND=import tells whether the
+# name is in the import list; a refused import list stops make ip
+# KIND=import before anything is created.
+
+UPL_RSN_UPPER='it does not have the form of a list name: a lower case letter, then a-z, 0-9, _'
+UPL_RSN_RES='it is a reserved name of the tree'
+# Review CR-010: one reason for every name outside the list form,
+# upper case and non-ASCII letters alike (developer's binding).
+UPL_RSN_NONASCII="$UPL_RSN_UPPER"
+# imp_listed_line / imp_cannot_line <category> <ip> [<reason>] and
+# rel_warn_line <ip> <reason>: the expected lines.
+imp_listed_line() {
+    printf '%s' "[INFO] KIND=import: '$2' is in the import list common/scripts/upload_imports.txt: src/hdl/import/{v_src,vhd_src}/$1/$2/, ip_projects/import/$1/$2/ and src/fw/import/$1/$2/ are uploaded with the next make git-commit; hand-written design code belongs to KIND=private."
+}
+imp_cannot_line() {
+    printf '%s' "[WARNING] KIND=import: '$2' cannot be uploaded: the import list common/scripts/upload_imports.txt cannot hold it ($3), so src/hdl/import/{v_src,vhd_src}/$1/$2/, ip_projects/import/$1/$2/ and src/fw/import/$1/$2/ stay local; hand-written design code belongs to KIND=private."
+}
+rel_warn_line() {
+    printf '%s' "[WARNING] '$1' cannot be in the release list common/scripts/upload_releases.txt ($2): a released IP of this name cannot be uploaded."
+}
+# ul_notices <output file>: every KIND= notice line and every WARNING
+# line of a make ip run, in output order.
+ul_notices() { grep -E '^\[(INFO|WARNING)\] KIND=|^\[WARNING\] ' "$1" || :; }
+
+WSU="$TMP/ws_upl"
+m5_ws "$WSU" yes
+UPLI="$WSU/common/scripts/upload_imports.txt"
+printf '%s\n' li lp >"$UPLI"
+# ul_ip <label> <expected notice lines> <make ip arguments...>: make ip
+# succeeds, the project exists, and its notice and WARNING lines are
+# exactly the expected ones.
+ul_ip() {
+    local label="$1" want="$2" k=private n c a
+    shift 2
+    for a in "$@"; do
+        case "$a" in NAME=*) n="${a#NAME=}" ;; CATEGORY=*) c="${a#CATEGORY=}" ;; KIND=*) k="${a#KIND=}" ;; esac
+    done
+    expect_ok "$label: make ip succeeds (review CR-001, SR-005)" mk_in "$WSU" ip "$@"
+    cp "$OUT" "$TMP/ul_ip_out"
+    expect_file "$label: project created" "$WSU/ip_projects/$k/$c/$n/Makefile"
+    expect_eq "$label: notice and WARNING lines (review CR-001, SR-005)" "$want" "$(ul_notices "$TMP/ul_ip_out")"
+}
+ul_ip "KIND=import, name in the import list" "$(imp_listed_line bus li)" ip NAME=li CATEGORY=bus KIND=import
+ul_ip "KIND=import, name not in the import list" "$(notice_line import bus nl)" ip NAME=nl CATEGORY=bus KIND=import
+ul_ip "KIND=import, a listed name plus a suffix (exact match)" "$(notice_line import cpu li_x)" \
+    ip NAME=li_x CATEGORY=cpu KIND=import
+ul_ip "KIND=import, a prefix of a listed name (exact match)" "$(notice_line import cpu l)" \
+    ip NAME=l CATEGORY=cpu KIND=import
+ul_ip "KIND=import, upper-case name" \
+    "$(lines "$(imp_cannot_line mem SpiCore "$UPL_RSN_UPPER")" "$(rel_warn_line SpiCore "$UPL_RSN_UPPER")")" \
+    ip NAME=SpiCore CATEGORY=mem KIND=import
+ul_ip "KIND=import, reserved name include" \
+    "$(lines "$(imp_cannot_line mem include "$UPL_RSN_RES")" "$(rel_warn_line include "$UPL_RSN_RES")")" \
+    ip NAME=include CATEGORY=mem KIND=import
+ul_ip "KIND=private, upper-case name" \
+    "$(lines "$(notice_line private cpu Foo)" "$(rel_warn_line Foo "$UPL_RSN_UPPER")")" ip NAME=Foo CATEGORY=cpu
+ul_ip "KIND=ai, reserved name src" \
+    "$(lines "$(notice_line ai mem src)" "$(rel_warn_line src "$UPL_RSN_RES")")" ip NAME=src CATEGORY=mem KIND=ai
+ul_ip "KIND=private, name of the import list (A1: no effect)" "$(notice_line private peripheral lp)" \
+    ip NAME=lp CATEGORY=peripheral
+# A refused import list (I2, R4): make ip KIND=import stops before it
+# creates anything; the reader names the list, never its content;
+# another kind does not read the import list.
+printf '%s\n' Bad_NAME >"$UPLI"
+IPB="$(tree_checksum "$WSU/ip_projects")"
+SRCB="$(tree_checksum "$WSU/src")"
+UL_RC=0
+mk_in "$WSU" ip NAME=ri CATEGORY=cpu KIND=import >"$TMP/ul_ref_out" 2>"$TMP/ul_ref_err" || UL_RC=$?
+expect_eq "KIND=import with a refused import list: make ip fails (I2, R4, review SR-005)" fail \
+    "$([[ "$UL_RC" -ne 0 ]] && echo fail || echo ok)"
+expect_eq "  stdout: the refusal line once (review SR-005)" 1 \
+    "$(grep -cxF '[ERROR] The import list is refused (see above; common/scripts/upload_imports.txt); nothing was created.' "$TMP/ul_ref_out")"
+expect_eq "  stderr: the reader's [ERROR] line names the list, without its content (I2)" yes:no \
+    "$(grep -q '^\[ERROR\].*upload_imports\.txt' "$TMP/ul_ref_err" && echo yes || echo no):$(grep -qi bad_name \
+        "$TMP/ul_ref_out" "$TMP/ul_ref_err" && echo yes || echo no)"
+expect_eq "  ip_projects/ unchanged" "$IPB" "$(tree_checksum "$WSU/ip_projects")"
+expect_eq "  workspace src unchanged" "$SRCB" "$(tree_checksum "$WSU/src")"
+ul_ip "KIND=private with a refused import list" "$(notice_line private cpu rp)" ip NAME=rp CATEGORY=cpu
+ul_ip "KIND=ai with a refused import list" "$(notice_line ai bus ra)" ip NAME=ra CATEGORY=bus KIND=ai
+printf '%s\n' li lp >"$UPLI"
+# Review SR-012, CR-014: make ip leaves nothing in TMPDIR (its name
+# check uses a temporary file there), after a run that succeeds, after
+# a refused import list, and when the list reader is missing.
+ULT="$TMP/ul_tmpdir"
+mkdir -p "$ULT"
+expect_ok "TMPDIR set to an empty directory: make ip KIND=import succeeds (review SR-012, CR-014)" \
+    env TMPDIR="$ULT" make -C "$WSU" --no-print-directory ip NAME=tt CATEGORY=cpu KIND=import
+expect_eq "  TMPDIR still empty after make ip succeeded (review SR-012, CR-014)" "" "$(ls -A "$ULT")"
+printf '%s\n' Bad_NAME >"$UPLI"
+UL_RC=0
+env TMPDIR="$ULT" make -C "$WSU" --no-print-directory ip NAME=tq CATEGORY=cpu KIND=import >"$TMP/ul_t_out" 2>&1 ||
+    UL_RC=$?
+expect_eq "TMPDIR set to an empty directory, refused import list: make ip fails (review SR-012, CR-014)" fail \
+    "$([[ "$UL_RC" -ne 0 ]] && echo fail || echo ok)"
+expect_eq "  TMPDIR still empty after the refused import list (review SR-012, CR-014)" "" "$(ls -A "$ULT")"
+printf '%s\n' li lp >"$UPLI"
+# The reader missing (I2, R4): make ip cannot check the name against
+# the lists and stops before it creates anything, for every kind.
+mv "$WSU/common/scripts/upload_list.sh" "$TMP/ul_reader_save"
+IPB="$(tree_checksum "$WSU/ip_projects")"
+SRCB="$(tree_checksum "$WSU/src")"
+for k in private import; do
+    UL_RC=0
+    env TMPDIR="$ULT" make -C "$WSU" --no-print-directory ip NAME=tm_$k CATEGORY=cpu KIND=$k >"$TMP/ul_m_out" 2>&1 ||
+        UL_RC=$?
+    expect_eq "upload_list.sh missing: make ip KIND=$k fails with 'Cannot check the name against the upload lists.' (I2, R4)" \
+        fail:1 "$([[ "$UL_RC" -ne 0 ]] && echo fail || echo ok):$(grep -cxF \
+            '[ERROR] Cannot check the name against the upload lists.' "$TMP/ul_m_out")"
+    expect_eq "  nothing created (KIND=$k)" "$IPB:$SRCB" \
+        "$(tree_checksum "$WSU/ip_projects"):$(tree_checksum "$WSU/src")"
+    expect_eq "  TMPDIR still empty (KIND=$k, review SR-012, CR-014)" "" "$(ls -A "$ULT")"
+done
+mv "$TMP/ul_reader_save" "$WSU/common/scripts/upload_list.sh"
+# Review CR-017 (SR-012): make ip interrupted while its name file
+# exists. A stub reader, run at the name check (a call with a file
+# argument), sends the signal to its parent, the shell of make ip, and
+# exits 0: the signal arrives in that window without any timing. INT
+# is not used: a script shell that gets SIGINT while its child exits
+# normally may go on (only a terminal sends INT to the whole group).
+cp -p "$WSU/common/scripts/upload_list.sh" "$TMP/ul_reader_save"
+{
+    echo '#!/usr/bin/env bash'
+    echo '# Test stub: at the name check, signal the make ip shell.'
+    echo 'if [[ $# -ge 2 && -f "$2" ]]; then'
+    echo '    echo "name file present: $(basename "$(dirname "$2")")" >>"$UL_STUB_REC"'
+    echo '    kill -"$UL_STUB_SIG" "$PPID"'
+    echo 'fi'
+    echo 'exit 0'
+} >"$WSU/common/scripts/upload_list.sh"
+chmod 755 "$WSU/common/scripts/upload_list.sh"
+IPB="$(tree_checksum "$WSU/ip_projects")"
+SRCB="$(tree_checksum "$WSU/src")"
+for sig in TERM HUP; do
+    rm -f "$TMP/ul_stub_rec"
+    UL_RC=0
+    env TMPDIR="$ULT" UL_STUB_SIG="$sig" UL_STUB_REC="$TMP/ul_stub_rec" \
+        make -C "$WSU" --no-print-directory ip NAME="ts_$(echo "$sig" | tr 'A-Z' 'a-z')" CATEGORY=cpu \
+        >"$TMP/ul_s_out" 2>&1 || UL_RC=$?
+    expect_eq "fixture: the stub reader sent SIG$sig while the name file existed in TMPDIR (review CR-017)" \
+        "name file present: $(basename "$ULT")" "$(cat "$TMP/ul_stub_rec" 2>/dev/null)"
+    expect_eq "make ip interrupted by SIG$sig at the name check fails (review CR-017, SR-012)" fail \
+        "$([[ "$UL_RC" -ne 0 ]] && echo fail || echo ok)"
+    expect_eq "  not the reader-failure path: no 'Cannot check the name' line (SIG$sig)" no \
+        "$(grep -q 'Cannot check the name' "$TMP/ul_s_out" && echo yes || echo no)"
+    expect_eq "  TMPDIR still empty after SIG$sig (review CR-017, SR-012)" "" "$(ls -A "$ULT")"
+    expect_eq "  nothing created (SIG$sig)" "$IPB:$SRCB" \
+        "$(tree_checksum "$WSU/ip_projects"):$(tree_checksum "$WSU/src")"
+    find "${ULT:?}" -mindepth 1 -maxdepth 1 -name 'rtl_ip_name.*' -exec rm -f -- {} +
+done
+cp -p "$TMP/ul_reader_save" "$WSU/common/scripts/upload_list.sh"
+# Review CR-010 (I1 decision): a name with a non-ASCII letter that
+# make ip accepts under a UTF-8 locale gets the true reason, in the
+# import warning and in the release warning. Review CR-016: whether
+# make ip accepts such a name depends on how the C library treats the
+# ranges of its name pattern in that locale, not on the locale being
+# installed. The precondition is therefore make ip itself: a name it
+# refuses as invalid there gives NOT TESTED (the case cannot occur).
+# ul_ip_na <label> <expected notice lines> <make ip arguments...>: as
+# ul_ip, after that precondition.
+ul_ip_na() {
+    local label="$1" want="$2" k=private n c a rc=0
+    shift 2
+    for a in "$@"; do
+        case "$a" in NAME=*) n="${a#NAME=}" ;; CATEGORY=*) c="${a#CATEGORY=}" ;; KIND=*) k="${a#KIND=}" ;; esac
+    done
+    mk_in "$WSU" ip "$@" >"$TMP/ul_ip_out" 2>&1 || rc=$?
+    if [[ "$rc" -ne 0 ]] && grep -q 'Invalid project name' "$TMP/ul_ip_out" && [[ ! -e "$WSU/ip_projects/$k/$c/$n" ]]; then
+        echo "[NOT TESTED] $label: make ip does not accept this name under LC_ALL=$LC_ALL (review CR-016)."
+        return 0
+    fi
+    cp "$TMP/ul_ip_out" "$OUT"
+    expect_eq "$label: make ip succeeds (review CR-001, SR-005)" 0 "$rc"
+    expect_file "$label: project created" "$WSU/ip_projects/$k/$c/$n/Makefile"
+    expect_eq "$label: notice and WARNING lines (review CR-001, SR-005)" "$want" "$(ul_notices "$TMP/ul_ip_out")"
+}
+UL_UTF8="$(locale -a 2>/dev/null | grep -ixE 'en_US\.utf-?8' | head -n 1)"
+if [[ -z "$UL_UTF8" ]]; then
+    echo "[NOT TESTED] make ip with a non-ASCII name (review CR-010): no en_US UTF-8 locale in 'locale -a'."
+else
+    UL_LC_SAVE="${LC_ALL-}"
+    UL_LC_SET="${LC_ALL+set}"
+    export LC_ALL="$UL_UTF8"
+    UL_NA1="caf$(printf '\303\251')"
+    UL_NA2="$(printf '\303\261')u"
+    ul_ip_na "KIND=import, non-ASCII name under $UL_UTF8" \
+        "$(lines "$(imp_cannot_line cpu "$UL_NA1" "$UPL_RSN_NONASCII")" "$(rel_warn_line "$UL_NA1" "$UPL_RSN_NONASCII")")" \
+        ip NAME="$UL_NA1" CATEGORY=cpu KIND=import
+    ul_ip_na "KIND=private, non-ASCII name under $UL_UTF8" \
+        "$(lines "$(notice_line private mem "$UL_NA2")" "$(rel_warn_line "$UL_NA2" "$UPL_RSN_NONASCII")")" \
+        ip NAME="$UL_NA2" CATEGORY=mem
+    if [[ -n "$UL_LC_SET" ]]; then export LC_ALL="$UL_LC_SAVE"; else unset LC_ALL; fi
+fi
 
 # ============================================================
 # Category List (one place, B2)
@@ -1491,12 +1907,12 @@ expect_ok "category list: dsp added to the list, make ip accepts it (one place, 
     mk_in "$WSCAT" ip NAME=t_dsp CATEGORY=dsp
 expect_eq "category list: CATEGORY=dsp creates v_src/dsp/<ip>/include and vhd_src/dsp/<ip> (B2)" "yes yes" \
     "$(is_dir "$WSCAT/src/hdl/private/v_src/dsp/t_dsp/include") $(is_dir "$WSCAT/src/hdl/private/vhd_src/dsp/t_dsp")"
-check_hdl_vars "category list: CATEGORY=dsp" "$WSCAT/ip_projects/t_dsp/Makefile" t_dsp private dsp
+check_hdl_vars "category list: CATEGORY=dsp" "$WSCAT/ip_projects/private/dsp/t_dsp/Makefile" t_dsp private dsp
 grep -vx 'mem' "$TMP/cats.orig" > "$CATF"
 SRCB="$(tree_checksum "$WSCAT/src")"
 expect_cat_refused "category list: mem removed from the list, make ip refuses it (one place, B2)" \
     mk_in "$WSCAT" ip NAME=t_mem CATEGORY=mem
-expect_eq "category list: refused mem created no project" "" "$(ls -d "$WSCAT/ip_projects/t_mem" 2>/dev/null)"
+expect_eq "category list: refused mem created no project" "" "$(ls -d "$WSCAT"/ip_projects/*/*/t_mem 2>/dev/null)"
 expect_eq "category list: refused mem created nothing below src/" "$SRCB" "$(tree_checksum "$WSCAT/src")"
 cp "$TMP/cats.orig" "$CATF"
 
@@ -1512,7 +1928,7 @@ d6_refused() {
         mk_in "$WSCAT" ip NAME=t_d6 CATEGORY=cpu
     expect_eq "$1: no 'Unknown CATEGORY', 'Allowed categories', or 'CATEGORY is required' after the list refusal (D6, CR-B-103)" "" \
         "$(grep -E 'Unknown CATEGORY|Allowed categories|CATEGORY is required' "$OUT")"
-    expect_eq "$1: no project created (D6)" "" "$(ls -d "$WSCAT/ip_projects/t_d6" 2>/dev/null)"
+    expect_eq "$1: no project created (D6)" "" "$(ls -d "$WSCAT"/ip_projects/*/*/t_d6 2>/dev/null)"
     expect_eq "$1: ip_projects/ unchanged (D6)" "$IPB" "$(tree_checksum "$WSCAT/ip_projects")"
     expect_eq "$1: src/ unchanged (D6)" "$SRCB" "$(tree_checksum "$WSCAT/src")"
 }
@@ -1652,6 +2068,133 @@ for c in missing unreadable empty blank $D9_CASES; do
     rm -rf "$CATF"
     cp "$TMP/cats.orig" "$CATF"
 done
+
+# ============================================================
+# Upload Lists (I1, I2, I5)
+# ============================================================
+# common/scripts/upload_list.sh is the only reader of the two lists
+# common/scripts/upload_imports.txt and upload_releases.txt (one IP
+# name per line, blank lines skipped, like hdl_categories.txt). A
+# refused list: non-zero exit, nothing on stdout, a message naming
+# the file, never the content of a line. Only the copies in a
+# temporary workspace are changed.
+
+WSUL="$TMP/ws_ul"
+m5_ws "$WSUL" yes
+ULR="$WSUL/common/scripts/upload_list.sh"
+# ul_file <imports|releases>: the list file of the temporary workspace.
+ul_file() {
+    case "$1" in
+        imports) echo "$WSUL/common/scripts/upload_imports.txt" ;;
+        *) echo "$WSUL/common/scripts/upload_releases.txt" ;;
+    esac
+}
+# ul_run <arguments...>: run the reader from another directory; RC,
+# $TMP/ul_out, $TMP/ul_err.
+ul_run() { RC=0; (cd "$TMP" && "$ULR" "$@") >"$TMP/ul_out" 2>"$TMP/ul_err" || RC=$?; }
+
+for L in imports releases; do
+    F="$(ul_file "$L")"
+    FN="$(basename "$F")"
+    expect_eq "upload list $FN: shipped as a regular file, not a symbolic link (I1)" "yes" \
+        "$([[ -f "$RTL_ROOT/common/scripts/$FN" && ! -L "$RTL_ROOT/common/scripts/$FN" ]] && echo yes || echo no)"
+    expect_eq "upload list $FN: the shipped list holds no name (A1)" "" \
+        "$(grep -v '^[[:space:]]*$' "$RTL_ROOT/common/scripts/$FN")"
+    ul_run "$L"
+    expect_eq "upload list $FN: the shipped list: exit 0, no output (A1, I2)" "0::" \
+        "$RC:$(cat "$TMP/ul_out"):$(cat "$TMP/ul_err")"
+    cp "$F" "$TMP/ul_orig"
+    printf '\n\n' >"$F"
+    ul_run "$L"
+    expect_eq "upload list $FN: blank lines only: exit 0, no name (I1)" "0:" "$RC:$(cat "$TMP/ul_out")"
+    printf '\n%s\n  \n%s\n\t\n%s' t_ip spi m_2 >"$F"
+    ul_run "$L"
+    expect_eq "upload list $FN: names in file order, blank lines skipped, last line without newline read (I1, I2)" \
+        "0:$(lines t_ip spi m_2)" "$RC:$(cat "$TMP/ul_out")"
+    printf '%s\n' a a1 a_b z9_ >"$F"
+    ul_run "$L"
+    expect_eq "upload list $FN: lower case letter, then a-z 0-9 _ accepted (I1 boundary)" \
+        "0:$(lines a a1 a_b z9_)" "$RC:$(cat "$TMP/ul_out")"
+    # Refused lists. Every bad line holds the marker qzxv (any letter
+    # case), which must never be printed.
+    for c in link dir missing upper star qmark bracket bang lslash tslash space dash dot crlf dup comment \
+        digit lunder nul common private import ai src hdl v_src vhd_src include enc instance rtl_common; do
+        rm -rf "$F"
+        case "$c" in
+            link) printf '%s\n' t_ip qzxv_link >"$TMP/ul_target"; ln -s "$TMP/ul_target" "$F" ;;
+            dir) mkdir "$F"; printf '%s\n' t_ip >"$F/x" ;;
+            missing) ;;
+            upper) printf '%s\n' t_ip QZXV_UP >"$F" ;;
+            star) printf '%s\n' t_ip 'qzxv_*' >"$F" ;;
+            qmark) printf '%s\n' t_ip 'qzxv?' >"$F" ;;
+            bracket) printf '%s\n' t_ip '[q]zxv' >"$F" ;;
+            bang) printf '%s\n' t_ip '!qzxv' >"$F" ;;
+            lslash) printf '%s\n' t_ip '/qzxv' >"$F" ;;
+            tslash) printf '%s\n' t_ip 'qzxv/' >"$F" ;;
+            space) printf '%s\n' t_ip 'qzxv x' >"$F" ;;
+            dash) printf '%s\n' t_ip 'qzxv-x' >"$F" ;;
+            dot) printf '%s\n' t_ip 'qzxv.x' >"$F" ;;
+            crlf) printf '%s\n' t_ip >"$F"; printf 'qzxv_cr\r\n' >>"$F" ;;
+            dup) printf '%s\n' qzxv_dup t_ip qzxv_dup >"$F" ;;
+            comment) printf '%s\n' '# qzxv' t_ip >"$F" ;;
+            digit) printf '%s\n' t_ip 9qzxv >"$F" ;;
+            lunder) printf '%s\n' t_ip _qzxv >"$F" ;;
+            nul) printf 't_ip\nqzxv\000x\n' >"$F" ;;
+            *) printf '%s\n' t_ip "$c" >"$F" ;;
+        esac
+        ul_run "$L"
+        P=""
+        [[ "$RC" != 0 ]] || P="$P exit-0"
+        [[ ! -s "$TMP/ul_out" ]] || P="$P stdout-not-empty"
+        grep -qF "$FN" "$TMP/ul_err" || P="$P list-file-not-named"
+        if cat "$TMP/ul_out" "$TMP/ul_err" | grep -qi 'qzxv'; then P="$P content-printed"; fi
+        if grep -qF "'$c'" "$TMP/ul_err"; then P="$P reserved-name-printed"; fi
+        { echo "problems: $P"; echo "--- stdout"; cat "$TMP/ul_out"; echo "--- stderr"; cat "$TMP/ul_err"; } >"$OUT"
+        if [[ -z "$P" ]]; then
+            report ok "upload list $FN refused ($c): non-zero exit, nothing on stdout, file named, no content (I1, I2, R4)"
+        else
+            report fail "upload list $FN refused ($c): non-zero exit, nothing on stdout, file named, no content (I1, I2, R4)"
+        fi
+    done
+    rm -rf "$F"
+    cp "$TMP/ul_orig" "$F"
+done
+# The optional file argument: the reader checks and prints that file
+# (I2, the developer's interface).
+printf '%s\n' t_fa spi_x >"$TMP/ul_given.txt"
+ul_run imports "$TMP/ul_given.txt"
+expect_eq "upload list reader with a file argument prints the names of that file (I2)" \
+    "0:$(lines t_fa spi_x)" "$RC:$(cat "$TMP/ul_out")"
+printf '%s\n' t_fa QZXV_UP >"$TMP/ul_given_bad.txt"
+ul_run releases "$TMP/ul_given_bad.txt"
+expect_eq "upload list reader with a refused file argument: non-zero exit, nothing on stdout, file named, no content (I2, R4)" \
+    "fail:::yes:no" "$([[ "$RC" != 0 ]] && echo fail || echo ok)::$(cat "$TMP/ul_out"):$(grep -qF ul_given_bad.txt \
+        "$TMP/ul_err" && echo yes || echo no):$(grep -qi qzxv "$TMP/ul_err" && echo yes || echo no)"
+# ul_usage: non-zero exit, nothing on stdout, an [ERROR] line on
+# stderr (not a shell error about a missing reader).
+ul_usage() {
+    printf '%s:%s:%s' "$([[ "$RC" != 0 ]] && echo fail || echo ok)" "$(cat "$TMP/ul_out")" \
+        "$(grep -c '^\[ERROR\] ' "$TMP/ul_err")"
+}
+ul_run
+expect_eq "upload list reader without a list name: non-zero exit, nothing on stdout, [ERROR] line (I2)" "fail::1" \
+    "$(ul_usage)"
+expect_eq "  the usage line names both lists (I2)" \
+    "[ERROR] Usage: upload_list.sh <imports|releases> [<file>]" "$(cat "$TMP/ul_err")"
+for a in other ips IMPORTS; do
+    ul_run "$a"
+    expect_eq "upload list reader with the unknown list name '$a': non-zero exit, nothing on stdout, [ERROR] line (I2)" \
+        "fail::1" "$(ul_usage)"
+done
+
+# Requirements v2: the import list does not stop make ip (the v1
+# refusal of KIND=import with a listed name is gone); a refused list
+# stops make git-upload-list (test_git_workflow.sh).
+printf '%s\n' t_ul >"$(ul_file imports)"
+expect_ok "make ip KIND=import with a name of the import list accepted (upload rules I5)" \
+    mk_in "$WSUL" ip NAME=t_ul CATEGORY=cpu KIND=import
+expect_file "  project created below import/cpu/ (upload rules R1)" "$WSUL/ip_projects/import/cpu/t_ul/Makefile"
+: >"$(ul_file imports)"
 
 # ============================================================
 # Summary

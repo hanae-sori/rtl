@@ -18,6 +18,8 @@ set -euo pipefail
 #                         branch
 #   changes               Show branch and working tree changes
 #   commit <message>      Stage all changes and commit
+#   upload-list           Rewrite the upload list block of the root
+#                         .gitignore from the upload lists
 #   push                  Push the development branch
 #   sync                  Fast-forward local main to origin/main
 #   hooks-install [1]     Activate common/hooks (1 = force)
@@ -81,13 +83,15 @@ ENGINEER_VALUE_PATTERN=$'^[ \t]*<engineer>[ \t]*\r?$'
 # Places (common/rules/DESIGN_RULES.md, Source Tree), checked for
 # every path that the commit adds or changes; the first rule that
 # a path breaks is reported. Matching is bytewise (LC_ALL=C):
-# src/hdl, src/hdl/private, rtl_common/hdl and .gitignore in any
-# case, the readable places in lower case only. The readable
-# places are the language directories src/hdl/import/v_src/,
+# src/hdl, src/hdl/private, rtl_common/hdl, .gitignore, and the
+# trees of rules 7 to 9 in any case, the readable places, the IP
+# directories and the release directories in lower case only. The
+# readable places are the language directories src/hdl/import/v_src/,
 # src/hdl/import/vhd_src/, src/hdl/ai/v_src/, src/hdl/ai/vhd_src/
 # and projects/<name>/src/hdl/instance/{v_src,vhd_src}/, each with
 # everything below it (import and ai: the tracked kinds of the kind
-# list in create_project.sh, check_hdl_tree.sh, common/make/ip.mk).
+# list in create_project.sh, check_hdl_tree.sh, common/make/ip.mk;
+# below import/ rule 7 allows only the IPs of the import list).
 #   1 below src/hdl/ outside a readable language directory
 #     (ip/hanaesori/ excepted; an empty .gitkeep excepted too,
 #     but not below a src/hdl/private/ at any depth and in any
@@ -98,18 +102,53 @@ ENGINEER_VALUE_PATTERN=$'^[ \t]*<engineer>[ \t]*\r?$'
 #   2 .gitignore below src/hdl/, or a .gitignore outside the root
 #     with a negation line (first non-blank character '!')
 #   3 HDL file outside the HDL places: the readable places,
-#     src/tb/common/, <project>/src/tb/, ip/hanaesori/
+#     src/tb/common/, projects/<name>/src/tb/,
+#     ip_projects/<kind>/<category>/<ip_name>/src/tb/, ip/hanaesori/
 #   4 local assistant file: a path component named (in any case)
 #     like an entry of the .gitignore section ASSISTANT_SECTION,
 #     in the working tree or at HEAD
 #   5 below rtl_common/hdl/
 #   6 HDL file below ip/hanaesori/ without a protected block (a
 #     line with 'protect begin_protected', any case)
+#   7 below src/hdl/import/, ip_projects/import/ or src/fw/import/
+#     outside an IP of the import list (UPLOAD_IMPORTS, exact name):
+#     src/hdl/import/{v_src,vhd_src}/<category>/<ip_name>/,
+#     ip_projects/import/<category>/<ip_name>/,
+#     src/fw/import/<category>/<ip_name>/; directly below
+#     src/hdl/import/ only an empty .gitkeep
+#   8 below ip_projects/ or src/fw/ outside
+#     <kind>/<category>/<ip_name>/ with the kind private, import or
+#     ai (IP_PATTERN); directly below ip_projects/ and src/fw/ only
+#     an empty .gitkeep
+#   In rules 7 and 8 <category> is a name of the category list
+#   (CATEGORIES, exact).
+#   9 below ip/ outside a release directory
+#     ip/hanaesori/<ver>/<ip>_v<major>_<minor>/ (digits) of an IP of
+#     the release list (UPLOAD_RELEASES, exact name); directly below
+#     ip/hanaesori/ and ip/hanaesori/<ver>/ only an empty .gitkeep
+# Rules 7 to 9 refuse the places in another letter case as a whole.
+# Besides, the whole commit is refused when the root .gitignore is
+# not a regular file or holds a byte other than printable ASCII and
+# LF, when an attribute gives it a filter or a working-tree-encoding,
+# when an upload list or the category list is refused, or when the
+# upload list block of .gitignore differs from the lists.
 HDL_DIR_PATTERN='(^|/)[Ss][Rr][Cc]/[Hh][Dd][Ll]/'
 PRIVATE_PATTERN='(^|/)[Ss][Rr][Cc]/[Hh][Dd][Ll]/[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/'
 READABLE_PATTERN='^(src/hdl/(import|ai)|projects/[^/]+/src/hdl/instance)/(v_src|vhd_src)/'
+# The IP trees: ip_projects/<kind>/<category>/<ip_name>/ and
+# src/fw/<kind>/<category>/<ip_name>/<platform>/ (the only pattern
+# that holds the shape of src/fw; BASH_REMATCH 2 is the kind, 3 the
+# category, 4 the IP name), and the imported HDL
+# src/hdl/import/{v_src,vhd_src}/<category>/<ip_name>/
+# (BASH_REMATCH 2 is the category, 3 the IP name).
+IP_PATTERN='^(ip_projects|src/fw)/(private|import|ai)/([^/]+)/([^/]+)/.'
+IMPORT_HDL_PATTERN='^src/hdl/import/(v_src|vhd_src)/([^/]+)/([^/]+)/.'
+IP_DIR_PATTERN='^([Ii][Pp]_[Pp][Rr][Oo][Jj][Ee][Cc][Tt][Ss]|[Ss][Rr][Cc]/[Ff][Ww])/'
+IMPORT_DIR_PATTERN='^([Ss][Rr][Cc]/[Hh][Dd][Ll]|[Ii][Pp]_[Pp][Rr][Oo][Jj][Ee][Cc][Tt][Ss]|[Ss][Rr][Cc]/[Ff][Ww])/[Ii][Mm][Pp][Oo][Rr][Tt]/'
+RELEASE_DIR_PATTERN='^[Ii][Pp]/'
+RELEASE_NAME_PATTERN='^(.+)_v[0-9]+_[0-9]+$'
 RELEASED_PATTERN='^ip/hanaesori/'
-TB_PATTERN='^(src/tb/common|(projects|ip_projects)/[^/]+/src/tb)/'
+TB_PATTERN='^(src/tb/common|projects/[^/]+/src/tb|ip_projects/(private|import|ai)/[^/]+/[^/]+/src/tb)/'
 GITIGNORE_PATTERN='(^|/)\.[Gg][Ii][Tt][Ii][Gg][Nn][Oo][Rr][Ee]$'
 RTL_COMMON_HDL_PATTERN='(^|/)[Rr][Tt][Ll]_[Cc][Oo][Mm][Mm][Oo][Nn]/[Hh][Dd][Ll]/'
 NEGATION_PATTERN='^[[:space:]]*!'
@@ -119,6 +158,23 @@ ASSISTANT_NAMES=()
 # A plain name: no '/' (one trailing '/' is removed first), no
 # white space, no pattern or escape character.
 PLAIN_NAME_PATTERN='^[^][/*?!\[:space:]]+$'
+
+# Upload lists (common/rules/DESIGN_RULES.md, Source Tree), read
+# only through their reader upload_list.sh. The lines between the
+# two marker lines of the root .gitignore are generated from them
+# (upload_block).
+UPLOAD_READER="$SCRIPT_DIR/upload_list.sh"
+UPLOAD_IMPORTS_FILE="common/scripts/upload_imports.txt"
+UPLOAD_RELEASES_FILE="common/scripts/upload_releases.txt"
+BLOCK_BEGIN='# BEGIN UPLOAD LISTS (generated by make git-upload-list; do not edit)'
+BLOCK_END='# END UPLOAD LISTS'
+UPLOAD_IMPORTS=()
+UPLOAD_RELEASES=()
+# Categories of rules 7 and 8: the names that hdl_categories.sh, the
+# only reader of common/scripts/hdl_categories.txt, accepts.
+CATEGORY_READER="$SCRIPT_DIR/hdl_categories.sh"
+CATEGORIES_FILE="common/scripts/hdl_categories.txt"
+CATEGORIES=()
 
 g() { git -C "$REPO_ROOT" "$@"; }
 die() { echo "[ERROR] $*" >&2; exit 1; }
@@ -202,6 +258,155 @@ cmd_changes() {
     echo "[Unstaged Changes]"
     out="$(g --no-pager diff --stat)"
     echo "${out:-  (none)}"
+}
+
+# ============================================================
+# Upload Lists
+# ============================================================
+
+# read_upload_lists: fill UPLOAD_IMPORTS and UPLOAD_RELEASES with the
+# names that upload_list.sh prints; false when it refuses a list
+# (its [ERROR] line names the reason).
+read_upload_lists() {
+    local list name
+    list="$("$UPLOAD_READER" imports)" || return 1
+    while IFS= read -r name; do
+        if [[ -n "$name" ]]; then
+            UPLOAD_IMPORTS+=("$name")
+        fi
+    done <<< "$list"
+    list="$("$UPLOAD_READER" releases)" || return 1
+    while IFS= read -r name; do
+        if [[ -n "$name" ]]; then
+            UPLOAD_RELEASES+=("$name")
+        fi
+    done <<< "$list"
+}
+
+# upload_block: print the lines that belong between the marker
+# lines, each list sorted bytewise (a name sorts before every name
+# that it starts, so the closing lines of a release name never
+# follow the opening line of a longer one). Per IP of the import
+# list: its HDL, project and driver directories (any category). Per
+# IP of the release list: its release directories
+# <ip>_v<major>_<minor>/ below every
+# <ver>/; the two lines after the opening line close again a name
+# with another character than a digit or '_' after '<ip>_v', or
+# with more than one '_' there.
+upload_block() {
+    local name
+    for name in $(printf '%s\n' ${UPLOAD_IMPORTS[@]+"${UPLOAD_IMPORTS[@]}"} | LC_ALL=C sort); do
+        printf '!/src/hdl/import/v_src/*/%s/\n' "$name"
+        printf '!/src/hdl/import/vhd_src/*/%s/\n' "$name"
+        printf '!/ip_projects/import/*/%s/\n' "$name"
+        printf '!/src/fw/import/*/%s/\n' "$name"
+    done
+    for name in $(printf '%s\n' ${UPLOAD_RELEASES[@]+"${UPLOAD_RELEASES[@]}"} | LC_ALL=C sort); do
+        printf '!/ip/hanaesori/*/%s_v[0-9]*_[0-9]*/\n' "$name"
+        printf '/ip/hanaesori/*/%s_v*[!0-9_]*/\n' "$name"
+        printf '/ip/hanaesori/*/%s_v*_*_*/\n' "$name"
+    done
+}
+
+# gitignore_block: print the lines between the marker lines of the
+# root .gitignore; false unless each marker line is there exactly
+# once (the whole line), BEGIN before END.
+gitignore_block() {
+    awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '
+        $0 == b { nb++; if (ne > 0) bad = 1; inb = 1; next }
+        $0 == e { ne++; if (!inb) bad = 1; inb = 0; next }
+        inb { print }
+        END { if (nb == 1 && ne == 1 && !bad) exit 0; exit 1 }
+    ' "$REPO_ROOT/.gitignore"
+}
+
+# upload_block_status: 0 when the .gitignore block equals the
+# lines that the lists give (byte for byte, blank lines included),
+# 1 when it differs, 2 when the marker lines are not there as
+# gitignore_block needs them.
+upload_block_status() {
+    local current expected
+    current="$(gitignore_block && echo .)" || return 2
+    expected="$(upload_block && echo .)" || return 2
+    [[ "$current" == "$expected" ]] || return 1
+}
+
+# require_upload_lists <refusal>: read the lists and stop, with
+# <refusal> before the reason, when a list is refused.
+require_upload_lists() {
+    read_upload_lists ||
+        die "$1: an upload list is refused (see above; $UPLOAD_IMPORTS_FILE, $UPLOAD_RELEASES_FILE)."
+}
+
+# require_categories: fill CATEGORIES and stop the commit when
+# hdl_categories.sh refuses the category list (its [ERROR] line
+# names the reason).
+require_categories() {
+    local list name
+    list="$("$CATEGORY_READER")" ||
+        die "Refusing to commit: the category list is refused (see above; $CATEGORIES_FILE)."
+    while IFS= read -r name; do
+        if [[ -n "$name" ]]; then
+            CATEGORIES+=("$name")
+        fi
+    done <<< "$list"
+}
+
+markers_message() {
+    echo ".gitignore must hold the marker lines '$BLOCK_BEGIN' and '$BLOCK_END', once each, in this order"
+}
+
+# require_root_gitignore <refusal>: stop, with <refusal> before the
+# reason, unless the root .gitignore is a regular file of printable
+# ASCII (space to '~') and LF only. Git does not follow a symbolic
+# link to a .gitignore in the working tree; it ends a pattern at a
+# NUL byte, which the shell drops; and it takes CR inside a line, TAB,
+# FF, and invisible or lookalike non-ASCII characters literally,
+# which the change notice cannot show. In each case git would apply
+# other rules than the checks read or the notice shows. The generated
+# block holds only such bytes (list names are a-z, 0-9, _).
+require_root_gitignore() {
+    local other
+    [[ -f "$REPO_ROOT/.gitignore" && ! -L "$REPO_ROOT/.gitignore" ]] ||
+        die "$1: the root .gitignore is missing, a symbolic link, or not a regular file."
+    other="$(LC_ALL=C tr -d ' -~\n' < "$REPO_ROOT/.gitignore" | wc -c)" ||
+        die "$1: cannot read the root .gitignore."
+    (( other == 0 )) ||
+        die "$1: the root .gitignore holds a byte other than printable ASCII and LF (for example NUL, CR, TAB, or a non-ASCII character)."
+}
+
+cmd_upload_list() {
+    local status git_dir
+
+    require_root_gitignore "Not written"
+    require_upload_lists "Not written"
+    status=0
+    upload_block_status || status=$?
+    case "$status" in
+        0)
+            info ".gitignore: the upload list block is up to date."
+            return ;;
+        1) ;;
+        *) die "Not written: $(markers_message)." ;;
+    esac
+
+    # The new file is written in the git dir and moved into place.
+    git_dir="$(g rev-parse --absolute-git-dir)" ||
+        die "Cannot find the git directory."
+    LIST_FILE="$(mktemp "$git_dir/rtl_gitignore.XXXXXX")" ||
+        die "Cannot write .gitignore."
+    trap 'rm -f -- "$LIST_FILE"' EXIT
+    {
+        awk -v b="$BLOCK_BEGIN" '{ print } $0 == b { exit }' "$REPO_ROOT/.gitignore" &&
+        upload_block &&
+        awk -v e="$BLOCK_END" 'f { print } $0 == e { f = 1; print }' "$REPO_ROOT/.gitignore"
+    } > "$LIST_FILE" || die "Cannot write .gitignore."
+    # mktemp creates the file with mode 600; apply the umask mode.
+    chmod "$(printf '%03o' $(( 0666 & ~0$(umask) )))" "$LIST_FILE" &&
+        mv -f -- "$LIST_FILE" "$REPO_ROOT/.gitignore" ||
+        die "Cannot write .gitignore."
+    trap - EXIT
+    info ".gitignore: the upload list block was rewritten from $UPLOAD_IMPORTS_FILE and $UPLOAD_RELEASES_FILE."
 }
 
 # ============================================================
@@ -330,6 +535,75 @@ committed() {
     exit 2
 }
 
+# listed_name <name> <list>...: <name> equals one of the names of
+# <list> (exact, bytewise).
+listed_name() {
+    local want="$1" name
+    shift
+    for name in "$@"; do
+        if [[ "$want" == "$name" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# imported_path <path>: a path that rule 7 allows: inside an IP of
+# UPLOAD_IMPORTS in a category of CATEGORIES (lower case places, see
+# IP_PATTERN and IMPORT_HDL_PATTERN), or the empty .gitkeep directly
+# below src/hdl/import/.
+imported_path() {
+    local category name
+    if [[ "$1" == src/hdl/import/.gitkeep ]]; then
+        empty_gitkeep "$1"
+        return
+    elif [[ "$1" =~ $IMPORT_HDL_PATTERN ]]; then
+        category="${BASH_REMATCH[2]}"
+        name="${BASH_REMATCH[3]}"
+    elif [[ "$1" =~ $IP_PATTERN && "${BASH_REMATCH[2]}" == import ]]; then
+        category="${BASH_REMATCH[3]}"
+        name="${BASH_REMATCH[4]}"
+    else
+        return 1
+    fi
+    listed_name "$category" ${CATEGORIES[@]+"${CATEGORIES[@]}"} &&
+        listed_name "$name" ${UPLOAD_IMPORTS[@]+"${UPLOAD_IMPORTS[@]}"}
+}
+
+# ip_path <path>: a path that rule 8 allows: inside
+# <kind>/<category>/<ip_name>/ below ip_projects/ or src/fw/ (lower
+# case, IP_PATTERN) with a category of CATEGORIES, or an empty
+# .gitkeep directly below ip_projects/ or src/fw/.
+ip_path() {
+    case "$1" in
+        ip_projects/.gitkeep|src/fw/.gitkeep) empty_gitkeep "$1" ;;
+        *) [[ "$1" =~ $IP_PATTERN ]] &&
+               listed_name "${BASH_REMATCH[3]}" ${CATEGORIES[@]+"${CATEGORIES[@]}"} ;;
+    esac
+}
+
+# released_path <path>: a path that rule 9 allows: below
+# ip/hanaesori/<ver>/<ip>_v<major>_<minor>/ (lower case) of an IP of
+# UPLOAD_RELEASES, or an empty .gitkeep directly below ip/hanaesori/
+# or ip/hanaesori/<ver>/.
+released_path() {
+    local rest ip
+    [[ "$1" == ip/hanaesori/* ]] || return 1
+    rest="${1#ip/hanaesori/}"
+    if [[ "$rest" != */* ]]; then
+        empty_gitkeep "$1"
+        return
+    fi
+    rest="${rest#*/}"
+    if [[ "$rest" != */* ]]; then
+        empty_gitkeep "$1"
+        return
+    fi
+    [[ "${rest%%/*}" =~ $RELEASE_NAME_PATTERN ]] || return 1
+    ip="${BASH_REMATCH[1]}"
+    listed_name "$ip" ${UPLOAD_RELEASES[@]+"${UPLOAD_RELEASES[@]}"}
+}
+
 # check_places <path>...: list every path that breaks a place
 # rule (see Places) and that the commit carries; false if any.
 # Run it with LC_ALL=C in a subshell.
@@ -354,6 +628,12 @@ check_places() {
         elif [[ "$file" =~ $RELEASED_PATTERN && "$file" =~ $HDL_PATTERN ]] &&
              ! protected_hdl "$file"; then
             rule="6, plain HDL in a released IP"
+        elif [[ "$file" =~ $IMPORT_DIR_PATTERN ]] && ! imported_path "$file"; then
+            rule="7, below an import/ directory outside an IP of the import list ($UPLOAD_IMPORTS_FILE)"
+        elif [[ "$file" =~ $IP_DIR_PATTERN ]] && ! ip_path "$file"; then
+            rule="8, below ip_projects/ or src/fw/ outside <kind>/<category>/<ip_name>/ (kind private, import or ai; category of $CATEGORIES_FILE)"
+        elif [[ "$file" =~ $RELEASE_DIR_PATTERN ]] && ! released_path "$file"; then
+            rule="9, below ip/ outside a release directory ip/hanaesori/<ver>/<ip>_v<major>_<minor>/ of an IP of the release list ($UPLOAD_RELEASES_FILE)"
         fi
         if [[ -n "$rule" ]] && committed "$file"; then
             safe '  ' "$file: rule $rule" >&2
@@ -384,8 +664,129 @@ unchecked() {
     return "$status"
 }
 
+# report_list_change <imports|releases> <list file> <git dir>: when the
+# staged changes (array staged of cmd_commit) hold the list file,
+# print the names that the commit adds to and removes from the list
+# at HEAD. The version at HEAD is read through upload_list.sh from a
+# copy in the git dir; a missing or refused version there counts as
+# no name.
+report_list_change() {
+    local kind="$1" list="$2" now old="" added removed s found=""
+    for s in ${staged[@]+"${staged[@]}"}; do
+        if [[ "$s" == "$list" ]]; then
+            found=1
+        fi
+    done
+    [[ -n "$found" ]] || return 0
+    now="$("$UPLOAD_READER" "$kind")" || die "Cannot read $list."
+    LIST_FILE="$(mktemp "$3/rtl_git_list.XXXXXX")" || die "Cannot read $list at HEAD."
+    trap 'rm -f -- "$LIST_FILE"' EXIT
+    if g cat-file -e "HEAD:$list" 2>/dev/null; then
+        g cat-file blob "HEAD:$list" > "$LIST_FILE" || die "Cannot read $list at HEAD."
+        old="$("$UPLOAD_READER" "$kind" "$LIST_FILE" 2>/dev/null)" || {
+            echo "[WARNING] $list at HEAD is refused by upload_list.sh; every name counts as added."
+            old=""
+        }
+    fi
+    rm -f -- "$LIST_FILE"
+    trap - EXIT
+    added="$(LC_ALL=C comm -13 <(printf '%s\n' "$old" | LC_ALL=C sort) <(printf '%s\n' "$now" | LC_ALL=C sort))"
+    removed="$(LC_ALL=C comm -23 <(printf '%s\n' "$old" | LC_ALL=C sort) <(printf '%s\n' "$now" | LC_ALL=C sort))"
+    info "This commit changes the upload list $list:"
+    if [[ -z "$added$removed" ]]; then
+        echo "  (no name added or removed)"
+    fi
+    while IFS= read -r s; do
+        if [[ -n "$s" ]]; then
+            echo "  added: $s"
+        fi
+    done <<< "$added"
+    while IFS= read -r s; do
+        if [[ -n "$s" ]]; then
+            echo "  removed: $s"
+        fi
+    done <<< "$removed"
+}
+
+# outside_block: print the .gitignore text on stdin without the
+# lines between the marker lines (the marker lines stay); the whole
+# text when the marker lines are not there as gitignore_block needs
+# them.
+outside_block() {
+    awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '
+        { line[NR] = $0 }
+        $0 == b { nb++; if (ne > 0) bad = 1; bl = NR }
+        $0 == e { ne++; if (nb == 0) bad = 1; el = NR }
+        END {
+            ok = (nb == 1 && ne == 1 && !bad)
+            for (i = 1; i <= NR; i++)
+                if (!ok || i <= bl || i >= el) print line[i]
+        }
+    '
+}
+
+# report_gitignore_change: when the staged changes (array staged of
+# cmd_commit) change the root .gitignore outside the upload list
+# block, print the lines that the commit adds and removes there, and
+# the lines that diff shows at a new place that are not added ones
+# (moved; the order matters: the last matching pattern wins). Moved
+# lines are sorted and carry no position; of two swapped neighbours
+# diff names one. Blank lines are not listed. The block itself was
+# compared with the lists. A missing version at HEAD counts as an
+# empty file. The texts end with '.' until compared, so that the
+# command substitution keeps their trailing blank lines.
+report_gitignore_change() {
+    local now old added removed moved s found="" status
+    for s in ${staged[@]+"${staged[@]}"}; do
+        if [[ "$s" == .gitignore ]]; then
+            found=1
+        fi
+    done
+    [[ -n "$found" ]] || return 0
+    now="$(g cat-file blob :.gitignore | outside_block && echo .)" ||
+        die "Cannot read the staged .gitignore."
+    now="${now%.}"
+    old=""
+    if g cat-file -e HEAD:.gitignore 2>/dev/null; then
+        old="$(g cat-file blob HEAD:.gitignore | outside_block && echo .)" ||
+            die "Cannot read .gitignore at HEAD."
+        old="${old%.}"
+    fi
+    [[ "$now" != "$old" ]] || return 0
+    added="$(LC_ALL=C comm -13 <(printf '%s\n' "$old" | LC_ALL=C sort) <(printf '%s\n' "$now" | LC_ALL=C sort))"
+    removed="$(LC_ALL=C comm -23 <(printf '%s\n' "$old" | LC_ALL=C sort) <(printf '%s\n' "$now" | LC_ALL=C sort))"
+    info "This commit changes the root .gitignore outside the upload list block:"
+    found=""
+    while IFS= read -r s; do
+        if [[ "$s" == *[![:space:]]* ]]; then
+            safe '  added: ' "$s"
+            found=1
+        fi
+    done <<< "$added"
+    while IFS= read -r s; do
+        if [[ "$s" == *[![:space:]]* ]]; then
+            safe '  removed: ' "$s"
+            found=1
+        fi
+    done <<< "$removed"
+    status=0
+    moved="$(LC_ALL=C diff <(printf '%s\n' "$old") <(printf '%s\n' "$now") |
+        LC_ALL=C sed -n 's/^> //p' | LC_ALL=C sort)" || status=$?
+    (( status <= 1 )) || die "Cannot compare .gitignore with HEAD."
+    moved="$(LC_ALL=C comm -23 <(printf '%s\n' "$moved") <(printf '%s\n' "$added"))"
+    while IFS= read -r s; do
+        if [[ "$s" == *[![:space:]]* ]]; then
+            safe '  moved: ' "$s"
+            found=1
+        fi
+    done <<< "$moved"
+    if [[ -z "$found" ]]; then
+        echo "  (only blank lines changed)"
+    fi
+}
+
 cmd_commit() {
-    local msg="$1" branch bad file paths count git_dir status staged
+    local msg="$1" branch bad file paths count git_dir status staged attrs line
 
     branch="$(current_branch)"
     require_branch "$branch"
@@ -393,6 +794,24 @@ cmd_commit() {
     [[ -n "$msg" ]] || die 'MSG is required: make git-commit MSG="feat: ..."'
     [[ "$msg" =~ $MSG_PATTERN ]] ||
         die "Commit message must start with feat|fix|refactor|test|docs|build|chore|perf: (e.g. 'feat: add SPI master')."
+
+    # The root .gitignore first: without its rules (a link, a NUL
+    # byte) the listing below would hold the ignored files, and the
+    # refusal would name them instead of the cause.
+    require_root_gitignore "Refusing to commit"
+    # Nor may git convert it between the checked bytes and the commit
+    # or a later checkout: no filter, no working-tree-encoding. Read
+    # from the working tree (.gitattributes there, else the index;
+    # info/attributes; core.attributesFile) as git add -A below reads
+    # them, and as the commit will hold the .gitattributes.
+    attrs="$(g check-attr filter working-tree-encoding -- .gitignore)" ||
+        die "Refusing to commit: cannot read the attributes of the root .gitignore."
+    while IFS= read -r line; do
+        case "${line##*: }" in
+            unspecified|unset) ;;
+            *) die "Refusing to commit: an attribute gives the root .gitignore a filter or a working-tree-encoding (git check-attr filter working-tree-encoding -- .gitignore)." ;;
+        esac
+    done <<< "$attrs"
 
     # Changed paths, raw and NUL-separated (the newline output
     # C-quotes non-ASCII, '"' and '\' names). --no-renames lists
@@ -443,6 +862,19 @@ cmd_commit() {
         unstage_hint
         die "Refusing to commit files that must not be tracked."
     fi
+
+    # Upload lists: a refused list or a .gitignore block that differs
+    # from the lists stops the whole commit; so does a refused
+    # category list.
+    require_upload_lists "Refusing to commit"
+    require_categories
+    status=0
+    upload_block_status || status=$?
+    case "$status" in
+        0) ;;
+        1) die "Refusing to commit: the upload list block of .gitignore differs from $UPLOAD_IMPORTS_FILE and $UPLOAD_RELEASES_FILE; run make git-upload-list." ;;
+        *) die "Refusing to commit: $(markers_message)." ;;
+    esac
 
     # Places: renames are listed as the old path (removed, not
     # checked) and the new path (checked).
@@ -495,6 +927,10 @@ cmd_commit() {
         unstage_hint
         die "Refusing to commit: the paths above were staged but not checked (they changed while make git-commit ran); run make git-commit again."
     fi
+
+    report_list_change imports "$UPLOAD_IMPORTS_FILE" "$git_dir"
+    report_list_change releases "$UPLOAD_RELEASES_FILE" "$git_dir"
+    report_gitignore_change
 
     info "Committing on $branch:"
     safe '  ' "${paths[@]}"
@@ -638,12 +1074,13 @@ case "${1:-}" in
     new-branch)    cmd_new_branch ;;
     changes)       cmd_changes ;;
     commit)        cmd_commit "${2:-}" ;;
+    upload-list)   cmd_upload_list ;;
     push)          cmd_push ;;
     sync)          cmd_sync ;;
     hooks-install) cmd_hooks_install "${2:-}" ;;
     hooks-status)  cmd_hooks_status ;;
     *)
-        echo "Usage: $0 {new-branch|changes|commit <msg>|push|sync|hooks-install [1]|hooks-status}" >&2
+        echo "Usage: $0 {new-branch|changes|commit <msg>|upload-list|push|sync|hooks-install [1]|hooks-status}" >&2
         exit 1
         ;;
 esac
