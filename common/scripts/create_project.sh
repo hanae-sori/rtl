@@ -14,7 +14,7 @@ set -euo pipefail
 #
 # Usage:
 #   create_project.sh ip <name> <fpga_part> <category> [kind]
-#   create_project.sh project <name> <board>
+#   create_project.sh project <name> <board> "" "" [<local>]
 #
 # ip      : ip_projects/<kind>/<category>/<name>/, and in the
 #           workspace source tree
@@ -41,11 +41,29 @@ set -euo pipefail
 #           and for the import list with import.
 #           The names 'common' and 'rtl_common' are reserved (any
 #           letter case).
-# project : projects/<name>/ and src/app/<name>/.
+# project : projects/<name>/ and src/app/<name>/. With local 1 the
+#           project stays local: its name is added to the local list
+#           common/scripts/local_projects.txt (read through
+#           upload_list.sh) and the upload list block of the root
+#           .gitignore is rewritten (git_workflow.sh upload-list)
+#           before the project is created, so that neither directory
+#           is uploaded. A name that is in the list already is
+#           created as a local project without it. In a git
+#           workspace a name is added only on a branch other than
+#           main and master: the list and .gitignore are tracked
+#           files, committed with the next make git-commit. A
+#           local project is refused when git tracks a file below
+#           one of its two directories, and a listed name when the
+#           block does not ignore them.
 # An existing source directory is left untouched (nothing is added
 # below it) and reported. A failed run removes what it created,
 # except a source directory that got other content meanwhile: it
-# stays and is named in a warning.
+# stays and is named in a warning; it also puts the local list and
+# .gitignore back as they were.
+
+# Names are compared as they are written, whatever shell options
+# the environment brings (BASHOPTS).
+shopt -u nocasematch
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RTL_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -55,6 +73,7 @@ NAME="${2:-}"
 OPTION="${3:-}"
 CATEGORY="${4:-}"
 KIND="${5:-}"
+LOCAL="${6:-}"
 
 DEFAULT_IP_PART="xc7z020clg484-1"
 # The kinds, also listed in check_hdl_tree.sh, common/make/ip.mk,
@@ -66,6 +85,7 @@ CATEGORY_READER="$SCRIPT_DIR/hdl_categories.sh"
 UPLOAD_READER="$SCRIPT_DIR/upload_list.sh"
 UPLOAD_IMPORTS_FILE="common/scripts/upload_imports.txt"
 UPLOAD_RELEASES_FILE="common/scripts/upload_releases.txt"
+LOCAL_PROJECTS_FILE="common/scripts/local_projects.txt"
 
 # Pathspec modes of the caller would make git check-ignore fail;
 # the check below uses the default mode.
@@ -76,7 +96,7 @@ die() { echo "[ERROR] $*"; exit 1; }
 
 usage() {
     echo "Usage: make ip NAME=<name> CATEGORY=<category> [KIND=<kind>] [PART=<fpga_part>]"
-    echo "       make project NAME=<name> BOARD=<board>"
+    echo "       make project NAME=<name> BOARD=<board> [LOCAL=1]"
     exit 1
 }
 
@@ -262,7 +282,7 @@ case "$TYPE" in
         DEST="$RTL_ROOT/ip_projects/$KIND/$CATEGORY/$NAME"
         TEMPLATE="$RTL_ROOT/common/templates/ip_project"
         PART="${OPTION:-$DEFAULT_IP_PART}"
-        [[ "$PART" =~ ^[a-z0-9][a-z0-9-]*$ ]] ||
+        [[ "$PART" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] ||
             die "Invalid FPGA part: '$PART'"
         ;;
     project)
@@ -279,6 +299,22 @@ case "$TYPE" in
             echo "[ERROR] Board not found: '$BOARD'. Available boards:"
             list_boards
             exit 1
+        fi
+        # Local projects (LOCAL_PROJECTS_FILE): LISTED when the name
+        # is in the list already, REGISTER when this run adds it.
+        [[ -z "$LOCAL" || "$LOCAL" == 1 ]] ||
+            die "Invalid LOCAL: '$LOCAL' (LOCAL=1 keeps the project local; leave it out otherwise)."
+        list="$("$UPLOAD_READER" locals)" ||
+            die "The local list is refused (see above; $LOCAL_PROJECTS_FILE); nothing was created."
+        LISTED=""
+        while IFS= read -r line; do
+            if [[ "$line" == "$NAME" ]]; then
+                LISTED=1
+            fi
+        done <<< "$list"
+        REGISTER=""
+        if [[ "$LOCAL" == 1 && -z "$LISTED" ]]; then
+            REGISTER=1
         fi
         ;;
     *)
@@ -298,9 +334,14 @@ fi
 # The pattern that decides (check-ignore -v; a negation '!' means
 # not ignored) may be the default deny of imported IPs, the line
 # /ip_projects/import/*/* of the root .gitignore: that one is lifted
-# by the import list and does not count. Any other pattern does.
+# by the import list and does not count. Nor does the line
+# /projects/<name> of the root .gitignore for a system project of
+# the local list (the upload list block holds it). Any other pattern
+# does.
 top="$(git -C "$RTL_ROOT" rev-parse --show-toplevel 2>/dev/null)" || top=""
+GIT_MODE=""
 if [[ -n "$top" && "$(cd "$top" && pwd -P)" == "$(cd "$RTL_ROOT" && pwd -P)" ]]; then
+    GIT_MODE=1
     rel="${DEST#"$RTL_ROOT"/}/Makefile"
     status=0
     match="$(git -C "$RTL_ROOT" check-ignore -v --no-index "$rel")" || status=$?
@@ -310,7 +351,9 @@ if [[ -n "$top" && "$(cd "$top" && pwd -P)" == "$(cd "$RTL_ROOT" && pwd -P)" ]];
         pattern="${pattern#*:}"
         if [[ "$pattern" == '!'* ||
               ( "$TYPE" == ip && "$KIND" == import &&
-                "$match" =~ ^\.gitignore:[0-9]+:/ip_projects/import/\*/\*$ ) ]]; then
+                "$match" =~ ^\.gitignore:[0-9]+:/ip_projects/import/\*/\*$ ) ||
+              ( "$TYPE" == project && -n "$LISTED" &&
+                "$match" =~ ^\.gitignore:[0-9]+:/projects/"$NAME"$ ) ]]; then
             status=1
         fi
     fi
@@ -319,6 +362,28 @@ if [[ -n "$top" && "$(cd "$top" && pwd -P)" == "$(cd "$RTL_ROOT" && pwd -P)" ]];
         1) ;;
         *) die "Cannot check the ignore rules for: $rel" ;;
     esac
+    if [[ "$TYPE" == project && -n "$REGISTER" ]]; then
+        branch="$(git -C "$RTL_ROOT" symbolic-ref --quiet --short HEAD 2>/dev/null)" || branch=""
+        if [[ "$branch" == main || "$branch" == master ]]; then
+            die "LOCAL=1 changes $LOCAL_PROJECTS_FILE and .gitignore, which are tracked: create the local project on a development branch (make git-new-branch); nothing was created."
+        fi
+    fi
+    if [[ "$TYPE" == project && ( -n "$REGISTER" || -n "$LISTED" ) ]]; then
+        # Files that git tracks already stay uploaded, whatever the
+        # ignore rules say.
+        tracked="$(git -C "$RTL_ROOT" ls-files -- "projects/$NAME" "src/app/$NAME")" ||
+            die "Cannot list the tracked files of '$NAME'."
+        if [[ -n "$tracked" ]]; then
+            die "git tracks files below projects/$NAME or src/app/$NAME: a local project holds no tracked file. Untrack them first (git rm -r --cached -- <directory>, then make git-commit); nothing was created."
+        fi
+    fi
+    if [[ "$TYPE" == project && -n "$LISTED" ]]; then
+        # A listed name: the block must hold its lines already.
+        if ! git -C "$RTL_ROOT" check-ignore -q --no-index "projects/$NAME/Makefile" ||
+           ! git -C "$RTL_ROOT" check-ignore -q --no-index "src/app/$NAME/.gitkeep"; then
+            die "'$NAME' is in the local list $LOCAL_PROJECTS_FILE, but the upload list block of .gitignore does not keep it local: run make git-upload-list on a development branch first; nothing was created."
+        fi
+    fi
 fi
 
 command -v tree >/dev/null 2>&1 || die "tree command not found."
@@ -355,8 +420,30 @@ while [[ ! -e "$dir" && ! -L "$dir" ]]; do
 done
 
 STAGE=""
+REG_TMP=""
+REGISTERED=""
 cleanup() {
     local d
+    if [[ -n "$REGISTERED" && ( -e "$DEST" || -L "$DEST" ) ]]; then
+        # The project is in place (the run ended between the final
+        # move and its bookkeeping, or another run created it): the
+        # name stays in the list and the block, so that the project
+        # stays ignored.
+        echo "[WARNING] projects/$NAME exists: '$NAME' stays in the local list $LOCAL_PROJECTS_FILE and in the upload list block of .gitignore (not uploaded)."
+    elif [[ -n "$REGISTERED" ]]; then
+        # The local list and .gitignore as they were before this run.
+        if cp -- "$REG_TMP/list" "$RTL_ROOT/$LOCAL_PROJECTS_FILE" &&
+           { [[ ! -e "$REG_TMP/gitignore" ]] ||
+             cp -- "$REG_TMP/gitignore" "$RTL_ROOT/.gitignore"; }; then
+            :
+        else
+            echo "[WARNING] $LOCAL_PROJECTS_FILE and .gitignore were not restored; their former content is in $REG_TMP"
+            REG_TMP=""
+        fi
+    fi
+    if [[ -n "$REG_TMP" ]]; then
+        rm -rf "$REG_TMP"
+    fi
     if [[ -n "$STAGE" ]]; then
         rm -rf "$STAGE"
     fi
@@ -372,6 +459,49 @@ cleanup() {
     done
 }
 trap cleanup EXIT
+
+# ============================================================
+# Local project: list and .gitignore block
+# ============================================================
+
+# The name goes into the list and the block before anything of the
+# project is created, so that no state exists in which the project
+# is there and not ignored. The new list replaces the old one only
+# when the reader accepts it. From then on every failure, also an
+# interrupted run, puts the list and .gitignore back byte for byte
+# (cleanup); the copies are kept outside the workspace tree places.
+if [[ "$TYPE" == project && -n "$REGISTER" ]]; then
+    list_path="$RTL_ROOT/$LOCAL_PROJECTS_FILE"
+    REG_TMP="$(mktemp -d "${TMPDIR:-/tmp}/rtl_local_project.XXXXXX")" ||
+        die "Cannot change $LOCAL_PROJECTS_FILE; nothing was created."
+    # A last line without a newline gets one first.
+    {
+        cat -- "$list_path"
+        if [[ -s "$list_path" && -n "$(tail -c 1 "$list_path")" ]]; then
+            echo
+        fi
+        printf '%s\n' "$NAME"
+    } > "$REG_TMP/new" ||
+        die "Cannot change $LOCAL_PROJECTS_FILE; nothing was created."
+    "$UPLOAD_READER" locals "$REG_TMP/new" > /dev/null 2>&1 ||
+        die "The local list $LOCAL_PROJECTS_FILE cannot hold '$NAME' (a project name there: a letter, then A-Z, a-z, 0-9, _); nothing was created."
+    cp -- "$list_path" "$REG_TMP/list" ||
+        die "Cannot change $LOCAL_PROJECTS_FILE; nothing was created."
+    if [[ -n "$GIT_MODE" ]]; then
+        cp -- "$RTL_ROOT/.gitignore" "$REG_TMP/gitignore" ||
+            die "Cannot change $LOCAL_PROJECTS_FILE; nothing was created."
+    fi
+    REGISTERED=1
+    cp -- "$REG_TMP/new" "$list_path" ||
+        die "Cannot change $LOCAL_PROJECTS_FILE; nothing was created."
+    if [[ -n "$GIT_MODE" ]]; then
+        if ! "$SCRIPT_DIR/git_workflow.sh" upload-list ||
+           ! git -C "$RTL_ROOT" check-ignore -q --no-index "projects/$NAME/Makefile" ||
+           ! git -C "$RTL_ROOT" check-ignore -q --no-index "src/app/$NAME/.gitkeep"; then
+            die "The .gitignore rules do not keep '$NAME' local (see above); nothing was created."
+        fi
+    fi
+fi
 
 mkdir -p "$PARENT"
 STAGE="$(mktemp -d "$PARENT/.${NAME}.XXXXXX")"
@@ -426,6 +556,7 @@ if [[ -e "$DEST" || -L "$DEST" ]]; then
 fi
 mv "$STAGE" "$DEST"
 STAGE=""
+REGISTERED=""
 SRC_DIRS=()
 SRC_FILES=()
 
@@ -449,6 +580,20 @@ if [[ "$TYPE" == ip ]]; then
     if [[ -n "$LIST_PROBLEM" ]]; then
         echo "[WARNING] '$NAME' cannot be in the release list $UPLOAD_RELEASES_FILE ($LIST_PROBLEM): a released IP of this name cannot be uploaded."
     fi
+elif [[ -n "$REGISTER" ]]; then
+    if [[ -n "$GIT_MODE" ]]; then
+        echo "[INFO] LOCAL=1: '$NAME' was added to the local list $LOCAL_PROJECTS_FILE and to the upload list block of .gitignore: projects/$NAME/ and src/app/$NAME/ are not uploaded. Commit the two changed files with the next make git-commit."
+    else
+        echo "[INFO] LOCAL=1: '$NAME' was added to the local list $LOCAL_PROJECTS_FILE. This workspace is not a git repository: run make git-upload-list once it is one, before the first commit."
+    fi
+elif [[ -n "$LISTED" ]]; then
+    if [[ -n "$GIT_MODE" ]]; then
+        echo "[INFO] '$NAME' is in the local list $LOCAL_PROJECTS_FILE: projects/$NAME/ and src/app/$NAME/ are not uploaded."
+    else
+        echo "[INFO] '$NAME' is in the local list $LOCAL_PROJECTS_FILE. This workspace is not a git repository: run make git-upload-list once it is one, before the first commit."
+    fi
+else
+    echo "[INFO] projects/$NAME/ and src/app/$NAME/ are uploaded with the repository (LOCAL=1 keeps a project local)."
 fi
 
 echo
@@ -462,6 +607,11 @@ if [[ "$TYPE" == ip ]]; then
     echo "FPGA Part: $PART"
 else
     echo "Board    : $BOARD"
+    if [[ -n "$REGISTER$LISTED" ]]; then
+        echo "Upload   : local only (not uploaded)"
+    else
+        echo "Upload   : with the repository"
+    fi
 fi
 echo "Path     : $DEST"
 echo "========================================"

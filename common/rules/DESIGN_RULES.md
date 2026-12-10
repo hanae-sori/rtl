@@ -142,7 +142,12 @@ Upload lists below).
   places and `KIND=import` places that are tracked once the
   IP is named in the import list: never put hand-written
   design code there.
-  `make project` creates `src/app/<project_name>/`.
+  `make project` creates `src/app/<project_name>/`; with
+  `LOCAL=1` the system project stays local: its name goes
+  into `common/scripts/local_projects.txt`, and
+  `projects/<project_name>/` and `src/app/<project_name>/`
+  are not uploaded (`README.md`, Source Tree, Local system
+  projects).
   Put the licence and notice files of imported code into the
   IP's directory below `v_src/` or `vhd_src/`: only the
   language directories are tracked.
@@ -201,10 +206,16 @@ Upload lists below).
   holds; `make git-commit` refuses one with content). Below
   `ip/` only `hanaesori/` is tracked, and `ip_projects/`,
   `src/fw/`, and `ip/` in another letter case are ignored
-  as a whole. Both lists start empty. A list
-  holds one IP name per line (a lower case letter, then
-  `a-z`, `0-9`, `_`); blank lines are skipped, and there are
-  no comments. `make ip` accepts names the lists cannot hold
+  as a whole. A third list, `common/scripts/local_projects.txt`,
+  names the system projects that stay local (one project name
+  per line: a letter, then `A-Z`, `a-z`, `0-9`, `_`; the names
+  of the tree are allowed there): `projects/<name>` and
+  `src/app/<name>` of such a project, with everything below,
+  are ignored through the same generated block, and
+  `make git-commit` refuses them. All lists start empty. A list
+  of IPs holds one IP name per line (a lower case letter, then
+  `a-z`, `0-9`, `_`). In every list blank lines are skipped, and
+  there are no comments. `make ip` accepts names the IP lists cannot hold
   (for example upper case letters, non-ASCII letters where
   the locale lets `make ip` accept them, or the
   reserved names below other than `common` and
@@ -213,12 +224,12 @@ Upload lists below).
   release, and `make ip` warns. A list is refused, and the
   tools that need it stop, when it is a symbolic link or not
   a regular file,
-  holds a NUL byte, a line that is not such a name, a
-  reserved name of the tree
+  holds a NUL byte, a line that is not a name of its form, a
+  name twice, or, in a list of IPs, a reserved name of the tree
   (`common`, `private`, `import`, `ai`, `src`, `hdl`, `v_src`,
-  `vhd_src`, `include`, `enc`, `instance`, `rtl_common`), or a
-  name twice. `common/scripts/upload_list.sh` is the only
-  reader of both lists. After a
+  `vhd_src`, `include`, `enc`, `instance`, `rtl_common`).
+  `common/scripts/upload_list.sh` is the only
+  reader of the lists. After a
   list changes, `make git-upload-list` rewrites the generated
   block between the two marker lines of the root `.gitignore`;
   `make git-commit` refuses a block that differs from the

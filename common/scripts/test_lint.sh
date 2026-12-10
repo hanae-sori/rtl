@@ -41,7 +41,7 @@ trap cleanup EXIT
 unset HDL_TOP HDL_FILES LINT_DEFINES MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 # The project Makefile variables and those of make ip (CR-B-003,
 # CR-B-004).
-unset HDL_KIND HDL_CATEGORY CATEGORY KIND NAME PART
+unset HDL_KIND HDL_CATEGORY CATEGORY KIND NAME PART LOCAL
 
 WS="$TMP/ws"
 IP="$WS/ip_projects/private/peripheral/t_lint"
@@ -295,6 +295,41 @@ cat > "$IP/src/hdl/enc/v_src/t_top_wrapper.v" <<'EOF'
 module t_top_wrapper;
 endmodule
 EOF
+# Verilog files (.v): a plain Verilog-2001 module, a SystemVerilog
+# top that instantiates it, and a Verilog file that uses a
+# SystemVerilog keyword as a name.
+cat > "$SRC/t_vmod.v" <<'EOF'
+`default_nettype none
+module t_vmod (
+    input  wire clk,
+    input  wire d_i,
+    output reg  q_o
+);
+    always @(posedge clk) q_o <= d_i;
+endmodule
+`default_nettype wire
+EOF
+cat > "$SRC/t_vtop.sv" <<'EOF'
+`default_nettype none
+module t_vtop (
+    input  wire logic clk,
+    input  wire logic d_i,
+    output logic      q_o
+);
+    t_vmod u_t_vmod (.clk(clk), .d_i(d_i), .q_o(q_o));
+endmodule
+`default_nettype wire
+EOF
+cat > "$SRC/t_vkey.v" <<'EOF'
+module t_vkey (
+    input  wire c_i,
+    output wire q_o
+);
+    wire logic;
+    assign logic = c_i;
+    assign q_o = logic;
+endmodule
+EOF
 
 # Warnings inside headers of both include directories.
 cat > "$SRC/t_hdr.sv" <<'EOF'
@@ -513,10 +548,14 @@ BEFORE="$(reports_checksum)"
 expect_fail "missing HDL_TOP rejected" "HDL_TOP is not set" lint HDL_TOP=
 expect_fail "invalid HDL_TOP rejected" "Invalid HDL_TOP" lint 'HDL_TOP=t-top'
 expect_fail "empty HDL_FILES rejected" "HDL_FILES is empty" lint HDL_FILES=
-expect_fail "non-.sv file rejected" "only \.sv files: src/hdl/enc/v_src/t_top_wrapper\.v" \
-    lint "HDL_FILES=$S/t_top.sv src/hdl/enc/v_src/t_top_wrapper.v"
-expect_fail ".svh file rejected" "only \.sv files" \
+expect_fail ".svh file rejected" "only \.sv and \.v files: .*t_local\.svh" \
     lint "HDL_FILES=$S/t_top.sv $S/include/t_local.svh"
+expect_fail ".vhd file rejected" "only \.sv and \.v files: .*t_x\.vhd" \
+    lint "HDL_FILES=$S/t_top.sv $S/t_x.vhd"
+expect_fail ".V (upper case) file rejected" "only \.sv and \.v files" \
+    lint "HDL_FILES=$S/t_top.sv $S/t_x.V"
+expect_fail ".v.bak file rejected" "only \.sv and \.v files" \
+    lint "HDL_FILES=$S/t_top.sv $S/t_x.v.bak"
 expect_fail "missing file rejected" "HDL file not found: $S_RE/t_none\.sv" \
     lint "HDL_FILES=$S/t_top.sv $S/t_none.sv"
 expect_fail "missing file through RTL_SRC_DIR rejected" \
@@ -1205,7 +1244,8 @@ if [[ "$HAVE_VL" != 1 ]]; then
         "incdir: header of another kind not used" \
         "incdir: project-internal kind include not used" \
         "incdir: instance include not used" "incdir: earlier include directories not used" \
-        "incdir: no include directory lint" "incdir: lint without src/hdl/private (R3)"; do
+        "incdir: no include directory lint" "incdir: lint without src/hdl/private (R3)" \
+        ".v file alone" ".sv top with a .v submodule" ".v file with a SystemVerilog keyword as a name"; do
         not_tested "$c"
     done
 else
@@ -1232,6 +1272,18 @@ else
         '--lint-only -Wall -Wno-fatal .*--top-module t_top \.\./\.\./\.\./\.\./src/hdl/private/v_src/peripheral/t_lint/t_top\.sv \.\./\.\./\.\./\.\./src/hdl/private/v_src/common/c_sub\.sv$' \
         <(head -n 1 "$LOG")
     expect_eq "log last line is EXIT: 0" "EXIT: 0" "$(tail -n 1 "$LOG")"
+
+    # Verilog files (.v) are accepted next to .sv files; they are
+    # read as SystemVerilog, like a .sv file.
+    expect_ok ".v file alone PASS" lint HDL_TOP=t_vmod "HDL_FILES=$S/t_vmod.v"
+    expect_grep ".v summary PASS" '^- Result   : PASS$' "$SUMMARY"
+    expect_eq ".v 0 errors" "0" "$(summary_field Errors)"
+    expect_grep ".v file listed in the summary" "^- $S_RE/t_vmod\\.v\$" "$SUMMARY"
+    expect_ok ".sv top with a .v submodule PASS" lint HDL_TOP=t_vtop "HDL_FILES=$S/t_vtop.sv $S/t_vmod.v"
+    expect_eq ".sv with .v: 0 errors" "0" "$(summary_field Errors)"
+    expect_fail ".v file with a SystemVerilog keyword as a name FAIL" "Lint FAIL" \
+        lint HDL_TOP=t_vkey "HDL_FILES=$S/t_vkey.v"
+    expect_grep ".v keyword summary FAIL" '^- Result   : FAIL$' "$SUMMARY"
 
     # Known warnings and a submodule warning through the top.
     expect_ok "known warnings PASS" lint HDL_TOP=t_warn "$WARN_FILES"

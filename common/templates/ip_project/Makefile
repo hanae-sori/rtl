@@ -10,9 +10,9 @@ PROJECT_NAME := @NAME@
 HDL_KIND     := @KIND@
 HDL_CATEGORY := @CATEGORY@
 
-# Lint (make lint): top module and ordered .sv file list
+# Lint (make lint): top module and ordered file list
 # (explicit files, no globs; project-relative or absolute,
-# inside the workspace; .sv only). Use '=' for HDL_FILES:
+# inside the workspace; .sv and .v only). Use '=' for HDL_FILES:
 # $(RTL_SRC_DIR) is set by ip.mk, included below.
 # HDL_TOP   := <top_module>
 # HDL_FILES  = $(RTL_SRC_DIR)/hdl/@KIND@/v_src/@CATEGORY@/@NAME@/<top_module>.sv \

@@ -12,7 +12,7 @@ SCRIPT_DIR := $(COMMON_DIR)/scripts
 LOCAL_DIR  := $(RTL_ROOT)/local
 ENV_FILE   := $(LOCAL_DIR)/env.sh
 
-export NAME BOARD PART CATEGORY KIND MSG FORCE
+export NAME BOARD PART CATEGORY KIND LOCAL MSG FORCE
 
 # ============================================================
 # Git Environment Isolation
@@ -59,9 +59,10 @@ help:
 	@echo "================================================"
 	@echo ""
 	@echo "[Project Management]"
-	@echo " make project NAME=<name> BOARD=<board>"
+	@echo " make project NAME=<name> BOARD=<board> [LOCAL=1]"
 	@echo "                          : Create FPGA system project projects/<name>/"
-	@echo "                            and src/app/<name>/"
+	@echo "                            and src/app/<name>/ (LOCAL=1: a local project,"
+	@echo "                            never uploaded)"
 	@echo " make ip NAME=<name> CATEGORY=<category> [KIND=<kind>] [PART=<fpga_part>]"
 	@echo "                          : Create IP project"
 	@echo "                            ip_projects/<kind>/<category>/<name>/,"
@@ -100,7 +101,8 @@ help:
 	@echo " make git-commit MSG=\"..\" : Stage all changes and commit (develop only)"
 	@echo " make git-upload-list     : Rewrite the .gitignore upload list block from"
 	@echo "                            common/scripts/upload_imports.txt (imported"
-	@echo "                            IPs) and upload_releases.txt (released IP);"
+	@echo "                            IPs), upload_releases.txt (released IP) and"
+	@echo "                            local_projects.txt (local system projects);"
 	@echo "                            private: HDL never, project and drivers always;"
 	@echo "                            ai: everything; import: only if listed"
 	@echo " make git-push            : Push the development branch (develop only)"
@@ -118,8 +120,12 @@ help:
 # Project Management
 # ============================================================
 
+# LOCAL comes from the command line only, like CATEGORY and KIND of
+# make ip (same limit): LOCAL=1 keeps the project local (its name
+# goes into common/scripts/local_projects.txt).
 project:
-	@"$(SCRIPT_DIR)/create_project.sh" project "$$NAME" "$$BOARD"
+	@$(if $(filter environment,$(firstword $(origin LOCAL))),$(error LOCAL comes from the environment: make project takes LOCAL from its command line only; unset LOCAL in the shell or give LOCAL=1 on the make command line))
+	@"$(SCRIPT_DIR)/create_project.sh" project "$$NAME" "$$BOARD" "" "" "$$LOCAL"
 
 # CATEGORY and KIND come from the command line only (also through
 # the MAKEFLAGS of a calling make): a value from the environment,
@@ -128,6 +134,7 @@ project:
 # from the environment as command line, and one in a makefile named
 # by MAKEFILES as a file; those pass.
 ip:
+	@$(if $(strip $(LOCAL)),$(error LOCAL applies to make project only: an IP is kept local by its kind (KIND=import, not named in the import list), see make help and README.md, Source Tree))
 	@$(if $(filter environment,$(firstword $(origin CATEGORY))),$(error CATEGORY comes from the environment: make ip takes CATEGORY and KIND from its command line only; unset CATEGORY in the shell or give CATEGORY=<category> on the make command line))
 	@$(if $(filter environment,$(firstword $(origin KIND))),$(error KIND comes from the environment: make ip takes CATEGORY and KIND from its command line only; unset KIND in the shell or give KIND=<kind> on the make command line))
 	@"$(SCRIPT_DIR)/create_project.sh" ip "$$NAME" "$$PART" "$$CATEGORY" "$$KIND"
@@ -364,7 +371,8 @@ git-commit: git-guard
 	@$(GIT_WORKFLOW) commit "$$MSG"
 
 # Rewrite the upload list block of the root .gitignore from
-# common/scripts/upload_imports.txt and upload_releases.txt.
+# common/scripts/upload_imports.txt, upload_releases.txt and
+# local_projects.txt.
 git-upload-list: git-guard
 	@$(GIT_WORKFLOW) upload-list
 

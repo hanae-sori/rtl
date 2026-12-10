@@ -77,6 +77,7 @@
 │   │   ├── hdl_categories.sh
 │   │   ├── hdl_categories.txt
 │   │   ├── load_env.sh
+│   │   ├── local_projects.txt
 │   │   ├── print_tree.sh
 │   │   ├── project_info.sh
 │   │   ├── rtl_header.sh
@@ -152,5 +153,5 @@
     └── tb
         └── common
 
-80 directories, 69 files
+80 directories, 70 files
 ~~~
