@@ -37,7 +37,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
       GIT_CEILING_DIRECTORIES MSG FORCE NAME
 # Variables of make ip (exported by the root Makefile) and of a
 # parent make (CR-B-004).
-unset CATEGORY KIND PART BOARD MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
+unset CATEGORY KIND PART BOARD LOCAL MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 export HOME="$TMP/home"
 export GIT_CONFIG_NOSYSTEM=1
 mkdir -p "$HOME"
@@ -2374,6 +2374,114 @@ upl_ign "kinds: src/hdl/ai/ unchanged, src/hdl/import/.gitkeep stays (A1, I3)" n
     $H/ai/v_src/mem/t_unl/include/.gitkeep $H/import/.gitkeep
 upl_ign "upload lists: system projects and src/app unchanged (A4)" no \
     projects/t_sys/Makefile projects/t_sys/docs/SPEC.md src/app/t_sys/main.c src/app/t_sys/.gitkeep
+# Local system projects: a project named in the local list
+# common/scripts/local_projects.txt stays local. First barrier: the
+# generated block ignores projects/<name> and src/app/<name> as a
+# whole, whatever is there (a directory, a symbolic link, a file);
+# second barrier: rule 10 of make git-commit. The match is exact,
+# letter case included.
+UPL_LOC=common/scripts/local_projects.txt
+UPL_R_LOC=10
+# upl_loc_block: the project lines of the generated block.
+upl_loc_block() {
+    awk -v b="$UPL_BEGIN" -v e="$UPL_END" \
+        '$0 == e { f = 0 } f && /^\/(projects|src\/app)\// { print } $0 == b { f = 1 }' "$WORK/.gitignore"
+}
+expect_eq "local projects: the shipped block holds no project line" "" "$(upl_loc_block)"
+printf '%s\n' t_loc T_Loc2 t_lnk >>"$WORK/$UPL_LOC"
+expect_ok "fixture: t_loc, T_Loc2 and t_lnk added to the local list (make git-upload-list)" mk git-upload-list
+expect_eq "  the block holds two lines per local project, sorted bytewise" \
+    "$(printf '%s\n' /projects/T_Loc2 /src/app/T_Loc2 /projects/t_lnk /src/app/t_lnk /projects/t_loc /src/app/t_loc)" \
+    "$(upl_loc_block)"
+UPL_LOC_IN=(projects/t_loc/Makefile projects/t_loc/docs/SPEC.md projects/t_loc/docs/.gitkeep
+    projects/t_loc/reports/sim/SUMMARY.md projects/t_loc/src/hdl/instance/v_src/a.v
+    projects/t_loc/src/constraints/top.xdc projects/t_loc/vivado/config.tcl
+    src/app/t_loc/main.c src/app/t_loc/.gitkeep src/app/t_loc/app/x.h
+    projects/T_Loc2/Makefile src/app/T_Loc2/main.c)
+UPL_LOC_OUT=(projects/t_loc2/Makefile projects/t_lo/Makefile projects/T_LOC/Makefile projects/t_loc2/docs/SPEC.md
+    src/app/t_loc2/main.c src/app/t_lo/main.c src/app/T_loc2/main.c projects/t_sys/Makefile src/app/t_sys/main.c)
+upl_mk "${UPL_LOC_IN[@]}" "${UPL_LOC_OUT[@]}"
+ign_matrix "local projects: everything below projects/<name>/ and src/app/<name>/ of a listed project ignored, also what later negations open" yes \
+    "${UPL_LOC_IN[@]}"
+ign_matrix "local projects: other projects, also names that share a prefix or differ in letter case, not ignored" no \
+    "${UPL_LOC_OUT[@]}"
+expect_eq "  git add -A (dry run) adds no path of a local project" "" \
+    "$(dry_added | grep -E '^(projects|src/app)/(t_loc|T_Loc2)/')"
+expect_eq "  git add -A (dry run) adds the other projects" \
+    "$(printf '%s\n' "${UPL_LOC_OUT[@]}" | LC_ALL=C sort)" \
+    "$(dry_added | grep -E '^(projects|src/app)/')"
+rm -rf "$WORK/projects/t_loc2" "$WORK/projects/t_lo" "$WORK/projects/T_LOC" "$WORK/projects/t_sys" \
+    "$WORK/src/app/t_loc2" "$WORK/src/app/t_lo" "$WORK/src/app/T_loc2" "$WORK/src/app/t_sys"
+for p in projects/t_loc/Makefile projects/t_loc/src/hdl/instance/v_src/a.v src/app/t_loc/main.c src/app/T_Loc2/main.c; do
+    w add -f -- "$p"
+done
+PROT_RULE="$UPL_R_LOC"
+expect_ok "git-commit refuses force-added files of a local project (rule $UPL_R_LOC)" \
+    prot_refused projects/t_loc/Makefile projects/t_loc/src/hdl/instance/v_src/a.v src/app/t_loc/main.c src/app/T_Loc2/main.c
+PROT_RULE='[1-6]'
+w reset -q
+# The entry of that name itself: a symbolic link in place of the
+# project directory (review SR-001) and a regular file in place of
+# the application directory.
+ln -s t_loc "$WORK/projects/t_lnk"
+printf '%s\n' "not a directory" >"$WORK/src/app/t_lnk"
+ign_matrix "local projects: a symbolic link or a file with the name of a local project is ignored (review SR-001)" yes \
+    projects/t_lnk src/app/t_lnk
+w add -f -- projects/t_lnk src/app/t_lnk
+PROT_RULE="$UPL_R_LOC"
+expect_ok "git-commit refuses a force-added link or file with the name of a local project (rule $UPL_R_LOC, review SR-001)" \
+    prot_refused projects/t_lnk src/app/t_lnk
+PROT_RULE='[1-6]'
+w reset -q
+rm -f "$WORK/projects/t_lnk" "$WORK/src/app/t_lnk"
+expect_ok "git-commit accepts the local list change" commit_accepted "chore: local projects"
+cp "$OUT" "$TMP/upl_loc_change.txt"
+expect_eq "  committed exactly .gitignore and the local list, no project file" \
+    "$(printf '%s\n' .gitignore "$UPL_LOC" | LC_ALL=C sort)" "$(last_files)"
+expect_eq "  local list: added names printed before the commit" \
+    "$(printf '%s\n' "added: T_Loc2" "added: t_lnk" "added: t_loc")" \
+    "$(upl_changes "$TMP/upl_loc_change.txt" "$UPL_LOC")"
+# A stale block: the list changes without make git-upload-list.
+printf '%s\n' t_loc3 >>"$WORK/$UPL_LOC"
+expect_ok "git-commit refuses a block that differs from the local list" upl_whole_refused "$UPL_M_BLOCK"
+w checkout -q -- "$UPL_LOC"
+# A refused local list stops the commit and make git-upload-list.
+printf '%s\n' 'bad name' >>"$WORK/$UPL_LOC"
+expect_ok "git-commit refuses a refused local list" upl_whole_refused "$UPL_M_LIST"
+expect_fail "make git-upload-list refuses a refused local list" 'is not a project name' mk git-upload-list
+expect_eq "  the message does not quote the line" "" "$(grep -F 'bad name' "$OUT")"
+w checkout -q -- "$UPL_LOC"
+# A name removed from the list is uploaded again.
+printf '%s\n' T_Loc2 >"$WORK/$UPL_LOC"
+expect_ok "fixture: t_loc and t_lnk removed from the local list (make git-upload-list)" mk git-upload-list
+ign_matrix "local projects: a project removed from the list is not ignored any more" no \
+    projects/t_loc/Makefile src/app/t_loc/main.c
+ign_matrix "  the project that stays in the list is still ignored" yes projects/T_Loc2/Makefile src/app/T_Loc2/main.c
+expect_ok "git-commit accepts the removal" commit_accepted "chore: local project uploaded again"
+cp "$OUT" "$TMP/upl_loc_removed.txt"
+expect_eq "  local list: the removed names printed before the commit" \
+    "$(printf '%s\n' "removed: t_lnk" "removed: t_loc")" "$(upl_changes "$TMP/upl_loc_removed.txt" "$UPL_LOC")"
+expect_eq "  the commit holds the files of the removed project and none of the other" \
+    "" "$(last_files | grep -E '^(projects|src/app)/T_Loc2/')"
+expect_ok "  the commit holds projects/t_loc/Makefile" \
+    grep -qxF projects/t_loc/Makefile <(last_files)
+# A project that is tracked already and then named in the list: a
+# change of its tracked files is refused, and untracking them
+# (git rm -r --cached) is accepted (review CR-010).
+printf '%s\n' t_loc >>"$WORK/$UPL_LOC"
+expect_ok "fixture: the tracked project t_loc named in the local list again (make git-upload-list)" mk git-upload-list
+printf '%s\n' "changed" >>"$WORK/projects/t_loc/Makefile"
+PROT_RULE="$UPL_R_LOC"
+expect_ok "git-commit refuses a change of a tracked file of a local project (rule $UPL_R_LOC)" \
+    prot_refused projects/t_loc/Makefile
+PROT_RULE='[1-6]'
+w rm -r -q --cached -- projects/t_loc src/app/t_loc
+expect_ok "git-commit accepts the untracking of a local project" commit_accepted "chore: local project untracked"
+expect_eq "  nothing of the project is tracked any more" "" "$(w ls-files -- projects/t_loc src/app/t_loc)"
+expect_ok "  the commit holds the deletion of projects/t_loc/Makefile" \
+    grep -qxF projects/t_loc/Makefile <(last_files)
+expect_ok "  the files stay in the working tree" test -f "$WORK/projects/t_loc/Makefile" -a -f "$WORK/src/app/t_loc/main.c"
+upl_restore
 # A1: a private or an ai name in the import list changes nothing for
 # that IP.
 printf '%s\n' p_ip a_ip >>"$WORK/$UPL_IMP"

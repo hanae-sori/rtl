@@ -30,7 +30,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-unset NAME BOARD PART VERSION VIVADO_VERSION CATEGORY KIND MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
+unset NAME BOARD PART VERSION VIVADO_VERSION CATEGORY KIND LOCAL MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 
 WS="$TMP/ws"
@@ -1095,6 +1095,264 @@ for b in $BOARD_NAMES; do
     expect_grep "board $b sets FPGA_PART" '^set FPGA_PART [^ "{}]+$' \
         "$(ls "$RTL_ROOT"/boards/*/"$b"/config.tcl | head -n 1)"
 done
+
+# Local system projects (make project LOCAL=1): the name goes into
+# common/scripts/local_projects.txt and into the upload list block
+# of the root .gitignore before the project is created; LOCAL comes
+# from the command line only; on main the name is not added.
+WSL="$TMP/ws_local"
+m5_ws "$WSL" yes
+mkdir -p "$WSL/projects"
+git -C "$WSL" init -q
+git -C "$WSL" symbolic-ref HEAD refs/heads/develop/develop_20260101
+LOCL="$WSL/common/scripts/local_projects.txt"
+# loc_lines <dir>: the project lines of the generated block.
+loc_lines() {
+    awk '/^# END UPLOAD LISTS$/ { f = 0 } f && /^\/(projects|src\/app)\// { print } /^# BEGIN UPLOAD LISTS / { f = 1 }' \
+        "$1/.gitignore"
+}
+expect_ok "make project LOCAL=1 creates a local project" \
+    mk_in "$WSL" project NAME=t_loc BOARD=zedboard LOCAL=1
+cp "$OUT" "$TMP/loc_out.txt"
+expect_file "  the project exists" "$WSL/projects/t_loc/Makefile"
+expect_file "  its application directory exists" "$WSL/src/app/t_loc/.gitkeep"
+expect_eq "  the local list holds the name" "t_loc" "$(cat "$LOCL")"
+expect_eq "  the block holds the two lines of the project" \
+    "$(printf '%s\n' /projects/t_loc /src/app/t_loc)" "$(loc_lines "$WSL")"
+expect_ignored "  git ignores the project and its application sources" "$WSL" yes \
+    projects/t_loc/Makefile projects/t_loc/docs/SPEC.md projects/t_loc/src/tb/.gitkeep src/app/t_loc/.gitkeep
+expect_eq "  git add -A (dry run) adds no path of the project" "" \
+    "$(dry_adds "$WSL" | grep -E '^(projects|src/app)/t_loc/')"
+expect_grep "  the output says that the project is not uploaded" \
+    "^\[INFO\] LOCAL=1: 't_loc' was added to the local list common/scripts/local_projects\.txt" "$TMP/loc_out.txt"
+expect_grep "  the summary says local only" '^Upload   : local only \(not uploaded\)$' "$TMP/loc_out.txt"
+expect_ok "make project without LOCAL creates an uploaded project" \
+    mk_in "$WSL" project NAME=t_pub BOARD=zedboard
+cp "$OUT" "$TMP/loc_pub.txt"
+expect_ignored "  git does not ignore it" "$WSL" no projects/t_pub/Makefile src/app/t_pub/.gitkeep
+expect_grep "  the summary says uploaded" '^Upload   : with the repository$' "$TMP/loc_pub.txt"
+expect_eq "  the local list is unchanged" "t_loc" "$(cat "$LOCL")"
+# A name that is in the list already: a local project without LOCAL=1.
+printf '%s\n' t_loc2 >>"$LOCL"
+mk_in "$WSL" git-upload-list >"$OUT" 2>&1
+expect_ok "make project of a listed name, without LOCAL" mk_in "$WSL" project NAME=t_loc2 BOARD=zedboard
+cp "$OUT" "$TMP/loc_listed.txt"
+expect_grep "  the output says that it is in the local list" \
+    "^\[INFO\] 't_loc2' is in the local list" "$TMP/loc_listed.txt"
+expect_eq "  the list holds each name once" "$(printf '%s\n' t_loc t_loc2)" "$(cat "$LOCL")"
+expect_ok "make project LOCAL=1 of a listed name" mk_in "$WSL" project NAME=T_Loc3 BOARD=zedboard LOCAL=1
+expect_eq "  a name with upper case letters is added as it is" \
+    "$(printf '%s\n' t_loc t_loc2 T_Loc3)" "$(cat "$LOCL")"
+# Refusals: nothing is created and the list stays.
+cp "$LOCL" "$TMP/loc_list_before"
+cp "$WSL/.gitignore" "$TMP/loc_gi_before"
+loc_unchanged() {
+    cmp -s "$TMP/loc_list_before" "$LOCL" && cmp -s "$TMP/loc_gi_before" "$WSL/.gitignore" &&
+        [[ ! -e "$WSL/projects/$1" && ! -e "$WSL/src/app/$1" ]]
+}
+expect_fail "LOCAL from the environment refused" "LOCAL comes from the environment" \
+    env LOCAL=1 make -C "$WSL" --no-print-directory project NAME=t_env BOARD=zedboard
+expect_ok "  nothing created, list and .gitignore unchanged" loc_unchanged t_env
+expect_fail "LOCAL with another value refused" "Invalid LOCAL" \
+    mk_in "$WSL" project NAME=t_val BOARD=zedboard LOCAL=yes
+expect_ok "  nothing created, list and .gitignore unchanged" loc_unchanged t_val
+# loc_files_unchanged: the list and .gitignore as before.
+loc_files_unchanged() {
+    cmp "$TMP/loc_list_before" "$LOCL" && cmp "$TMP/loc_gi_before" "$WSL/.gitignore"
+}
+expect_fail "LOCAL=1 of an existing project refused" "Project already exists" \
+    mk_in "$WSL" project NAME=t_pub BOARD=zedboard LOCAL=1
+expect_ok "  list and .gitignore unchanged" loc_files_unchanged
+expect_fail "make ip refuses LOCAL (review CR-008)" "LOCAL applies to make project only" \
+    mk_in "$WSL" ip NAME=t_iploc CATEGORY=bus LOCAL=1
+expect_eq "  no IP project created" "" "$(ls -d "$WSL"/ip_projects/*/*/t_iploc 2>/dev/null)"
+for b in main master; do
+    git -C "$WSL" symbolic-ref HEAD "refs/heads/$b"
+    expect_fail "LOCAL=1 on $b refused" "create the local project on a development branch" \
+        mk_in "$WSL" project NAME=t_main BOARD=zedboard LOCAL=1
+    expect_ok "  nothing created, list and .gitignore unchanged" loc_unchanged t_main
+done
+git -C "$WSL" symbolic-ref HEAD refs/heads/main
+expect_ok "a listed name is created on main (no tracked file changes)" \
+    mk_in "$WSL" project NAME=t_loc2b BOARD=zedboard
+git -C "$WSL" symbolic-ref HEAD refs/heads/develop/develop_20260101
+# The block cannot be written (a marker line is missing): the name is
+# taken out of the list again and nothing is created.
+grep -v '^# END UPLOAD LISTS$' "$WSL/.gitignore" >"$TMP/loc_gi_nomark"
+cp "$TMP/loc_gi_nomark" "$WSL/.gitignore"
+expect_fail "LOCAL=1 without the marker lines refused" "do not keep 't_nomark' local" \
+    mk_in "$WSL" project NAME=t_nomark BOARD=zedboard LOCAL=1
+expect_ok "  the list is restored" cmp "$TMP/loc_list_before" "$LOCL"
+expect_eq "  nothing created" "" "$(ls -d "$WSL/projects/t_nomark" "$WSL/src/app/t_nomark" 2>/dev/null)"
+cp "$TMP/loc_gi_before" "$WSL/.gitignore"
+# A later line of .gitignore opens the project again: the block is
+# written, the check finds the project not ignored, and the list and
+# .gitignore are put back byte for byte (review CR-001, CR-005,
+# CR-010).
+printf '%s\n' '!/projects/t_neg/' >>"$WSL/.gitignore"
+cp "$WSL/.gitignore" "$TMP/loc_gi_neg"
+expect_fail "LOCAL=1 refused when a later line opens the project again" "do not keep 't_neg' local" \
+    mk_in "$WSL" project NAME=t_neg BOARD=zedboard LOCAL=1
+expect_ok "  the list is restored" cmp "$TMP/loc_list_before" "$LOCL"
+expect_ok "  .gitignore is restored byte for byte" cmp "$TMP/loc_gi_neg" "$WSL/.gitignore"
+expect_eq "  nothing created" "" "$(ls -d "$WSL/projects/t_neg" "$WSL/src/app/t_neg" 2>/dev/null)"
+cp "$TMP/loc_gi_before" "$WSL/.gitignore"
+# A failure after the name was added (chmod of the staged project
+# fails): the list and .gitignore are put back, nothing is created,
+# and no temporary file stays (review CR-001, CR-004).
+LOC_STUB="$TMP/loc_stub"
+LOC_TMPDIR="$TMP/loc_tmpdir"
+mkdir -p "$LOC_STUB" "$LOC_TMPDIR"
+cat >"$LOC_STUB/chmod" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+    */.t_fail*) echo "chmod: stub failure" >&2; exit 1 ;;
+esac
+exec /bin/chmod "$@"
+STUB
+/bin/chmod +x "$LOC_STUB/chmod"
+expect_fail "LOCAL=1 with a failure after the name was added" "stub failure" \
+    env PATH="$LOC_STUB:$PATH" TMPDIR="$LOC_TMPDIR" make -C "$WSL" --no-print-directory \
+    project NAME=t_fail BOARD=zedboard LOCAL=1
+expect_ok "  nothing created, list and .gitignore put back" loc_unchanged t_fail
+expect_eq "  no temporary file left below projects/ or in TMPDIR" "" \
+    "$(ls -A "$WSL/projects" | grep '^\.' ; ls -A "$LOC_TMPDIR")"
+expect_ok "LOCAL=1 with the same TMPDIR and no failure" \
+    env TMPDIR="$LOC_TMPDIR" make -C "$WSL" --no-print-directory project NAME=t_fail BOARD=zedboard LOCAL=1
+expect_eq "  no temporary file left in TMPDIR after a successful run" "" "$(ls -A "$LOC_TMPDIR")"
+cp "$LOCL" "$TMP/loc_list_before"
+cp "$WSL/.gitignore" "$TMP/loc_gi_before"
+# The same failure while the block is behind another list (an import
+# name without make git-upload-list): .gitignore comes back byte for
+# byte, without the lines of that name (review CR-102).
+printf '%s\n' t_pend >>"$WSL/common/scripts/upload_imports.txt"
+expect_fail "LOCAL=1 with a failure while the block is behind the import list" "stub failure" \
+    env PATH="$LOC_STUB:$PATH" TMPDIR="$LOC_TMPDIR" make -C "$WSL" --no-print-directory \
+    project NAME=t_fail2 BOARD=zedboard LOCAL=1
+expect_ok "  nothing created, list and .gitignore put back byte for byte" loc_unchanged t_fail2
+expect_eq "  .gitignore holds no line of the pending import name" "0" "$(grep -c t_pend "$WSL/.gitignore")"
+: >"$WSL/common/scripts/upload_imports.txt"
+# The run ends right after the final move (mv renames the staged
+# project and then fails, as an interrupt at that point would): the
+# project exists, so the name stays in the list and the block and the
+# project stays ignored (review CR-101).
+cat >"$LOC_STUB/mv" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+    */.t_mvw.*) /bin/mv "$@"; exit 130 ;;
+esac
+exec /bin/mv "$@"
+STUB
+/bin/chmod +x "$LOC_STUB/mv"
+expect_fail "LOCAL=1 ending right after the final move" "stays in the local list" \
+    env PATH="$LOC_STUB:$PATH" TMPDIR="$LOC_TMPDIR" make -C "$WSL" --no-print-directory \
+    project NAME=t_mvw BOARD=zedboard LOCAL=1
+expect_file "  the project exists" "$WSL/projects/t_mvw/Makefile"
+expect_eq "  the local list holds the name" "1" "$(grep -cxF t_mvw "$LOCL")"
+expect_ignored "  git ignores the project" "$WSL" yes projects/t_mvw/Makefile src/app/t_mvw/.gitkeep
+expect_eq "  no temporary file left in TMPDIR" "" "$(ls -A "$LOC_TMPDIR")"
+rm -f "$LOC_STUB/mv"
+cp "$LOCL" "$TMP/loc_list_before"
+cp "$WSL/.gitignore" "$TMP/loc_gi_before"
+# A name that was put into the list by hand, without
+# make git-upload-list: the block does not hold it, so nothing is
+# created (review CR-002, SR-002).
+printf '%s\n' t_stale >>"$LOCL"
+cp "$LOCL" "$TMP/loc_list_stale"
+expect_fail "a listed name whose block lines are missing is refused" "run make git-upload-list" \
+    mk_in "$WSL" project NAME=t_stale BOARD=zedboard
+expect_fail "  also with LOCAL=1" "run make git-upload-list" \
+    mk_in "$WSL" project NAME=t_stale BOARD=zedboard LOCAL=1
+expect_eq "  nothing created" "" "$(ls -d "$WSL/projects/t_stale" "$WSL/src/app/t_stale" 2>/dev/null)"
+expect_ok "  the list is left as it was" cmp "$TMP/loc_list_stale" "$LOCL"
+expect_ok "  .gitignore is left as it was" cmp "$TMP/loc_gi_before" "$WSL/.gitignore"
+cp "$TMP/loc_list_before" "$LOCL"
+# git tracks a file below a directory of the project already: a
+# local project is refused (review CR-009).
+mkdir -p "$WSL/src/app/t_trk"
+echo "int main(void) { return 0; }" >"$WSL/src/app/t_trk/main.c"
+git -C "$WSL" add -- src/app/t_trk/main.c
+expect_fail "LOCAL=1 refused while git tracks a file below src/app/<name>/" "a local project holds no tracked file" \
+    mk_in "$WSL" project NAME=t_trk BOARD=zedboard LOCAL=1
+expect_ok "  list and .gitignore unchanged" loc_files_unchanged
+expect_eq "  no project created" "" "$(ls -d "$WSL/projects/t_trk" 2>/dev/null)"
+git -C "$WSL" rm -q --cached -- src/app/t_trk/main.c
+rm -rf "$WSL/src/app/t_trk"
+# The same for a name that is in the list and the block already
+# (review CR-102).
+printf '%s\n' t_trk2 >>"$LOCL"
+mk_in "$WSL" git-upload-list >"$OUT" 2>&1
+mkdir -p "$WSL/src/app/t_trk2"
+echo "int main(void) { return 0; }" >"$WSL/src/app/t_trk2/main.c"
+git -C "$WSL" add -f -- src/app/t_trk2/main.c
+expect_fail "a listed name refused while git tracks a file below src/app/<name>/" "a local project holds no tracked file" \
+    mk_in "$WSL" project NAME=t_trk2 BOARD=zedboard
+expect_eq "  no project created" "" "$(ls -d "$WSL/projects/t_trk2" 2>/dev/null)"
+git -C "$WSL" rm -q --cached -- src/app/t_trk2/main.c
+rm -rf "$WSL/src/app/t_trk2"
+cp "$TMP/loc_list_before" "$LOCL"
+cp "$TMP/loc_gi_before" "$WSL/.gitignore"
+# A name that the list cannot hold (a non-ASCII letter that the
+# name check accepts under a UTF-8 locale) is refused before
+# anything changes (review CR-007, SR-003).
+LOC_UTF8="$(locale -a 2>/dev/null | grep -ixE 'en_US\.utf-?8' | head -n 1)"
+LOC_NA="t$(printf '\303\251')"
+if [[ -z "$LOC_UTF8" ]]; then
+    echo "[NOT TESTED] make project LOCAL=1 with a non-ASCII name: no en_US UTF-8 locale in 'locale -a'."
+elif ! env LC_ALL="$LOC_UTF8" bash -c '[[ "$1" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]' _ "$LOC_NA"; then
+    echo "[NOT TESTED] make project LOCAL=1 with a non-ASCII name: the name check refuses it under $LOC_UTF8."
+else
+    expect_fail "LOCAL=1 with a name the local list cannot hold" "cannot hold" \
+        env LC_ALL="$LOC_UTF8" make -C "$WSL" --no-print-directory project NAME="$LOC_NA" BOARD=zedboard LOCAL=1
+    expect_ok "  nothing created, list and .gitignore unchanged" loc_unchanged "$LOC_NA"
+fi
+# Shell options from the environment do not change the comparison of
+# names (review SR-005): T_LOC is not the listed t_loc.
+expect_ok "make project with BASHOPTS=nocasematch in the environment" \
+    env BASHOPTS=nocasematch make -C "$WSL" --no-print-directory project NAME=T_LOC BOARD=zedboard
+cp "$OUT" "$TMP/loc_nocase.txt"
+expect_grep "  a name in another letter case is not taken as listed" '^Upload   : with the repository$' \
+    "$TMP/loc_nocase.txt"
+# A refused local list stops make project, with and without LOCAL.
+printf '%s\n' 'bad name' >>"$LOCL"
+expect_fail "a refused local list stops make project" "The local list is refused" \
+    mk_in "$WSL" project NAME=t_badlist BOARD=zedboard
+expect_eq "  nothing created" "" "$(ls -d "$WSL/projects/t_badlist" "$WSL/src/app/t_badlist" 2>/dev/null)"
+cp "$TMP/loc_list_before" "$LOCL"
+# Outside a git repository LOCAL=1 adds the name to the list only.
+WSLN="$TMP/ws_local_nogit"
+m5_ws "$WSLN" yes
+mkdir -p "$WSLN/projects"
+if git -C "$WSLN" rev-parse --show-toplevel >/dev/null 2>&1; then
+    echo "[NOT TESTED] make project LOCAL=1 outside a git repository: the temporary directory is inside one."
+else
+    expect_ok "make project LOCAL=1 outside a git repository" \
+        mk_in "$WSLN" project NAME=t_ng BOARD=zedboard LOCAL=1
+    cp "$OUT" "$TMP/loc_nogit.txt"
+    expect_eq "  the local list holds the name" "t_ng" "$(cat "$WSLN/common/scripts/local_projects.txt")"
+    expect_grep "  the output names make git-upload-list" "run make git-upload-list" "$TMP/loc_nogit.txt"
+    printf '%s\n' t_ng2 >>"$WSLN/common/scripts/local_projects.txt"
+    expect_ok "make project of a listed name outside a git repository" \
+        mk_in "$WSLN" project NAME=t_ng2 BOARD=zedboard
+    cp "$OUT" "$TMP/loc_nogit2.txt"
+    expect_grep "  the output names make git-upload-list" "run make git-upload-list" "$TMP/loc_nogit2.txt"
+    if [[ -n "$LOC_UTF8" ]] && env LC_ALL="$LOC_UTF8" bash -c '[[ "$1" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]' _ "$LOC_NA"; then
+        cp "$WSLN/common/scripts/local_projects.txt" "$TMP/loc_nogit_list"
+        expect_fail "LOCAL=1 with a name the local list cannot hold, outside a git repository" "cannot hold" \
+            env LC_ALL="$LOC_UTF8" make -C "$WSLN" --no-print-directory project NAME="$LOC_NA" BOARD=zedboard LOCAL=1
+        expect_ok "  the list is unchanged" cmp "$TMP/loc_nogit_list" "$WSLN/common/scripts/local_projects.txt"
+    fi
+fi
+
+# FPGA part names with upper case letters (for example a Kria part).
+expect_ok "make ip accepts a part with upper case letters" \
+    mk_in "$WSL" ip NAME=t_uppart CATEGORY=bus PART=xck26-sfvc784-2LV-c
+expect_grep "  the project names the part as given" 'xck26-sfvc784-2LV-c' \
+    "$WSL/ip_projects/private/bus/t_uppart/vivado/config.tcl"
+expect_fail "a part that starts with '-' is refused" "Invalid FPGA part" \
+    mk_in "$WSL" ip NAME=t_badpart2 CATEGORY=bus PART=-xc7
+expect_fail "a part with '/' is refused" "Invalid FPGA part" \
+    mk_in "$WSL" ip NAME=t_badpart3 CATEGORY=bus PART=xc7/../x
 
 WSN="$TMP/ws_noip"
 m5_ws "$WSN" no
@@ -2216,13 +2474,79 @@ ul_usage() {
 ul_run
 expect_eq "upload list reader without a list name: non-zero exit, nothing on stdout, [ERROR] line (I2)" "fail::1" \
     "$(ul_usage)"
-expect_eq "  the usage line names both lists (I2)" \
-    "[ERROR] Usage: upload_list.sh <imports|releases> [<file>]" "$(cat "$TMP/ul_err")"
+expect_eq "  the usage line names the lists (I2)" \
+    "[ERROR] Usage: upload_list.sh <imports|releases|locals> [<file>]" "$(cat "$TMP/ul_err")"
 for a in other ips IMPORTS; do
     ul_run "$a"
     expect_eq "upload list reader with the unknown list name '$a': non-zero exit, nothing on stdout, [ERROR] line (I2)" \
         "fail::1" "$(ul_usage)"
 done
+
+# The local list (common/scripts/local_projects.txt, list name
+# locals): project names, which may hold upper case letters and may
+# be a reserved name of the source tree; the other rules are those
+# of the two IP lists.
+ULL="$WSUL/common/scripts/local_projects.txt"
+expect_eq "local list: shipped as a regular file, not a symbolic link" "yes" \
+    "$([[ -f "$RTL_ROOT/common/scripts/local_projects.txt" && ! -L "$RTL_ROOT/common/scripts/local_projects.txt" ]] &&
+        echo yes || echo no)"
+expect_eq "local list: the shipped list holds no name" "" \
+    "$(grep -v '^[[:space:]]*$' "$RTL_ROOT/common/scripts/local_projects.txt")"
+ul_run locals
+expect_eq "local list: the shipped list: exit 0, no output" "0::" \
+    "$RC:$(cat "$TMP/ul_out"):$(cat "$TMP/ul_err")"
+printf '%s\n' kv260_demo EVAL_Board2 '' common a >"$ULL"
+ul_run locals
+expect_eq "local list: project names in file order, upper case letters and tree names accepted, blank lines skipped" \
+    "0:kv260_demo EVAL_Board2 common a:" "$RC:$(tr '\n' ' ' <"$TMP/ul_out" | sed 's/ $//'):$(cat "$TMP/ul_err")"
+# ul_local_refused <name> <content...>: the list with these lines is
+# refused: non-zero exit, nothing on stdout, one [ERROR] line that
+# names the file and not the line.
+ul_local_refused() {
+    local name="$1"
+    shift
+    printf '%s\n' "$@" >"$ULL"
+    ul_run locals
+    expect_eq "local list refused: $name" "fail::1:yes:no" \
+        "$([[ "$RC" != 0 ]] && echo fail || echo ok):$(cat "$TMP/ul_out"):$(grep -c '^\[ERROR\] ' "$TMP/ul_err"):$(grep -qF \
+            common/scripts/local_projects.txt "$TMP/ul_err" && echo yes || echo no):$(grep -qi qzxv "$TMP/ul_err" &&
+            echo yes || echo no)"
+}
+ul_local_refused "a name that starts with a digit" ok_name 1qzxv
+ul_local_refused "a name that starts with '_'" _qzxv
+ul_local_refused "a name with '-'" qzxv-b
+ul_local_refused "a name with '/'" qzxv/b
+ul_local_refused "a name with a wildcard" 'qzxv*'
+ul_local_refused "a name with a space" 'qzxv b'
+ul_local_refused "a name with a trailing space" 'qzxv '
+ul_local_refused "a name with a leading '!'" '!qzxv'
+ul_local_refused "a comment line" '# qzxv'
+ul_local_refused "a name twice" qzxv other qzxv
+printf 'qzxv\r\n' >"$ULL"
+ul_run locals
+expect_eq "local list refused: a carriage return" "fail:" "$([[ "$RC" != 0 ]] && echo fail || echo ok):$(cat "$TMP/ul_out")"
+rm -f "$ULL"
+ul_run locals
+expect_eq "local list refused: missing file" "fail:" "$([[ "$RC" != 0 ]] && echo fail || echo ok):$(cat "$TMP/ul_out")"
+ln -s upload_imports.txt "$ULL"
+ul_run locals
+expect_eq "local list refused: a symbolic link" "fail:" "$([[ "$RC" != 0 ]] && echo fail || echo ok):$(cat "$TMP/ul_out")"
+rm -f "$ULL"
+: >"$ULL"
+# Shell options from the environment do not change the name rules
+# (review SR-005).
+printf '%s\n' FOO >"$(ul_file imports)"
+RC=0
+(cd "$TMP" && env BASHOPTS=nocasematch "$ULR" imports) >"$TMP/ul_out" 2>"$TMP/ul_err" || RC=$?
+expect_eq "import list: an upper case name is refused also with BASHOPTS=nocasematch in the environment" "fail:" \
+    "$([[ "$RC" != 0 ]] && echo fail || echo ok):$(cat "$TMP/ul_out")"
+: >"$(ul_file imports)"
+# The IP lists keep their own name rule.
+printf '%s\n' EVAL_Board2 >"$(ul_file imports)"
+ul_run imports
+expect_eq "import list: a name with upper case letters is still refused" "fail:" \
+    "$([[ "$RC" != 0 ]] && echo fail || echo ok):$(cat "$TMP/ul_out")"
+: >"$(ul_file imports)"
 
 # Requirements v2: the import list does not stop make ip (the v1
 # refusal of KIND=import with a listed name is gone); a refused list

@@ -12,7 +12,7 @@ set -euo pipefail
 #   LINT_ARG_PROJECT  Project directory
 #                     (ip_projects/<kind>/<category>/<ip_name>).
 #   LINT_ARG_TOP      Top module (HDL_TOP).
-#   LINT_ARG_FILES    .sv files (HDL_FILES).
+#   LINT_ARG_FILES    .sv and .v files (HDL_FILES).
 #   LINT_ARG_DEFINES  NAME or NAME=VALUE defines (LINT_DEFINES).
 #   LINT_ARG_INCDIRS  Include directories.
 # Files and include directories must be inside the workspace;
@@ -104,8 +104,8 @@ fi
 
 FILES=()
 for f in "$@"; do
-    if [[ "$f" != *.sv ]]; then
-        echo "[ERROR] HDL_FILES accepts only .sv files: $f"
+    if [[ "$f" != *.sv && "$f" != *.v ]]; then
+        echo "[ERROR] HDL_FILES accepts only .sv and .v files: $f"
         exit 1
     fi
     # Its physical location could be outside the workspace.

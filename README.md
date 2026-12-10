@@ -8,7 +8,8 @@ the development rules and TREE.md for the directory structure.
 ```bash
 make ip NAME=<ip_name> CATEGORY=<category> [KIND=<kind>] [PART=<fpga_part>]
                                               # ip_projects/<kind>/<category>/<ip_name>/
-make project NAME=<name> BOARD=<board>        # projects/<name>/
+make project NAME=<name> BOARD=<board> [LOCAL=1]
+                                              # projects/<name>/
 make test-generator                           # Generator regression test
 ```
 
@@ -53,16 +54,22 @@ make test-generator                           # Generator regression test
   and category of `ip_projects/`, and at the former place
   `ip_projects/<ip_name>/`), so a source directory of that
   name left without its project is not noticed.
-  `make project` also creates `src/app/<name>/`. An existing
+  `make project` also creates `src/app/<name>/`; with
+  `LOCAL=1` the project stays local (Source Tree, Local
+  system projects). `PART` of `make ip` is a part name of
+  letters, digits, and `-` (for example
+  `xck26-sfvc784-2LV-c`). An existing
   source directory is left untouched. `common` and
   `rtl_common` are not allowed as an IP name, and no name
   whose project the `.gitignore` would ignore as a whole
   (for example `obj_dir`; checked in a git workspace; the
   default deny of imported IPs, lifted by the import list,
   does not count). A
-  failed run removes what it created; a source directory
-  that got other content meanwhile stays and is named in a
-  warning.
+  failed run removes what it created and, with `LOCAL=1`,
+  puts the local list and the `.gitignore` back as they
+  were; a source directory that got other content meanwhile
+  stays and is named in a warning. `make ip` refuses
+  `LOCAL`: an IP stays local by its kind.
 - The default IP part is `xc7z020clg484-1`. Boards are
   defined in `boards/<vendor>/<board>/config.tcl`; the
   boards, their board files and constraint files, and what
@@ -221,16 +228,23 @@ make test-hdl-tree    # Tree check regression test
   `make git-commit`, which also refuses a category that is not
   in `common/scripts/hdl_categories.txt` (the `.gitignore`
   does not check the category).
-- Upload lists, two tracked files:
+- Upload lists, three tracked files:
   - `common/scripts/upload_imports.txt`: the imported IPs
     whose HDL, IP project, and drivers are uploaded. A
     `private` or `ai` IP named there is not affected.
   - `common/scripts/upload_releases.txt`: the IPs whose
     release directories are uploaded.
+  - `common/scripts/local_projects.txt`: the system projects
+    that stay local (see Local system projects below). This
+    list closes what the other two open: a name in it is not
+    uploaded.
 
-  Both start empty. One IP name per line (a lower case
-  letter, then `a-z`, `0-9`, `_`); blank lines are skipped,
-  and there are no comments. This is not the name form of
+  All start empty. In the local list, one project name per
+  line (a letter, then `A-Z`, `a-z`, `0-9`, `_`; the names of
+  the tree are allowed). In the first two, one IP name per line (a lower case
+  letter, then `a-z`, `0-9`, `_`). In every list blank lines
+  are skipped, and there are no comments. The name form of
+  the IP lists is not that of
   `make ip`, which also accepts names the lists cannot hold
   (for example upper case letters, non-ASCII letters where
   the locale lets `make ip` accept them, or the
@@ -241,7 +255,8 @@ make test-hdl-tree    # Tree check regression test
   opens neither `spi_master/` nor
   `spi_master_v1_0/`. A list that is a symbolic link or not
   a regular file, or holds a NUL byte, a line that is not
-  such a name, a reserved name of the tree, or a name twice,
+  a name of its form, a name twice, or, in a list of IPs, a
+  reserved name of the tree,
   is refused,
   and the tools that need it stop (rules:
   `common/rules/DESIGN_RULES.md`, Source Tree;
@@ -273,6 +288,45 @@ make test-hdl-tree    # Tree check regression test
       ip_projects/import/<category>/<ip_name> \
       src/fw/import/<category>/<ip_name>
   ```
+- Local system projects: a system project named in
+  `common/scripts/local_projects.txt` (one project name per
+  line: a letter, then letters, digits, `_`; the match is
+  exact) is not uploaded: `make git-upload-list` writes
+  `/projects/<name>` and `/src/app/<name>` into the
+  generated block (whatever is there: a directory, a
+  symbolic link, a file), and `make git-commit` refuses
+  these two entries and every path below them, also when
+  force-added (rule 10).
+
+  ```bash
+  make project NAME=<name> BOARD=<board> LOCAL=1
+  ```
+
+  adds the name to the list, rewrites the block, and then
+  creates the project, so the project never exists without
+  its ignore lines; a run that fails after that puts both
+  files back as they were. `LOCAL` comes from the make
+  command line only. A name that is in the list already is
+  created as a local project without `LOCAL=1`, in a git
+  workspace only when the block holds its lines (else: run
+  `make git-upload-list` first). A local project is refused
+  while git tracks a file below one of its two directories,
+  and a name the list cannot hold (for example a non-ASCII
+  letter that the locale lets `make project` accept) is
+  refused with `LOCAL=1`. On `main` (or
+  `master`) the name is not added: the list and the
+  `.gitignore` are tracked files; commit them on the
+  development branch with the next `make git-commit`, which
+  prints the names added to and removed from the list. The
+  name is visible in both files; the project is not. A
+  project that was created before its name was in the list
+  is uploaded like every other project: add the name, run
+  `make git-upload-list`, and untrack what is tracked
+  (`git rm -r --cached --ignore-unmatch -- projects/<name> src/app/<name>`).
+  Removing a name uploads the project with the next commit;
+  it needs the same approval as a name added to the other
+  two lists. A local project exists only in the working tree
+  where it was created, and `TREE.md` does not list it.
 - Limits of this protection:
   - Any `.gitignore` other than the root one overrides the
     root rules for the paths below it, the `.gitignore` of a
@@ -284,7 +338,7 @@ make test-hdl-tree    # Tree check regression test
     files, and put no `.gitignore` below a `src/hdl`.
   - `git add -f` overrides the `.gitignore` files.
     `make git-commit` still refuses the paths of its rules
-    1 to 9 and the files that must not be tracked; other
+    1 to 10 and the files that must not be tracked; other
     ignored files (build and simulation outputs, the lint
     summaries of IP projects) are committed when
     force-added.
@@ -344,13 +398,18 @@ make test-lint                # Lint regression test (workspace root)
 ```
 
 - The IP project Makefile sets `HDL_TOP` (top module) and
-  `HDL_FILES` (ordered `.sv` list, each file named
+  `HDL_FILES` (ordered list of `.sv` and `.v` files, each named
   explicitly, no globs; project-relative or absolute, inside
   the workspace; other extensions, files outside the
   workspace, symbolic links, and paths starting with `-` or
   `+` are refused). The sources are named below
   `$(RTL_SRC_DIR)` (the workspace `src/`), for example
   `$(RTL_SRC_DIR)/hdl/private/v_src/<category>/<ip_name>/<file>.sv`.
+  A `.v` file is read like a `.sv` file, as SystemVerilog
+  (the default language of Verilator): a Verilog file that
+  uses a SystemVerilog keyword as a name (for example
+  `wire logic;`) is reported as a syntax error (measured
+  with Verilator 5.053).
   Use
   `=` for `HDL_FILES` when it uses `$(RTL_SRC_DIR)`, because
   `ip.mk` is included at the end of the Makefile. The lint
@@ -558,7 +617,9 @@ make git-sync   # Fast-forward local main to origin/main
   empty `.gitkeep`); (9) a path below `ip/` outside a release
   directory `ip/hanaesori/<ver>/<ip_name>_v<major>_<minor>/`
   of an IP of the release list (directly below
-  `ip/hanaesori/` and `<ver>/`, only an empty `.gitkeep`). In rules 7 and 8
+  `ip/hanaesori/` and `<ver>/`, only an empty `.gitkeep`);
+  (10) `projects/<name>` or `src/app/<name>` of a system
+  project of the local list, and every path below. In rules 7 and 8
   `<category>` is a name of `common/scripts/hdl_categories.txt`.
   Rules 7 and 9 compare the IP name exactly, and rules 7 to 9
   refuse these places in another letter case. Deleting or

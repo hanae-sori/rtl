@@ -22,7 +22,7 @@ include $(dir $(lastword $(MAKEFILE_LIST)))common.mk
 #                written before they existed), or when the reader
 #                refuses the category list.
 #   HDL_TOP      Top module name.
-#   HDL_FILES    Ordered .sv file list, each file named
+#   HDL_FILES    Ordered .sv and .v file list, each file named
 #                explicitly (no globs), project-relative or
 #                absolute, inside the workspace (for example
 #                below $(RTL_SRC_DIR)/hdl/). Assign it with '='
