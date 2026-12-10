@@ -31,7 +31,10 @@ set -euo pipefail
 #   to a checked design file or header), the driver, the
 #   customization GUI and bd/bd.tcl; else the target fails. Two
 #   packaged files must not have the same name. A failed run
-#   leaves no summary and no package.
+#   leaves no summary, and the package that it wrote is removed
+#   (the package of an earlier run may stay when the run stops
+#   before the tool names its package; make release refuses it
+#   without the summary).
 # release: copies that package to
 #   ip/hanaesori/<ver>/<ip_name>_v<major>_<minor>/. Only with
 #   ALLOW_IP_RELEASE=1 in local/env.sh, never over an existing
@@ -299,7 +302,7 @@ if has_link package; then
 fi
 
 mkdir -p "$REPORT_DIR"
-# A run that fails leaves no summary and no package.
+# A run that fails leaves no summary and not the package it wrote.
 # UNCHECKED: the package while its content is not checked yet; it
 # is removed when the run fails, so that no file that must not be
 # packaged stays in the build directory. NOTE: the file in which
@@ -348,8 +351,15 @@ if [[ ! -f "$SUMMARY" ]] || ! grep -qxF -- "- Integrity : PASS" "$SUMMARY"; then
     die "Packaging did not report a passed integrity check ($SUMMARY)."
 fi
 PACKAGE="$(summary_value Output)"
-[[ "$PACKAGE" =~ $PKG_PATTERN && ( -z "$noted" || "$noted" == "$PACKAGE" ) ]] ||
-    die "$SUMMARY names no package, or not the one of this run."
+[[ "$PACKAGE" =~ $PKG_PATTERN ]] || die "$SUMMARY names no package."
+if [[ -n "$noted" && "$noted" != "$PACKAGE" ]]; then
+    # Neither directory was checked: the one of the summary goes
+    # as well.
+    if plain_dir "$PROJECT_DIR/${PACKAGE%/}"; then
+        rm -rf "$PROJECT_DIR/${PACKAGE%/}"
+    fi
+    die "$SUMMARY does not name the package of this run."
+fi
 PACKAGE="${PACKAGE%/}"
 if ! plain_dir "$PROJECT_DIR/$PACKAGE" || [[ ! -f "$PACKAGE/component.xml" ]]; then
     die "No package found: $PACKAGE/component.xml"

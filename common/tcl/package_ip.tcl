@@ -16,6 +16,8 @@
 #   RTL_PKG_SUMMARY  summary file to write (reports/resource/PACKAGE.md)
 #   RTL_PKG_IP_NAME, RTL_PKG_IP_VERSION
 #                    IP_NAME and IP_VERSION as run_package.sh read them
+#   RTL_PKG_OUT_NOTE (optional) file to which the package path is
+#                    written before anything is written there
 # The sources are copied into the package as they are (no
 # encryption). VLNV and version: package/config.tcl. An earlier
 # package of the same build directory is replaced.

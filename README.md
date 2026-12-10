@@ -539,10 +539,13 @@ make test-package             # Packaging regression test (workspace root)
   tracked; every run replaces it) and
   `reports/resource/PACKAGE.md` (VLNV, tool version, result
   of the integrity check, list of the packaged files). The
-  target fails, and no summary and no package are left, when
-  Vivado fails, the integrity check does not pass (a core that
-  names a file the package does not hold counts as failed),
-  or the content check above refuses the package.
+  target fails, no summary is left, and the package that the
+  run wrote is removed, when Vivado fails, the integrity check
+  does not pass (a core that names a file the package does not
+  hold counts as failed), or the content check above refuses
+  the package. A run that stops earlier (an input check, the
+  settings) may leave the package of an earlier run; without
+  the summary `make release` refuses it.
 - `make release` copies that package to
   `ip/hanaesori/<ver>/<IP_NAME>_v<major>_<minor>/`. It needs
   `ALLOW_IP_RELEASE=1` and `ENABLE_VIVADO=1` in
@@ -571,6 +574,123 @@ make test-package             # Packaging regression test (workspace root)
   Vivado and, when Vivado is enabled in `local/env.sh`, the
   packaging itself (about one minute); without Vivado that
   part is NOT TESTED.
+
+## System Build and Software
+
+A system project (`projects/<project_name>/`) is built and run
+with three targets. They are automated for Vivado and Vitis
+Classic 2023.1 only.
+
+```bash
+cd projects/<project_name>
+make bitstream        # block design, bitstream, hardware export
+make vitis            # Vitis workspace: platform and applications
+make run APP=<app>    # download over JTAG and start <app>
+```
+
+Settings (`vivado/config.tcl` of the project):
+
+| Setting | Meaning |
+|---|---|
+| `APP_PROC` | Processor of the platform and the applications, for example `ps7_cortexa9_0` or `psu_cortexa53_0` |
+| `APPS` | Applications; each name is a directory `src/app/<project_name>/<app>/` of the workspace (a letter, then letters, digits, `_`; not `common` and not the project name) |
+| `APP_DRIVERS` | Driver sources that the applications compile: workspace paths `src/fw/<kind>/<category>/<ip_name>` (their `common/` and `standalone/`, or `standalone/src/` when it exists). Leave an IP out when its packaged IP carries the driver: the platform builds that one |
+
+Files of the project that the targets use:
+
+| File | Use |
+|---|---|
+| `vivado/bd.tcl` | Required by `make bitstream`: creates exactly one block design with at least one cell. It is sourced once, when the project has no block design yet. Its last command must not give the value 1, 2, or 3: scripts of `write_bd_tcl` return these values on an error, and the target stops |
+| `vivado/bsp.tcl` | Optional: sourced by `make vitis` after the platform was created and before it is generated (`bsp config`, `bsp setlib`). NOT TESTED with the tool |
+| `vivado/run_<app>.tcl` | Optional: sourced by `make run` after the application was started (for example to read results over JTAG) |
+| `src/app/<project_name>/<app>/lscript.ld` | Optional linker script of the application |
+| `src/app/<project_name>/common/` | Optional sources shared by every application |
+
+- `make bitstream` creates the Vivado project when it does not
+  exist (as `make vivado-project` does), registers
+  `ip/hanaesori/<ver>/` as the IP repository, sources
+  `vivado/bd.tcl`, validates the block design, makes its
+  wrapper the top, runs synthesis and implementation up to the
+  bitstream (`FPGA_BUILD_JOBS` runs, `VIVADO_MAX_THREADS`
+  threads), prints the worst setup and hold slack, and writes
+  `<project_name>.xsa` with the bitstream into
+  `vivado/build/<ver>/<BOARD>/`. An existing project is
+  continued, never recreated: remove the build directory to
+  build from the start. The target does not fail on negative
+  slack: read the `TIMING:` line. It stops for a Vivado
+  version other than 2023.1. The hardware export is written
+  when the runs ran, when it is missing, and when it is
+  older than the bitstream; a run that builds nothing keeps
+  it, because every export differs from the one before (it
+  holds the time it was written).
+- A run that stops in the block design step (a cell whose IP
+  is not released yet, an error of `vivado/bd.tcl`, a failed
+  validation) leaves a block design without its wrapper in
+  the project. The next `make bitstream` refuses such a
+  project: remove the build directory and run it again. When
+  `ip/hanaesori/<ver>/` does not exist, the target says that
+  no released IP is registered.
+- `VIVADO_MAX_THREADS` limits the threads of the session and
+  of the runs it starts: Vivado writes the value into the
+  scripts of the runs (measured with the value 3: synthesis,
+  the out-of-context runs, and implementation reported 3).
+- `make vitis` needs that hardware export. It creates the
+  workspace `<project_name>.sdk/` beside it: one platform with
+  a standalone domain on `APP_PROC`, and one application per
+  name of `APPS`. Sources are linked into the applications, not
+  copied. An existing workspace is never overwritten: remove
+  `<project_name>.sdk/` to create it again, also after a run
+  that failed (it leaves the workspace) and after
+  `make bitstream` wrote a new hardware export. The ELF of an
+  application is `<project_name>.sdk/<app>/Debug/<app>.elf`.
+- The links are made file by file when the workspace is
+  created: a source file added later needs a new workspace,
+  and of two files with one name in the linked directories
+  (and the application template) the one linked last is
+  used. `APPS` names each application once, and no
+  application has the name `<app>_system` of another one's
+  system project. No symbolic link may lie on the way to the
+  application directories or to the driver sources of
+  `APP_DRIVERS`; links inside those directories are not
+  checked.
+- `make run APP=<app>` programs the bitstream of the platform,
+  initializes the processing system, and downloads and starts
+  the application; the board is connected over JTAG to this
+  machine. Zynq-7000 (`ps7_cortexa9_*`): `ps7_init`. Zynq
+  UltraScale+ (`psu_cortexa53_*`): JTAG boot mode, then the
+  FSBL of the platform (the PMU firmware is not loaded). The
+  application is left running. Bitstream, hardware
+  description, and initialization are those of the platform,
+  as `make vitis` took them: the target stops when the
+  hardware export in the build directory differs from the
+  platform's. It expects exactly one board on the JTAG
+  cables of this machine: with several boards the targets
+  are not told apart (NOT IMPLEMENTED).
+- The software tool is taken from `local/env.sh`
+  (`ENABLE_SW_TOOL=1`, `SW_TOOL=vitis_classic`,
+  `SW_TOOL_VERSION=2023.1`, `SW_TOOL_ROOT`; `VIVADO_VERSION`
+  must be the same version). Without an X display the tool is
+  started through `xvfb-run`.
+- Verified with Vivado and Vitis 2023.1 on a small design (a
+  processing system and one packaged AXI4-Lite IP with a
+  driver): `make bitstream` and `make vitis` for `zedboard`
+  and `kv260`, both with `BOARD_MODE board_part`; for
+  `zedboard` also a rerun of a finished and of an unfinished
+  project, and a workspace with two applications, shared
+  sources, a driver of `APP_DRIVERS`, and a linker script.
+  NOT TESTED:
+  `make run` on a board (both families), `BOARD_MODE part`,
+  other boards, `vivado/bsp.tcl`, more than one processor.
+- NOT IMPLEMENTED: Versal, MicroBlaze and Cortex-R5
+  applications, Xilinx SDK (Vivado 2019.1), Vitis Unified
+  (2025.2), boot images, Linux and PYNQ images.
+- `make test-project-flow` checks the targets, the tool
+  wrapper, and the decisions and command sequences of the
+  three scripts with stand-ins for the tools (the scripts run
+  in `tclsh`; without it those rows are NOT TESTED). The
+  tools themselves are not part of it: project creation, the
+  block design, the runs, the platform, the applications,
+  and the download.
 
 ## RTL File Headers
 

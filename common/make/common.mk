@@ -38,6 +38,13 @@ ifeq ($(PROJECT_TYPE),ip)
 	@echo "                        plain sources; vivado/build/<ver>/<part>/package/)"
 	@echo " make release         : Copy the package to ip/hanaesori/<ver>/ (local)"
 endif
+ifeq ($(PROJECT_TYPE),project)
+	@echo " make bitstream       : Block design (vivado/bd.tcl), bitstream, and"
+	@echo "                        hardware export (vivado/build/<ver>/<BOARD>/)"
+	@echo " make vitis           : Vitis workspace with the platform and the"
+	@echo "                        applications of APPS (Vitis Classic 2023.1)"
+	@echo " make run APP=<app>   : Download over JTAG and start the application"
+endif
 	@echo "================================================"
 
 info:

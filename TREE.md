@@ -85,19 +85,24 @@
 │   │   ├── run_package.sh
 │   │   ├── run_verilator.sh
 │   │   ├── run_vivado.sh
+│   │   ├── run_xsct.sh
 │   │   ├── test_check_hdl_tree.sh
 │   │   ├── test_create_project.sh
 │   │   ├── test_git_workflow.sh
 │   │   ├── test_lint.sh
 │   │   ├── test_package.sh
+│   │   ├── test_project_flow.sh
 │   │   ├── test_rtl_header.sh
 │   │   ├── upload_imports.txt
 │   │   ├── upload_list.sh
 │   │   └── upload_releases.txt
 │   ├── tcl
+│   │   ├── build_project.tcl
 │   │   ├── create_project.tcl
+│   │   ├── create_vitis.tcl
 │   │   ├── package_ip.tcl
-│   │   └── rtl_common.tcl
+│   │   ├── rtl_common.tcl
+│   │   └── run_app.tcl
 │   └── templates
 │       ├── env.sh.example
 │       ├── ip_project
@@ -156,5 +161,5 @@
     └── tb
         └── common
 
-80 directories, 73 files
+80 directories, 78 files
 ~~~

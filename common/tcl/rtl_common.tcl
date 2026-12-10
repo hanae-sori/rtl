@@ -27,8 +27,15 @@ proc ::rtl::fail {text} {
     error "\[RTL\] $text"
 }
 
-# Running Vivado version as <year>.<release> (e.g. 2023.1).
+# Running Vivado version as <year>.<release> (e.g. 2023.1). A
+# script that runs in xsct, which has no version command, sets
+# ::rtl::tool_version first (the Vivado version whose build
+# directory holds the hardware export).
 proc ::rtl::vivado_version {} {
+    variable tool_version
+    if {[info exists tool_version]} {
+        return $tool_version
+    }
     if {![regexp {^([0-9]{4}\.[0-9]+)} [version -short] -> ver]} {
         ::rtl::fail "Cannot parse Vivado version: [version -short]"
     }
@@ -74,6 +81,10 @@ proc ::rtl::load_project {project_dir type name} {
         variable FPGA_PART ""
         variable BOARD ""
         variable BOARD_MODE part
+        variable APP_PROC ""
+        variable APPS {}
+        variable APP_DRIVERS {}
+        variable APP_TEMPLATE "Empty Application(C)"
     }
     namespace eval ::rtl::project [list source $config]
     namespace eval ::rtl::project [list source $compat]
@@ -165,6 +176,13 @@ proc ::rtl::hw_export_file {} {
 proc ::rtl::sdk_dir {} {
     variable cfg
     return [file join [::rtl::build_dir] $cfg(name).sdk]
+}
+
+# Released IP of the running Vivado version: ip/hanaesori/<ver>/.
+proc ::rtl::ip_repo_dir {} {
+    variable root
+    variable cfg
+    return [file join $root ip hanaesori [::rtl::version_token $cfg(version)]]
 }
 
 # Files under a directory (recursive) matching glob patterns.
