@@ -41,7 +41,7 @@ GIT_WORKFLOW := "$(SCRIPT_DIR)/git_workflow.sh"
 
 .PHONY: help
 .PHONY: project ip tree test-generator rtl-header test-rtl-header test-lint
-.PHONY: test-package test-project-flow
+.PHONY: test-package test-project-flow test-sim
 .PHONY: check-hdl-tree test-hdl-tree
 .PHONY: env-init env env-show
 .PHONY: env-cpu env-vivado env-verilator clean-local
@@ -79,6 +79,7 @@ help:
 	@echo " make test-generator      : Run project generator regression test"
 	@echo " make test-rtl-header     : Run RTL header tool regression test"
 	@echo " make test-lint           : Run IP lint (make lint) regression test"
+	@echo " make test-sim            : Run IP simulation (make sim) regression test"
 	@echo " make test-package        : Run IP packaging (make package, make release)"
 	@echo "                            regression test"
 	@echo " make test-project-flow   : Run system flow (make bitstream, make vitis,"
@@ -156,6 +157,9 @@ test-rtl-header:
 
 test-lint:
 	@"$(SCRIPT_DIR)/test_lint.sh"
+
+test-sim:
+	@"$(SCRIPT_DIR)/test_sim.sh"
 
 test-package:
 	@"$(SCRIPT_DIR)/test_package.sh"

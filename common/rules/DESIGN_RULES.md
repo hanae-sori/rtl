@@ -1,7 +1,7 @@
 # Design Rules
 
 Applies to all RTL design files. Testbench rules:
-`TB_RULES.md` (planned).
+`TB_RULES.md`.
 
 ## Source Tree
 
@@ -343,12 +343,14 @@ Code shared by several IPs has the reserved name `common`:
   nothing of the shared code (`IP_RULES.md`).
 - Add shared macros only to `rtl_defs.svh` and shared
   functions only to `rtl_func.svh`.
-- `make lint` (IP projects) adds these include paths, each
-  only where it exists. `make package` takes the headers
-  directly in the IP's own `include/` and refuses files of
-  `private/`. Planned, not implemented yet: include-path
-  setup in the simulation and Vivado project flows. Until
-  then, pass the include paths manually there.
+- `make lint` and `make sim` (IP projects) add these include
+  paths, each only where it exists; `make sim` adds
+  `src/tb/common/include` and the project's `src/tb` and
+  compiles `sim.svh` first where it exists. `make package`
+  takes the headers directly in the IP's own `include/` and
+  refuses files of `private/`. Planned, not implemented yet:
+  include-path setup in the Vivado project flow. Until then,
+  pass the include paths manually there.
 - System projects (`projects/`) are block designs. Their own
   simple modules (`instance/`) are tracked in the workspace
   repository; they use IP only as packaged IP from

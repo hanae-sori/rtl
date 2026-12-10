@@ -476,6 +476,92 @@ make test-lint                # Lint regression test (workspace root)
   a symbolic link, the target fails and `reports/lint/` is not
   changed.
 
+## IP Simulation
+
+    make sim                              # all three ways (IP project)
+    make sim SIMULATOR=verilator TB=sv    # Verilator, Verilog/SystemVerilog testbench
+    make sim SIMULATOR=verilator TB=cpp   # Verilator, C++ testbench
+    make sim SIMULATOR=xsim               # Vivado simulator, Verilog/SystemVerilog testbench
+    make test-sim                         # Simulation regression test (workspace root)
+
+`make sim` simulates an IP with the design files of `HDL_FILES`
+and the testbench that the project Makefile names:
+
+| Variable | Meaning |
+|---|---|
+| `SIM_TOP` | Top module of the Verilog/SystemVerilog testbench |
+| `SIM_FILES` | Its `.sv` and `.v` files, each named explicitly |
+| `SIM_CPP_FILES` | `.cpp` and `.cc` files of the C++ testbench; it drives the design top `HDL_TOP` |
+| `SIM_DEFINES` | Space-separated `NAME` or `NAME=VALUE` defines (also on the command line) |
+
+| Way | Tool and options | Top |
+|---|---|---|
+| `verilator-sv` | Verilator `--binary --timing` | `SIM_TOP` |
+| `verilator-cpp` | Verilator `--cc --exe --build`, design files only | `HDL_TOP` |
+| `xsim-sv` | Vivado simulator: `xvlog -sv`, `xelab` (default time scale 1ns/1ps), `xsim -runall` | `SIM_TOP` |
+
+- `SIMULATOR` (`verilator`, `xsim`) and `TB` (`sv`, `cpp`)
+  select the ways and come from the make command line only
+  (a value from the environment or a makefile is refused; one
+  given through `MAKEFLAGS` or `GNUMAKEFLAGS` in the
+  environment is a command-line value for make and is not
+  refused);
+  one of them alone selects every way it fits (`TB=cpp` is
+  `verilator-cpp`), and without them all three run. `xsim`
+  with `TB=cpp` is refused.
+- A way whose inputs are missing (`SIM_TOP` or `SIM_FILES`
+  for the two sv ways, `SIM_CPP_FILES` for the C++ way) or
+  whose tool is disabled, not installed, or does not start
+  is NOT TESTED when several ways are selected, and an error
+  when it is the only one selected. A disabled tool is never
+  started.
+- Result of a way: PASS when the build and the run end with
+  exit code 0 and the output of the run holds a line that
+  starts with `SIM_RESULT: PASS` and none that starts with
+  `SIM_RESULT: FAIL`; else FAIL (also without a result line).
+  The Vivado simulator ends with exit code 0 after `$fatal`
+  and `$stop` and goes on after `$error` and a failed
+  assertion (measured with 2023.1; Verilator ends with an
+  error code at each of them), so in `xsim-sv` a line of the
+  run that starts with `Fatal: `, `$stop called`, `Error: `
+  or `ERROR: Assertion failed` fails the run as well (what
+  the Vivado simulator does not show, for example
+  `$fatal(0);` and deferred assertions: `TB_RULES.md`). The
+  target ends with exit code 0
+  when no way failed and at least one passed. A run has no
+  time limit: a testbench ends itself (`TB_RULES.md`).
+- Testbench files lie in the project's `src/tb/` or in the
+  workspace `src/tb/common/`; design files inside the
+  workspace; none is a symbolic link (also not `sim.svh`).
+  Include directories:
+  those of `make lint`, then `src/tb/common/include` and the
+  project's `src/tb`, each only where it exists. Where
+  `src/tb/common/include/sim.svh` exists, the two sv ways
+  compile it first (see `common/rules/DESIGN_RULES.md`,
+  Shared RTL Sources); the C++ way does not.
+- Each way builds and runs in `obj_dir/sim_<way>/` (not
+  tracked): a file that the testbench opens by a relative
+  name is read and written there, and the Vivado simulator
+  writes its own files there. Outputs beside it: the full logs
+  `reports/sim/<way>.log` (first lines `CMD:`, `EXIT:` after
+  each step; they stay local), and `reports/sim/SUMMARY.md`
+  (tracked): date, tops, defines, and one row per way with
+  the tool, the result, and a note. The summary holds the
+  result of the last run (a way that was not selected is
+  listed as NOT TESTED), no file name and no log line.
+- `SIM_BUILD_JOBS` of `local/env.sh` sets the build jobs of
+  Verilator.
+- Verified with Verilator 5.053 and the Vivado simulator
+  2023.1 on a small test IP. NOT TESTED: other tool versions,
+  macOS, VHDL (NOT IMPLEMENTED: `HDL_FILES` and `SIM_FILES`
+  take `.sv` and `.v`), waveform output (NOT IMPLEMENTED), an
+  IP of the kind `private` in a working tree other than the
+  one that holds its sources.
+- `make test-sim` checks the selection, the refusals, and the
+  result rule with stand-ins for the tools, and runs the
+  three ways with the tools that the machine has (otherwise
+  those rows are NOT TESTED).
+
 ## IP Packaging
 
 ```bash
