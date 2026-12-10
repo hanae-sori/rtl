@@ -18,4 +18,13 @@ HDL_CATEGORY := @CATEGORY@
 # HDL_FILES  = $(RTL_SRC_DIR)/hdl/@KIND@/v_src/@CATEGORY@/@NAME@/<top_module>.sv \
 #              $(RTL_SRC_DIR)/hdl/private/v_src/common/rst_sync.sv
 
+# Simulation (make sim [SIMULATOR=verilator|xsim] [TB=sv|cpp]):
+# testbench files in src/tb/ of this project or in the workspace
+# src/tb/common/ (explicit files, no globs). The testbench prints
+# a line that starts with "SIM_RESULT: PASS" when every check
+# passed, and one that starts with "SIM_RESULT: FAIL" otherwise.
+# SIM_TOP   := <testbench_top>
+# SIM_FILES  = src/tb/<testbench_top>.sv
+# SIM_CPP_FILES = src/tb/<testbench>.cpp
+
 include $(dir $(abspath $(lastword $(MAKEFILE_LIST))))../../../../common/make/ip.mk

@@ -635,7 +635,7 @@ else
     expect_eq "bitstream: an export that is present is kept" "0" "$(vcalls | grep -c '^write_hw_platform')"
     mkdir -p "$BUILD/runs"
     echo bit > "$BUILD/runs/t_bd_wrapper.bit"
-    touch -d '2020-01-01 00:00:00' "$BUILD/t_sys.xsa"
+    touch -t 202001010000 "$BUILD/t_sys.xsa"
     echo "set S(run_dir) $BUILD/runs" >> "$VST"
     expect_ok "bitstream: bitstream newer than the export" mk bitstream
     expect_eq "bitstream: the older export is written again" "1" "$(vcalls | grep -c '^write_hw_platform')"
@@ -686,7 +686,7 @@ else
     expect_fail "bitstream: existing design without its wrapper file" "$UNFINISHED" mk bitstream
     fresh 'set S(bd_files) {/fake/t_bd.bd /fake/t_b.bd}' 'set S(wrapper_files) {/fake/t_bd_wrapper.v}' 'set S(top) t_bd_wrapper'
     expect_fail "bitstream: two existing designs" "$UNFINISHED" mk bitstream
-    expect_eq "bitstream: no run started for these projects" "0" "$(vcalls | grep -c '^launch_runs')"
+    expect_eq "bitstream: no run started for two existing designs" "0" "$(vcalls | grep -c '^launch_runs')"
     fresh 'set S(bd_files) {/fake/t_bd.bd}' 'set S(wrapper_files) {/fake/t_bd_wrapper.v}' 'set S(top) t_bd_wrapper'
     expect_ok "bitstream: existing design with its wrapper as the top" mk bitstream
     printf 'create_bd_design t_a\ncreate_bd_design t_b\n' > "$BD"

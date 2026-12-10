@@ -83,6 +83,7 @@
 │   │   ├── rtl_header.sh
 │   │   ├── run_lint.sh
 │   │   ├── run_package.sh
+│   │   ├── run_sim.sh
 │   │   ├── run_verilator.sh
 │   │   ├── run_vivado.sh
 │   │   ├── run_xsct.sh
@@ -93,6 +94,7 @@
 │   │   ├── test_package.sh
 │   │   ├── test_project_flow.sh
 │   │   ├── test_rtl_header.sh
+│   │   ├── test_sim.sh
 │   │   ├── upload_imports.txt
 │   │   ├── upload_list.sh
 │   │   └── upload_releases.txt
@@ -161,5 +163,5 @@
     └── tb
         └── common
 
-80 directories, 78 files
+80 directories, 80 files
 ~~~

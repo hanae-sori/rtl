@@ -897,6 +897,35 @@ else
     expect_ok "vivado: customization GUI of the project is used" \
         cmp "$IP/package/xgui/t_pkg_v1_0.tcl" "$VBUILD/package/xgui/t_pkg_v1_0.tcl"
 
+    # The tool first names the core after the top module, with
+    # version 1.0, and generates a customization GUI of that name:
+    # only the one of the IP name and version stays in the package.
+    cat > "$SRC/t_pkg_alt.v" <<'EOF'
+`timescale 1ns/1ps
+module t_pkg_alt (
+    input  wire       clk,
+    output reg  [3:0] cnt_o
+);
+    always @(posedge clk) cnt_o <= cnt_o + 4'd1;
+endmodule
+EOF
+    sed 's/^set IP_VERSION .*/set IP_VERSION 1.2/' "$TMP/config.good" > "$IP/package/config.tcl"
+    expect_ok "vivado: top module of another name than the IP, version 1.2" \
+        package HDL_TOP=t_pkg_alt "HDL_FILES=$SRC/t_pkg_alt.v"
+    expect_eq "vivado: only the customization GUI of the IP name and version" "t_pkg_v1_2.tcl" \
+        "$(ls -A "$VBUILD/package/xgui" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
+    expect_eq "vivado: the core names that file only" "xgui/t_pkg_v1_2.tcl" \
+        "$(grep -o 'xgui/[A-Za-z0-9_]*\.tcl' "$VBUILD/package/component.xml" 2>&1 | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+    expect_grep "vivado: summary VLNV of that package" "^- VLNV      : hanaesori:ip:t_pkg:1\.2$" "$SUMMARY"
+    cp "$TMP/config.good" "$IP/package/config.tcl"
+    expect_ok "vivado: top module of another name, customization GUI of the project" \
+        package HDL_TOP=t_pkg_alt "HDL_FILES=$SRC/t_pkg_alt.v"
+    expect_eq "vivado: only the customization GUI of the IP name" "t_pkg_v1_0.tcl" \
+        "$(ls -A "$VBUILD/package/xgui" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
+    expect_ok "vivado: it is the project's customization GUI" \
+        cmp "$IP/package/xgui/t_pkg_v1_0.tcl" "$VBUILD/package/xgui/t_pkg_v1_0.tcl"
+    rm -f "$SRC/t_pkg_alt.v"
+
     # Both readers of package/config.tcl must see the same name.
     { cat "$TMP/config.good"; echo 'set IP_NAME t_other'; } > "$IP/package/config.tcl"
     expect_fail "vivado: a second IP_NAME line is refused" "Packaging failed" package
@@ -915,6 +944,13 @@ else
     expect_grep "vivado: message names the missing file" "the package does not hold: src/t_missing.v" "$TMP/vv_missing.txt"
     expect_absent "vivado: no summary after the missing file" "$SUMMARY"
     expect_absent "vivado: no package after the missing file" "$VBUILD/package"
+    printf 'ipx::add_file xgui/t_extra.tcl [ipx::get_file_groups xilinx_anylanguagesynthesis -of_objects $core]\n' \
+        > "$IP/package/core.tcl"
+    expect_fail "vivado: core that names a missing file below xgui/" "Packaging failed" package
+    cp "$OUT" "$TMP/vv_missing_xgui.txt"
+    expect_grep "vivado: message names the missing file below xgui/" "the package does not hold: xgui/t_extra.tcl" \
+        "$TMP/vv_missing_xgui.txt"
+    expect_absent "vivado: no package after the missing file below xgui/" "$VBUILD/package"
     printf 'ipx::add_file {%s} [ipx::get_file_groups xilinx_anylanguagesynthesis -of_objects $core]\n' \
         "$WS/src/hdl/private/v_src/peripheral/t_prv/include/t_secret.vh" > "$IP/package/core.tcl"
     expect_fail "vivado: core that names a file outside the package" "Packaging failed" package

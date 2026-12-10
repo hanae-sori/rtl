@@ -145,6 +145,21 @@ set_property display_name $display     $core
 set_property description  $description $core
 set_property vendor_display_name $::rtl::pkg::IP_VENDOR $core
 
+# package_project generated a customization GUI under the name it
+# inferred (the top module, version 1.0): drop it, from the core and
+# from the package. The one of the configured name is generated
+# below. This runs before package/core.tcl, so a file that the
+# project adds is not touched here.
+foreach group [ipx::get_file_groups -of_objects $core] {
+    foreach file [ipx::get_files -of_objects $group] {
+        set rel [get_property name $file]
+        if {[regexp {^xgui/[A-Za-z0-9_]+\.tcl$} $rel]} {
+            ipx::remove_file $rel $group
+            file delete -force [file join $out $rel]
+        }
+    }
+}
+
 set core_own [file join $project_dir package core.tcl]
 if {[file isfile $core_own]} {
     ::rtl::msg "Sourcing package/core.tcl"

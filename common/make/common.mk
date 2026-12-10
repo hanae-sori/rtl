@@ -34,6 +34,10 @@ help:
 ifeq ($(PROJECT_TYPE),ip)
 	@echo " make lint [LINT_DEFINES=\"..\"]"
 	@echo "                      : Verilator lint of HDL_FILES (reports/lint/)"
+	@echo " make sim [SIMULATOR=verilator|xsim] [TB=sv|cpp]"
+	@echo "                      : Simulation (reports/sim/); without arguments"
+	@echo "                        Verilator with the SystemVerilog and the C++"
+	@echo "                        testbench, and the Vivado simulator"
 	@echo " make package         : Package the IP with Vivado (kinds import and ai,"
 	@echo "                        plain sources; vivado/build/<ver>/<part>/package/)"
 	@echo " make release         : Copy the package to ip/hanaesori/<ver>/ (local)"

@@ -82,6 +82,62 @@ lint:
 	@"$(SCRIPT_DIR)/run_lint.sh"
 
 # ============================================================
+# Simulation (Verilator, Vivado simulator)
+# ============================================================
+# make sim [SIMULATOR=verilator|xsim] [TB=sv|cpp]
+#   make sim                              all three ways
+#   make sim SIMULATOR=verilator TB=sv    Verilator, Verilog/SystemVerilog testbench
+#   make sim SIMULATOR=verilator TB=cpp   Verilator, C++ testbench
+#   make sim SIMULATOR=xsim               Vivado simulator, Verilog/SystemVerilog testbench
+# SIMULATOR and TB come from the make command line only (a value
+# from the environment or a makefile is refused; one given through
+# MAKEFLAGS or GNUMAKEFLAGS in the environment is a command-line
+# value for make and is not refused). The project
+# Makefile sets, beside the lint variables (an exported variable of
+# the same name is used where the Makefile sets none, as for
+# LINT_DEFINES; the files are checked in either case):
+#   SIM_TOP        Top module of the Verilog/SystemVerilog testbench.
+#   SIM_FILES      Its .sv and .v files, each named explicitly, in
+#                  the project's src/tb/ or the workspace
+#                  src/tb/common/.
+#   SIM_CPP_FILES  .cpp and .cc files of the C++ testbench (it
+#                  drives the design top HDL_TOP), same places.
+#   SIM_DEFINES    Space-separated NAME or NAME=VALUE defines.
+# Include directories: those of lint, then
+# $(RTL_SRC_DIR)/tb/common/include and the project's src/tb, each
+# only where it exists. Result rule, outputs and the ways:
+# common/scripts/run_sim.sh.
+
+SIM_TOP        ?=
+SIM_FILES      ?=
+SIM_CPP_FILES  ?=
+SIM_DEFINES    ?=
+SIM_INCDIR_CANDIDATES = $(LINT_INCDIR_CANDIDATES) \
+    $(RTL_SRC_DIR)/tb/common/include \
+    $(PROJECT_DIR)/src/tb
+SIM_INCDIRS    = $(foreach d,$(SIM_INCDIR_CANDIDATES), \
+                    $(patsubst %/.,%,$(wildcard $(d)/.)))
+
+.PHONY: sim
+
+sim: export SIM_ARG_PROJECT   = $(PROJECT_DIR)
+sim: export SIM_ARG_TOP       = $(HDL_TOP)
+sim: export SIM_ARG_FILES     = $(HDL_FILES)
+sim: export SIM_ARG_TB_TOP    = $(SIM_TOP)
+sim: export SIM_ARG_TB_FILES  = $(SIM_FILES)
+sim: export SIM_ARG_CPP_FILES = $(SIM_CPP_FILES)
+sim: export SIM_ARG_DEFINES   = $(SIM_DEFINES)
+sim: export SIM_ARG_INCDIRS   = $(SIM_INCDIRS)
+sim: export SIM_ARG_SIMULATOR = $(SIMULATOR)
+sim: export SIM_ARG_TB        = $(TB)
+sim:
+	@$(if $(filter-out undefined command,$(firstword $(origin SIMULATOR)) $(firstword $(origin TB))),$(error SIMULATOR and TB are given on the make command line only (from: $(origin SIMULATOR), $(origin TB))))
+	@$(if $(call lint_value_ok,HDL_KIND,$(HDL_KINDS)),,$(error HDL_KIND must be set in the project Makefile to one of: $(HDL_KINDS), as make ip writes it (value: '$(HDL_KIND)', from: $(origin HDL_KIND))))
+	@$(if $(filter ERROR,$(HDL_CATEGORIES)),$(error The category list is refused (see the [ERROR] line above): common/scripts/hdl_categories.txt))
+	@$(if $(call lint_value_ok,HDL_CATEGORY,$(filter-out ERROR,$(HDL_CATEGORIES))),,$(error HDL_CATEGORY must be set in the project Makefile to one of: $(filter-out ERROR,$(HDL_CATEGORIES)) (common/scripts/hdl_categories.txt), as make ip writes it (value: '$(HDL_CATEGORY)', from: $(origin HDL_CATEGORY))))
+	@"$(SCRIPT_DIR)/run_sim.sh"
+
+# ============================================================
 # Package and Local Release (Vivado)
 # ============================================================
 # make package: packages the IP (HDL_TOP, HDL_FILES, the headers of
