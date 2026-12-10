@@ -108,10 +108,11 @@ Upload lists below).
   header `common/<ip_name>_regs.h`, which the standalone and
   the Linux driver include by its name
   (`#include "<ip_name>_regs.h"`, the directory given as an
-  include path). How the Python driver takes the same values
-  (generated from the header, or compared with it by a test)
-  and how the header reaches a packaged driver
-  (`make package`) are planned, NOT IMPLEMENTED.
+  include path). `make package` copies the header beside
+  the standalone driver sources of the package
+  (`IP_RULES.md`). How the Python driver takes the same
+  values (generated from the header, or compared with it by
+  a test) is planned, NOT IMPLEMENTED.
   The form of the Linux driver (kernel module, or user space
   through UIO) is NOT DECIDED; nothing below `linux/` is
   defined yet.
@@ -179,8 +180,10 @@ Upload lists below).
   check is weak: plain code beside a protected block and
   files of other types are not detected, and it refuses a
   plain wrapper (`<top>_wrapper.v`) in a released IP.
-  `make package` is NOT IMPLEMENTED; its design settles the
-  wrapper and must copy every packaged file into the IP
+  `make package` packages the plain sources of an `import`
+  or `ai` IP for a local release (`IP_RULES.md`). Packaging
+  of encrypted code is NOT IMPLEMENTED; its design settles
+  the wrapper and must copy every packaged file into the IP
   directory (Vivado project directories such as `*.srcs/`
   and `*.gen/` are ignored there). The limits are listed in
   `README.md`, Source Tree; the lint summaries of IP projects
@@ -333,13 +336,18 @@ Code shared by several IPs has the reserved name `common`:
 - Add `rst_sync.sv` to the file list of designs that use it.
 - Design files never include `sim.svh`. Simulation flows
   compile it first; it defines `RTL_SIM` and the delay hooks.
-- Released IP contains no raw HDL: shared headers and modules
-  used by an IP are encrypted with its RTL at packaging.
+- A released IP that is uploaded (release list) contains no
+  raw HDL: shared headers and modules used by an IP are
+  encrypted with its RTL at packaging. A local release of an
+  `import` or `ai` IP holds its sources as they are and
+  nothing of the shared code (`IP_RULES.md`).
 - Add shared macros only to `rtl_defs.svh` and shared
   functions only to `rtl_func.svh`.
 - `make lint` (IP projects) adds these include paths, each
-  only where it exists. Planned, not implemented yet: include-path setup in the
-  simulation and Vivado project flows, and packaging. Until
+  only where it exists. `make package` takes the headers
+  directly in the IP's own `include/` and refuses files of
+  `private/`. Planned, not implemented yet: include-path
+  setup in the simulation and Vivado project flows. Until
   then, pass the include paths manually there.
 - System projects (`projects/`) are block designs. Their own
   simple modules (`instance/`) are tracked in the workspace

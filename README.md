@@ -187,15 +187,19 @@ make test-hdl-tree    # Tree check regression test
   tracked only in the release directories of the release
   list (see Upload by kind); there its files are tracked
   wherever they lie (Vivado project files, logs, and key
-  files excepted). It
+  files excepted). A release that is uploaded
   must hold encrypted HDL only, and that is checked weakly:
   rule 6 of `make git-commit` only looks for a
   `protect begin_protected` line in files with an HDL
   extension. Plain code beside such a block, a plain file
   that quotes that line, and other file types (netlists,
   checkpoints, archives, simulation outputs) are not
-  detected. IP packaging (`make package`) is NOT
-  IMPLEMENTED: check by hand what you put there.
+  detected. `make package` and `make release` (see IP
+  Packaging) build a local release with plain sources and
+  refuse an IP of the release list; packaging of encrypted
+  code is NOT IMPLEMENTED: check by hand what you put into
+  a release that is listed, and never list an IP whose
+  release holds plain sources.
   `make git-commit` is the second barrier (see Git Workflow,
   Rules enforced).
 - Upload by kind (root `.gitignore`, section IP Projects,
@@ -305,7 +309,9 @@ make test-hdl-tree    # Tree check regression test
   adds the name to the list, rewrites the block, and then
   creates the project, so the project never exists without
   its ignore lines; a run that fails after that puts both
-  files back as they were. `LOCAL` comes from the make
+  files back as they were, unless the project is already in
+  its place (then the name stays registered and a warning
+  says so). `LOCAL` comes from the make
   command line only. A name that is in the list already is
   created as a local project without `LOCAL=1`, in a git
   workspace only when the block holds its lines (else: run
@@ -469,6 +475,102 @@ make test-lint                # Lint regression test (workspace root)
   invalid, or `reports`, `reports/lint`, or an output file is
   a symbolic link, the target fails and `reports/lint/` is not
   changed.
+
+## IP Packaging
+
+```bash
+make package                  # In ip_projects/<kind>/<category>/<ip_name>/
+make release                  # Copy the package to ip/hanaesori/<ver>/
+make test-package             # Packaging regression test (workspace root)
+```
+
+- `make package` packages the IP with Vivado
+  (`common/scripts/run_package.sh`,
+  `common/tcl/package_ip.tcl`) from `HDL_TOP` and `HDL_FILES`
+  of the project Makefile (the file list of `make lint`) and
+  from `package/config.tcl`: `IP_VENDOR`, `IP_LIBRARY`,
+  `IP_NAME`, and `IP_VERSION` (`<major>.<minor>`, digits), each
+  as one plain `set` line; optional `IP_DISPLAY_NAME` and
+  `IP_DESCRIPTION`.
+- The sources go into the package as they are: nothing is
+  encrypted. So only the kinds `import` and `ai` are packaged.
+  An IP below `ip_projects/private/` is refused, and so is
+  every file of `HDL_FILES` that is not below the language
+  directories of the workspace `src/hdl/import/` or
+  `src/hdl/ai/` (a file of `src/hdl/private/`, the shared
+  code included, a file of the project, a symbolic link). The
+  headers (`.vh`, `.svh`) directly in the IP's `include/` are
+  given to Vivado with the design files; it packages those
+  that the design includes. Packaging of encrypted `private`
+  code is NOT IMPLEMENTED.
+- No symbolic link may lie on the way to the IP's `include/`
+  or its driver directory, be a header, or lie below the
+  driver's `standalone/` and `common/` or the project's
+  `package/`: the target stops before Vivado runs. After the
+  run the package may hold only `component.xml`, `src/` (each
+  file equal to a checked design file or header), the driver,
+  the customization GUI (the generated one, or the project's),
+  and the project's `bd/bd.tcl`. Two packaged files must not
+  have the same name: the package holds design files and
+  headers in one directory. A package that holds anything
+  else is removed, and the target fails. NOT
+  DETECTED: a hard link to a file of another place, and code
+  that was copied into `import/` or `ai/` by hand.
+- Vivado infers the interfaces from the port names (for
+  example AXI4-Lite with its clock and reset). Optional files
+  of the project: `package/core.tcl` (sourced after the
+  inference with the variable `core`, for what inference does
+  not do; it runs in a scope of its own, must not add files,
+  and must not change the VLNV),
+  `package/bd/bd.tcl` (block design script of the IP), and
+  `package/xgui/<IP_NAME>_v<major>_<minor>.tcl` (it replaces
+  the generated customization GUI).
+- The package supports the device family of the project's
+  `FPGA_PART`. Name further families in `package/core.tcl`,
+  for example
+  `set_property supported_families {zynq Production zynquplus Production} $core`.
+- Driver: when `standalone/data/` and `standalone/src/` both
+  exist below `src/fw/<kind>/<category>/<ip_name>/`, their
+  files become `drivers/<IP_NAME>_v<major>_<minor>/` of the
+  package (hidden files are left out), and
+  `common/<ip_name>_regs.h` is copied beside the driver
+  sources.
+- Output: `vivado/build/<ver>/<fpga_part>/package/` (not
+  tracked; every run replaces it) and
+  `reports/resource/PACKAGE.md` (VLNV, tool version, result
+  of the integrity check, list of the packaged files). The
+  target fails, and no summary and no package are left, when
+  Vivado fails, the integrity check does not pass (a core that
+  names a file the package does not hold counts as failed),
+  or the content check above refuses the package.
+- `make release` copies that package to
+  `ip/hanaesori/<ver>/<IP_NAME>_v<major>_<minor>/`. It needs
+  `ALLOW_IP_RELEASE=1` and `ENABLE_VIVADO=1` in
+  `local/env.sh` (`VIVADO_VERSION` names `<ver>`) and a
+  summary that reports a passed integrity check for the same
+  name, version, and Vivado version. The package is the one
+  that the summary names, and it must hold exactly the files
+  that the summary lists; the content of the files is not
+  checked again, so run it right after `make package` and
+  change nothing below `vivado/build/` by hand. It never
+  overwrites a release (raise
+  `IP_VERSION`), and it refuses an IP that is named in the
+  release list: such a release is uploaded and must hold
+  encrypted sources. The result is a local release: the root
+  `.gitignore` ignores it because its name is not in the
+  release list. Never add the name of an IP with a plain
+  release to that list.
+- Verified with Vivado 2023.1 on a small AXI4-Lite IP
+  (Verilog top, SystemVerilog submodule, header, driver): the
+  package passes the integrity check, and the released IP is
+  placed in a block design with its AXI interface. NOT
+  TESTED: Vivado 2019.1 and 2025.2, VHDL sources
+  (`HDL_FILES` takes `.sv` and `.v`), synthesis of a design
+  that uses the IP, the driver in a BSP.
+- `make test-package` runs the checks with a stand-in for
+  Vivado and, when Vivado is enabled in `local/env.sh`, the
+  packaging itself (about one minute); without Vivado that
+  part is NOT TESTED.
 
 ## RTL File Headers
 

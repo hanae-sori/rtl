@@ -1239,7 +1239,7 @@ expect_eq "  .gitignore holds no line of the pending import name" "0" "$(grep -c
 cat >"$LOC_STUB/mv" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
-    */.t_mvw.*) /bin/mv "$@"; exit 130 ;;
+    */.t_mvw.*|*/.t_mvw2.*|*/.t_mvw3.*) /bin/mv "$@"; exit 130 ;;
 esac
 exec /bin/mv "$@"
 STUB
@@ -1250,8 +1250,9 @@ expect_fail "LOCAL=1 ending right after the final move" "stays in the local list
 expect_file "  the project exists" "$WSL/projects/t_mvw/Makefile"
 expect_eq "  the local list holds the name" "1" "$(grep -cxF t_mvw "$LOCL")"
 expect_ignored "  git ignores the project" "$WSL" yes projects/t_mvw/Makefile src/app/t_mvw/.gitkeep
+expect_file "  the application directory of the run stays" "$WSL/src/app/t_mvw/.gitkeep"
 expect_eq "  no temporary file left in TMPDIR" "" "$(ls -A "$LOC_TMPDIR")"
-rm -f "$LOC_STUB/mv"
+mv "$LOC_STUB/mv" "$LOC_STUB/mv.off"
 cp "$LOCL" "$TMP/loc_list_before"
 cp "$WSL/.gitignore" "$TMP/loc_gi_before"
 # A name that was put into the list by hand, without
@@ -1336,6 +1337,30 @@ else
         mk_in "$WSLN" project NAME=t_ng2 BOARD=zedboard
     cp "$OUT" "$TMP/loc_nogit2.txt"
     expect_grep "  the output names make git-upload-list" "run make git-upload-list" "$TMP/loc_nogit2.txt"
+    mv "$LOC_STUB/mv.off" "$LOC_STUB/mv"
+    # A run that ends right after the final move, outside git: the
+    # warning names the list only (review CR-201).
+    expect_fail "LOCAL=1 ending right after the final move, no git" \
+        "stays in the local list common/scripts/local_projects.txt \(not uploaded\)" \
+        env PATH="$LOC_STUB:$PATH" TMPDIR="$LOC_TMPDIR" make -C "$WSLN" --no-print-directory \
+        project NAME=t_mvw BOARD=zedboard LOCAL=1
+    expect_file "  the project exists (no git)" "$WSLN/projects/t_mvw/Makefile"
+    expect_file "  the application directory of the run stays (no git)" "$WSLN/src/app/t_mvw/.gitkeep"
+    expect_eq "  the local list holds the name (no git)" "1" \
+        "$(grep -cxF t_mvw "$WSLN/common/scripts/local_projects.txt")"
+    # Without LOCAL=1 the source directory of a moved project stays too.
+    expect_fail "project ending right after the final move" "Error" \
+        env PATH="$LOC_STUB:$PATH" TMPDIR="$LOC_TMPDIR" make -C "$WSLN" --no-print-directory \
+        project NAME=t_mvw2 BOARD=zedboard
+    expect_file "  the project exists (not local)" "$WSLN/projects/t_mvw2/Makefile"
+    expect_file "  its application directory stays (not local)" "$WSLN/src/app/t_mvw2/.gitkeep"
+    expect_fail "make ip ending right after the final move" "Error" \
+        env PATH="$LOC_STUB:$PATH" TMPDIR="$LOC_TMPDIR" make -C "$WSLN" --no-print-directory \
+        ip NAME=t_mvw3 CATEGORY=peripheral KIND=ai
+    expect_file "  the IP project exists" "$WSLN/ip_projects/ai/peripheral/t_mvw3/Makefile"
+    expect_file "  its HDL directory stays" "$WSLN/src/hdl/ai/v_src/peripheral/t_mvw3/include/.gitkeep"
+    expect_file "  its driver directory stays" "$WSLN/src/fw/ai/peripheral/t_mvw3/common/.gitkeep"
+    rm -f "$LOC_STUB/mv"
     if [[ -n "$LOC_UTF8" ]] && env LC_ALL="$LOC_UTF8" bash -c '[[ "$1" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]' _ "$LOC_NA"; then
         cp "$WSLN/common/scripts/local_projects.txt" "$TMP/loc_nogit_list"
         expect_fail "LOCAL=1 with a name the local list cannot hold, outside a git repository" "cannot hold" \

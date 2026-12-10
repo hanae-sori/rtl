@@ -80,3 +80,30 @@ lint:
 	@$(if $(filter ERROR,$(HDL_CATEGORIES)),$(error The category list is refused (see the [ERROR] line above): common/scripts/hdl_categories.txt))
 	@$(if $(call lint_value_ok,HDL_CATEGORY,$(filter-out ERROR,$(HDL_CATEGORIES))),,$(error HDL_CATEGORY must be set in the project Makefile to one of: $(filter-out ERROR,$(HDL_CATEGORIES)) (common/scripts/hdl_categories.txt), as make ip writes it (value: '$(HDL_CATEGORY)', from: $(origin HDL_CATEGORY))))
 	@"$(SCRIPT_DIR)/run_lint.sh"
+
+# ============================================================
+# Package and Local Release (Vivado)
+# ============================================================
+# make package: packages the IP (HDL_TOP, HDL_FILES, the headers of
+# its include/, package/config.tcl, a standalone driver of
+# src/fw) into vivado/build/<ver>/<fpga_part>/package/ and writes
+# reports/resource/PACKAGE.md. The sources are packaged as they
+# are, so only the kinds import and ai are accepted.
+# make release: copies that package to
+# ip/hanaesori/<ver>/<ip_name>_v<major>_<minor>/ (ALLOW_IP_RELEASE=1
+# in local/env.sh; never over an existing release; never for an IP
+# of the release list). Checks: common/scripts/run_package.sh.
+
+.PHONY: package release
+
+package release: export PKG_ARG_PROJECT  = $(PROJECT_DIR)
+package release: export PKG_ARG_KIND     = $(strip $(HDL_KIND))
+package release: export PKG_ARG_CATEGORY = $(strip $(HDL_CATEGORY))
+package release: export PKG_ARG_TOP      = $(HDL_TOP)
+package release: export PKG_ARG_FILES    = $(HDL_FILES)
+
+package:
+	@"$(SCRIPT_DIR)/run_package.sh" package
+
+release:
+	@"$(SCRIPT_DIR)/run_package.sh" release

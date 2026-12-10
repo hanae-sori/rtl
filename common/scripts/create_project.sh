@@ -423,13 +423,22 @@ STAGE=""
 REG_TMP=""
 REGISTERED=""
 cleanup() {
-    local d
+    local d moved="" kept
+    # This run moved the project into place and ended before its
+    # bookkeeping: the project is complete, its source directories
+    # stay.
+    if [[ -n "$STAGE" && ! -e "$STAGE" && ( -e "$DEST" || -L "$DEST" ) ]]; then
+        moved=1
+    fi
     if [[ -n "$REGISTERED" && ( -e "$DEST" || -L "$DEST" ) ]]; then
         # The project is in place (the run ended between the final
         # move and its bookkeeping, or another run created it): the
-        # name stays in the list and the block, so that the project
-        # stays ignored.
-        echo "[WARNING] projects/$NAME exists: '$NAME' stays in the local list $LOCAL_PROJECTS_FILE and in the upload list block of .gitignore (not uploaded)."
+        # name stays registered, so that the project stays ignored.
+        kept="the local list $LOCAL_PROJECTS_FILE"
+        if [[ -e "$REG_TMP/gitignore" ]]; then
+            kept="$kept and in the upload list block of .gitignore"
+        fi
+        echo "[WARNING] projects/$NAME exists: '$NAME' stays in $kept (not uploaded)."
     elif [[ -n "$REGISTERED" ]]; then
         # The local list and .gitignore as they were before this run.
         if cp -- "$REG_TMP/list" "$RTL_ROOT/$LOCAL_PROJECTS_FILE" &&
@@ -443,6 +452,9 @@ cleanup() {
     fi
     if [[ -n "$REG_TMP" ]]; then
         rm -rf "$REG_TMP"
+    fi
+    if [[ -n "$moved" ]]; then
+        return
     fi
     if [[ -n "$STAGE" ]]; then
         rm -rf "$STAGE"
