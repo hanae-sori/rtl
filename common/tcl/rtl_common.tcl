@@ -86,6 +86,8 @@ proc ::rtl::load_project {project_dir type name} {
     set cfg(board)      ""
     set cfg(board_mode) part
     set cfg(board_part) ""
+    set cfg(board_connections) {}
+    set cfg(board_repo) ""
 
     switch -- $type {
         ip {
@@ -100,13 +102,21 @@ proc ::rtl::load_project {project_dir type name} {
             namespace eval ::rtl::board {
                 variable FPGA_PART ""
                 variable BOARD_PART ""
+                variable BOARD_CONNECTIONS {}
                 variable BOARD_PRESETS {}
             }
-            namespace eval ::rtl::board [list source [::rtl::find_board $board]]
+            set board_config [::rtl::find_board $board]
+            namespace eval ::rtl::board [list source $board_config]
 
             set cfg(board)      $board
             set cfg(board_mode) $::rtl::project::BOARD_MODE
             set cfg(board_part) $::rtl::board::BOARD_PART
+            set cfg(board_connections) $::rtl::board::BOARD_CONNECTIONS
+            # Board files kept with the board (board_files/), if any.
+            set board_repo [file join [file dirname $board_config] board_files]
+            if {[file isdirectory $board_repo]} {
+                set cfg(board_repo) $board_repo
+            }
             set cfg(part)       $::rtl::board::FPGA_PART
             set cfg(target)     $board
 

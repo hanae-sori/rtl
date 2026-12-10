@@ -170,6 +170,44 @@
 # END UPLOAD LISTS
 
 # ============================================================
+# Board Vendor Material (boards/README.md)
+# ============================================================
+
+# Constraint files, board files, schematics, and downloaded
+# archives of a board come under the terms of their vendor and
+# stay local. Below boards/ everything is ignored except the
+# files opened here: the settings and documents written for
+# this workspace and the vendor files named below, whose
+# licence allows redistribution. The .gitkeep files are
+# re-included by the general rule further down. Name a file
+# written for bd/ or presets/ here when it is added.
+/boards/*
+!/boards/README.md
+!/boards/*/
+/boards/*/*
+!/boards/*/*/
+/boards/*/*/*
+!/boards/*/*/config.tcl
+!/boards/*/*/BOARD.md
+!/boards/*/*/bd/
+/boards/*/*/bd/*
+!/boards/*/*/presets/
+/boards/*/*/presets/*
+!/boards/*/*/constraints/
+/boards/*/*/constraints/*
+!/boards/*/*/docs/
+/boards/*/*/docs/*
+/boards/**/*.zip
+
+# Digilent (MIT licence, licence files beside them)
+!/boards/digilent/arty-a7-100/constraints/Arty-A7-100-Master.xdc
+!/boards/digilent/arty-a7-100/constraints/LICENSE-digilent-xdc.txt
+!/boards/digilent/arty-a7-100/board_files/
+/boards/digilent/arty-a7-100/board_files/*
+!/boards/digilent/arty-a7-100/board_files/LICENSE-vivado-boards.txt
+!/boards/digilent/arty-a7-100/board_files/arty-a7-100/
+
+# ============================================================
 # Local Assistant Configuration (machine-specific, never tracked)
 # ============================================================
 
