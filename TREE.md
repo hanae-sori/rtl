@@ -8,8 +8,47 @@
 ├── README.md
 ├── TREE.md
 ├── boards
+│   ├── README.md
+│   ├── avnet
+│   │   └── zedboard
+│   │       ├── BOARD.md
+│   │       ├── bd
+│   │       ├── config.tcl
+│   │       ├── constraints
+│   │       ├── docs
+│   │       └── presets
+│   ├── digilent
+│   │   └── arty-a7-100
+│   │       ├── BOARD.md
+│   │       ├── bd
+│   │       ├── board_files
+│   │       ├── config.tcl
+│   │       ├── constraints
+│   │       ├── docs
+│   │       └── presets
 │   └── xilinx
-│       └── zedboard
+│       ├── kv260
+│       │   ├── BOARD.md
+│       │   ├── bd
+│       │   ├── config.tcl
+│       │   ├── constraints
+│       │   ├── docs
+│       │   └── presets
+│       ├── vck190
+│       │   ├── BOARD.md
+│       │   ├── bd
+│       │   ├── config.tcl
+│       │   ├── constraints
+│       │   ├── docs
+│       │   └── presets
+│       ├── zcu102
+│       │   ├── BOARD.md
+│       │   ├── bd
+│       │   ├── config.tcl
+│       │   ├── constraints
+│       │   ├── docs
+│       │   └── presets
+│       └── zcu104
 │           ├── BOARD.md
 │           ├── bd
 │           ├── config.tcl
@@ -113,5 +152,5 @@
     └── tb
         └── common
 
-52 directories, 58 files
+80 directories, 69 files
 ~~~

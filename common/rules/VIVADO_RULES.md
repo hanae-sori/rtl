@@ -64,11 +64,25 @@
 ## Boards
 
 - Board settings: boards/<vendor>/<board>/config.tcl
-  (FPGA_PART, BOARD_PART, BOARD_PRESETS).
+  (FPGA_PART, BOARD_PART, BOARD_CONNECTIONS, BOARD_PRESETS).
+  A board name is used once, whatever its vendor (checked by
+  make test-generator). The boards, their board files, and
+  their constraint files: boards/README.md.
+- BOARD_PART names one version of the board files (Vivado
+  2023.1). BOARD_CONNECTIONS is empty except for a board with
+  a companion board (a SOM on a carrier card): it is set as
+  the project's board_connections. BOARD_PRESETS is reserved.
 - Project BOARD_MODE (vivado/config.tcl):
   - part: FPGA part only (default).
-  - board_part: Board part and presets. Requires installed
-    board files and a non-empty BOARD_PART.
+  - board_part: Board part and presets. Requires a non-empty
+    BOARD_PART and its board files: in the Vivado
+    installation, in the user's board store (Vivado Store), or
+    in the board's board_files/ directory. The project flow
+    adds the last two to the board repository paths.
+- Vendor files of a board (constraint files, board files,
+  schematics, archives) are tracked only when their licence
+  allows redistribution and the root .gitignore names them;
+  the others stay local (boards/README.md).
 
 ## Shared Build System
 

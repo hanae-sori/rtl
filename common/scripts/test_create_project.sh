@@ -7,8 +7,9 @@ set -uo pipefail
 # ============================================================
 # Runs make ip / make project and the shared project make
 # rules in a temporary copy of the workspace (Makefile,
-# common/, boards/). The workspace src/ skeleton is created at
-# runtime; the real src/ is never copied. The real workspace
+# common/, the board settings boards/*/*/config.tcl). The
+# workspace src/ skeleton is created at runtime; the real
+# src/ is never copied. The real workspace
 # is never modified. Vivado is not required. Compatible with
 # macOS Bash 3.2.
 
@@ -416,6 +417,19 @@ write_env() {
         "$1/common/templates/env.sh.example" > "$1/local/env.sh"
 }
 
+# copy_boards <dir>: the board settings only. Vendor material
+# kept beside them (constraint files, schematics, archives) stays
+# out of the test workspaces.
+copy_boards() {
+    local f d
+    for f in "$RTL_ROOT"/boards/*/*/config.tcl; do
+        [[ -f "$f" ]] || continue
+        d="$1/${f#"$RTL_ROOT"/}"
+        mkdir -p "${d%/*}"
+        cp "$f" "$d"
+    done
+}
+
 # ============================================================
 # Setup
 # ============================================================
@@ -424,7 +438,8 @@ echo "[INFO] Temporary workspace: $TMP"
 
 mkdir -p "$WS/ip_projects" "$WS/projects" "$WS/local"
 cp "$RTL_ROOT/Makefile" "$WS/"
-cp -R "$RTL_ROOT/common" "$RTL_ROOT/boards" "$WS/"
+cp -R "$RTL_ROOT/common" "$WS/"
+copy_boards "$WS"
 mk_skeleton "$WS"
 
 # Upload rules I3: the root .gitignore with t_ip in the import list.
@@ -1051,7 +1066,8 @@ expect_ok "no temporary stage directories left" no_stage_left
 m5_ws() {
     mkdir -p "$1/local"
     cp "$RTL_ROOT/Makefile" "$RTL_ROOT/.gitignore" "$1/"
-    cp -R "$RTL_ROOT/common" "$RTL_ROOT/boards" "$1/"
+    cp -R "$RTL_ROOT/common" "$1/"
+    copy_boards "$1"
     mk_skeleton "$1"
     write_env "$1"
     if [[ "$2" == yes ]]; then mkdir -p "$1/ip_projects"; : >"$1/ip_projects/.gitkeep"; fi
@@ -1059,6 +1075,26 @@ m5_ws() {
 mk_in() { local d="$1"; shift; make -C "$d" --no-print-directory "$@"; }
 # dry_adds <dir>: paths that git add -A would add, sorted.
 dry_adds() { git -C "$1" add -A -n | sed -n "s/^add '\(.*\)'\$/\1/p" | LC_ALL=C sort; }
+
+# Boards: every board of boards/<vendor>/<board>/ is accepted by
+# make project, and a board name is used by one vendor only.
+WSB="$TMP/ws_boards"
+m5_ws "$WSB" yes
+mkdir -p "$WSB/projects"
+BOARD_NAMES="$(for f in "$RTL_ROOT"/boards/*/*/config.tcl; do
+    f="${f%/config.tcl}"; echo "${f##*/}"; done | LC_ALL=C sort)"
+expect_eq "board names are unique across vendors" "" \
+    "$(printf '%s\n' "$BOARD_NAMES" | uniq -d)"
+BOARD_N=0
+for b in $BOARD_NAMES; do
+    BOARD_N=$((BOARD_N + 1))
+    expect_ok "make project accepts board $b" \
+        mk_in "$WSB" project NAME="t_brd_$BOARD_N" BOARD="$b"
+    expect_grep "project of board $b names it" "^set BOARD $b\$" \
+        "$WSB/projects/t_brd_$BOARD_N/vivado/config.tcl"
+    expect_grep "board $b sets FPGA_PART" '^set FPGA_PART [^ "{}]+$' \
+        "$(ls "$RTL_ROOT"/boards/*/"$b"/config.tcl | head -n 1)"
+done
 
 WSN="$TMP/ws_noip"
 m5_ws "$WSN" no
@@ -1418,7 +1454,8 @@ if git -C "$RTL_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     CLEAN_COPY=yes
 else
     echo "[INFO] Not a git work tree: the clean copy is a plain copy."
-    cp -R "$RTL_ROOT/common" "$RTL_ROOT/boards" "$WSC/"
+    cp -R "$RTL_ROOT/common" "$WSC/"
+    copy_boards "$WSC"
     CLEAN_COPY=no
 fi
 mk_skeleton "$WSC"

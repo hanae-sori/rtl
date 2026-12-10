@@ -1987,13 +1987,16 @@ expect_ok "  the file is still on disk" test -f "$WORK/$H/private/t/v_src/rn.sv"
 expect_ok "  the file is ignored" w check-ignore -q $H/private/t/v_src/rn.sv
 prot_restore
 
-# CR2-005: a board hdl/ directory is not an HDL place (rule 3).
+# CR2-005: a board directory is not an HDL place (rule 3). A board
+# hdl/ directory is ignored (first barrier: only the named files
+# below boards/ are open); the second barrier refuses the file when
+# it is force-added.
 mk_src boards/xilinx/zedboard/hdl/b.v "$PH"
-PROT_RULE=3
-expect_ok "git-commit refuses HDL in a board hdl/ directory (3, CR2-005)" \
-    prot_refused boards/xilinx/zedboard/hdl/b.v
-PROT_RULE='[1-6]'
-prot_restore
+expect_ok "HDL in a board hdl/ directory is ignored" \
+    w check-ignore -q boards/xilinx/zedboard/hdl/b.v
+rm -rf "$WORK/boards/xilinx/zedboard/hdl"
+prot_case "git-commit refuses force-added HDL in a board directory (3, CR2-005)" 3 \
+    boards/xilinx/zedboard/hdl/b.v
 
 # Every allowed place still commits. R1/R2: $H/private/.gitkeep and
 # the force-added $H/private/t/v_src/include/.gitkeep are no allowed

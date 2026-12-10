@@ -26,9 +26,22 @@ if {[file exists $xpr]} {
     ::rtl::fail "Vivado project already exists: $xpr (remove the build directory manually to recreate it)."
 }
 
-if {$::rtl::cfg(board_mode) eq "board_part" &&
-    [llength [get_board_parts -quiet $::rtl::cfg(board_part)]] == 0} {
-    ::rtl::fail "Board part not installed: $::rtl::cfg(board_part)"
+if {$::rtl::cfg(board_mode) eq "board_part"} {
+    # Board files outside the Vivado installation: the user's board
+    # store (boards installed from the Vivado Store; a batch run does
+    # not search it by itself) and the board_files/ of the board.
+    set repos [get_param board.repoPaths]
+    if {![catch {get_property -quiet LOCAL_ROOT_DIR [xhub::get_xstores xilinx_board_store]} store] &&
+        $store ne "" && [file isdirectory $store]} {
+        lappend repos $store
+    }
+    if {$::rtl::cfg(board_repo) ne ""} {
+        lappend repos $::rtl::cfg(board_repo)
+    }
+    set_param board.repoPaths $repos
+    if {[llength [get_board_parts -quiet $::rtl::cfg(board_part)]] == 0} {
+        ::rtl::fail "Board part not installed: $::rtl::cfg(board_part)"
+    }
 }
 
 ::rtl::msg "Vivado $::rtl::cfg(version), part $::rtl::cfg(part), board mode $::rtl::cfg(board_mode)"
@@ -37,6 +50,9 @@ create_project $name $build_dir -part $::rtl::cfg(part)
 
 if {$::rtl::cfg(board_mode) eq "board_part"} {
     set_property board_part $::rtl::cfg(board_part) [current_project]
+    if {[llength $::rtl::cfg(board_connections)] > 0} {
+        set_property board_connections $::rtl::cfg(board_connections) [current_project]
+    }
 }
 
 set hdl_count [::rtl::add_sources]

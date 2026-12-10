@@ -64,7 +64,9 @@ make test-generator                           # Generator regression test
   that got other content meanwhile stays and is named in a
   warning.
 - The default IP part is `xc7z020clg484-1`. Boards are
-  defined in `boards/<vendor>/<board>/config.tcl`.
+  defined in `boards/<vendor>/<board>/config.tcl`; the
+  boards, their board files and constraint files, and what
+  of them is uploaded: `boards/README.md`.
 - Project Makefiles only set `PROJECT_NAME` (an IP project
   also `HDL_KIND` and `HDL_CATEGORY`, written by `make ip`)
   and include `common/make/ip.mk` or `common/make/project.mk`.
