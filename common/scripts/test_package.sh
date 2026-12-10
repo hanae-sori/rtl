@@ -228,6 +228,10 @@ fi
 #   stray      as pass, with a file outside the places of a package
 #   drvextra   as pass, with a driver file that the sources lack
 #   bdextra    as pass, with a bd/bd.tcl that is not the project's
+#   xguiother  as pass, with a customization GUI of its own
+#   othernote  as pass, but names another directory as its package
+#   nonote     as pass, without naming its package
+#   nonoteextra  as extra, without naming its package
 : > "$FAKE/root/settings64.sh"
 cat > "$FAKE/root/bin/vivado" <<EOF
 #!/usr/bin/env bash
@@ -249,7 +253,15 @@ mode="$(cat "$FAKE/mode")"
 [[ "$mode" == exit3 ]] && exit 3
 part="$(sed -n 's/^set FPGA_PART[[:space:]]*//p' "$project/vivado/config.tcl" | head -n 1)"
 out="$project/vivado/build/2023_1/$part/package"
-[[ -n "${RTL_PKG_OUT_NOTE:-}" ]] && echo "vivado/build/2023_1/$part/package/" > "$RTL_PKG_OUT_NOTE"
+if [[ -n "${RTL_PKG_OUT_NOTE:-}" && "$mode" != nonote && "$mode" != nonoteextra ]]; then
+    if [[ "$mode" == othernote ]]; then
+        mkdir -p "$project/vivado/build/2023_1/t-other/package"
+        echo other > "$project/vivado/build/2023_1/t-other/package/t_other.txt"
+        echo "vivado/build/2023_1/t-other/package/" > "$RTL_PKG_OUT_NOTE"
+    else
+        echo "vivado/build/2023_1/$part/package/" > "$RTL_PKG_OUT_NOTE"
+    fi
+fi
 rm -rf "$out"
 mkdir -p "$out/src"
 echo "<component>$RTL_PKG_IP_NAME $RTL_PKG_IP_VERSION</component>" > "$out/component.xml"
@@ -261,12 +273,14 @@ while IFS= read -r f; do
 done <<< "$RTL_PKG_FILES
 $RTL_PKG_HEADERS"
 [[ "$mode" == link ]] && ln -s /etc/hostname "$out/src/link.v"
-[[ "$mode" == extra ]] && echo "module t_extra; endmodule" > "$out/src/t_extra.v"
+[[ "$mode" == extra || "$mode" == nonoteextra ]] && echo "module t_extra; endmodule" > "$out/src/t_extra.v"
 [[ "$mode" == changed ]] && echo "// changed" >> "$last"
 [[ "$mode" == stray ]] && { mkdir -p "$out/doc"; echo stray > "$out/doc/notes.txt"; }
 drv="$out/drivers/${RTL_PKG_IP_NAME}_v${RTL_PKG_IP_VERSION/./_}/src"
 [[ "$mode" == drvextra ]] && { mkdir -p "$drv"; echo 'int x;' > "$drv/t_other.c"; }
 [[ "$mode" == bdextra ]] && { mkdir -p "$out/bd"; echo '# other' > "$out/bd/bd.tcl"; }
+xgui="$out/xgui/${RTL_PKG_IP_NAME}_v${RTL_PKG_IP_VERSION/./_}.tcl"
+[[ "$mode" == xguiother ]] && { mkdir -p "$out/xgui"; echo '# other' > "$xgui"; }
 [[ "$mode" == nosummary ]] && exit 0
 result=PASS
 [[ "$mode" == integrity ]] && result=FAIL
@@ -679,9 +693,20 @@ expect_fail "fail: Vivado exit code" "Packaging failed \(Vivado exit 3\)" packag
 expect_absent "fail: earlier summary removed" "$IP/reports/resource/PACKAGE.md"
 expect_fail "fail: release after a failed run" "does not report a passed integrity check" release
 expect_absent "fail: nothing released" "$WS/ip"
+# The tool stopped before it named its package: the package of the
+# earlier run stays, without a summary.
+expect_present "fail: the package of the earlier run stays" "$IP/$BUILD/package/component.xml"
 echo nosummary > "$FAKE/mode"
 expect_fail "fail: no summary" "did not report a passed integrity check" package
 PKG_MD="$IP/reports/resource/PACKAGE.md"
+# A tool that does not name its package: checked after the run.
+echo nonote > "$FAKE/mode"
+expect_ok "fake: make package without the package note" package
+expect_grep "fake: summary of that run" "^- Integrity : PASS$" "$PKG_MD"
+echo nonoteextra > "$FAKE/mode"
+expect_fail "fail: refused package of a tool that did not name it" "Unexpected file in the package" package
+expect_absent "fail: that package removed" "$IP/$BUILD/package"
+echo '# own' > "$IP/package/xgui/t_pkg_v1_0.tcl"
 for spec in "integrity:did not report a passed integrity check" \
     "late3:Packaging failed \(Vivado exit 3\)" \
     "link:Symbolic link in the package" \
@@ -689,7 +714,9 @@ for spec in "integrity:did not report a passed integrity check" \
     "changed:Unexpected file in the package \(not a checked design file or header\): src/" \
     "stray:Unexpected file in the package: doc/notes.txt" \
     "drvextra:Unexpected file in the package \(not a driver source\): drivers/t_pkg_v1_0/src/t_other.c" \
-    "bdextra:Unexpected file in the package \(not the project's package/bd/bd.tcl\): bd/bd.tcl"; do
+    "bdextra:Unexpected file in the package \(not the project's package/bd/bd.tcl\): bd/bd.tcl" \
+    "xguiother:Unexpected file in the package \(not the project's package/xgui/t_pkg_v1_0.tcl\)" \
+    "othernote:does not name the package of this run"; do
     echo pass > "$FAKE/mode"
     expect_ok "fail: good run before mode ${spec%%:*}" package
     echo "${spec%%:*}" > "$FAKE/mode"
@@ -698,6 +725,9 @@ for spec in "integrity:did not report a passed integrity check" \
     expect_absent "fail: package removed after mode ${spec%%:*}" "$IP/$BUILD/package"
     expect_fail "fail: release after mode ${spec%%:*}" "does not report a passed integrity check" release
 done
+expect_absent "fail: the other named directory removed as well" "$IP/vivado/build/2023_1/t-other/package"
+rm -rf "$IP/vivado/build/2023_1/t-other"
+rm -f "$IP/package/xgui/t_pkg_v1_0.tcl"
 expect_absent "fail: nothing released after the failures" "$WS/ip"
 echo pass > "$FAKE/mode"
 # A driver file that the package holds but the sources do not.

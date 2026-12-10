@@ -60,6 +60,18 @@
 - Generate workspaces only inside the build directory.
 - Implement SDK/Vitis automation in common/make,
   common/tcl, and common/scripts.
+- System flow of a system project (automated for Vivado and
+  Vitis Classic 2023.1 only): make bitstream (block design
+  from vivado/bd.tcl, bitstream, hardware export), make vitis
+  (workspace with one platform and the applications of APPS),
+  make run APP=<app> (download over JTAG). Settings in
+  vivado/config.tcl: APP_PROC, APPS, APP_DRIVERS. Sources are
+  linked into the workspace, never copied. xsct runs only
+  through common/scripts/run_xsct.sh. An existing project is
+  continued and an existing workspace is never overwritten.
+  Details and limits: README.md, System Build and Software.
+- NOT IMPLEMENTED: Xilinx SDK (2019.1), Vitis Unified
+  (2025.2), Versal, MicroBlaze, Linux and PYNQ images.
 
 ## Boards
 
