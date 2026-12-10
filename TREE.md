@@ -82,18 +82,21 @@
 │   │   ├── project_info.sh
 │   │   ├── rtl_header.sh
 │   │   ├── run_lint.sh
+│   │   ├── run_package.sh
 │   │   ├── run_verilator.sh
 │   │   ├── run_vivado.sh
 │   │   ├── test_check_hdl_tree.sh
 │   │   ├── test_create_project.sh
 │   │   ├── test_git_workflow.sh
 │   │   ├── test_lint.sh
+│   │   ├── test_package.sh
 │   │   ├── test_rtl_header.sh
 │   │   ├── upload_imports.txt
 │   │   ├── upload_list.sh
 │   │   └── upload_releases.txt
 │   ├── tcl
 │   │   ├── create_project.tcl
+│   │   ├── package_ip.tcl
 │   │   └── rtl_common.tcl
 │   └── templates
 │       ├── env.sh.example
@@ -153,5 +156,5 @@
     └── tb
         └── common
 
-80 directories, 70 files
+80 directories, 73 files
 ~~~

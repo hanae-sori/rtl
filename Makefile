@@ -41,6 +41,7 @@ GIT_WORKFLOW := "$(SCRIPT_DIR)/git_workflow.sh"
 
 .PHONY: help
 .PHONY: project ip tree test-generator rtl-header test-rtl-header test-lint
+.PHONY: test-package
 .PHONY: check-hdl-tree test-hdl-tree
 .PHONY: env-init env env-show
 .PHONY: env-cpu env-vivado env-verilator clean-local
@@ -78,6 +79,8 @@ help:
 	@echo " make test-generator      : Run project generator regression test"
 	@echo " make test-rtl-header     : Run RTL header tool regression test"
 	@echo " make test-lint           : Run IP lint (make lint) regression test"
+	@echo " make test-package        : Run IP packaging (make package, make release)"
+	@echo "                            regression test"
 	@echo " make check-hdl-tree      : List HDL files outside the src/hdl source tree"
 	@echo " make test-hdl-tree       : Run HDL tree check regression test"
 	@echo " make tree                : Update TREE.md"
@@ -151,6 +154,9 @@ test-rtl-header:
 
 test-lint:
 	@"$(SCRIPT_DIR)/test_lint.sh"
+
+test-package:
+	@"$(SCRIPT_DIR)/test_package.sh"
 
 # List HDL files outside the source tree of
 # common/rules/DESIGN_RULES.md (Source Tree). Names only.
