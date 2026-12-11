@@ -7,7 +7,7 @@ Packaging and release of reusable IP. Commands and limits:
 
 | Kind | Packaging | Release |
 |---|---|---|
-| `private` | NOT IMPLEMENTED (needs the encryption flow of `DESIGN_RULES.md`); `make package` refuses it | Encrypted sources only |
+| `private` | NOT IMPLEMENTED (`make encryption` fills the project's `src/hdl/enc/`; packaging from there does not exist); `make package` refuses it | Encrypted sources only |
 | `import`, `ai` | `make package`: sources as they are | `make release`: local release, never uploaded |
 
 - A package made by `make package` holds plain sources. It
