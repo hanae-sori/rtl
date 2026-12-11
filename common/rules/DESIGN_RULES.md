@@ -336,8 +336,12 @@ Upload lists below).
   when that file is itself such an envelope (so never a
   wrapper). The key is the public key of the running Vivado;
   the rights are synthesis, implementation, bitstream
-  generation, and simulation with xsim, not probing, netlist
-  export, or modification (`common/tcl/encrypt_hdl.tcl`). The
+  generation, and simulation with xsim, not a view of the
+  configuration, probing (debug probes in hardware), netlist
+  export, or modification (`common/tcl/encrypt_hdl.tcl`). In
+  xsim an encrypted module shows no scope and no signal, but
+  a testbench whose author knows the names reads a signal
+  inside it through a hierarchical reference. The
   encryption hides the source text from people and from
   other tools; everyone with a Vivado installation that
   knows the key can use the files in a design. Shared code

@@ -736,13 +736,16 @@ make test-encryption              # Encryption regression test
   (`data/pubkey/xilinxt_*_active.*` of the installation;
   `xilinxt_2022_10` in Vivado 2023.1). Granted: synthesis,
   implementation, bitstream generation, and simulation with
-  the simulator of Vivado (xsim). Not granted: a view of the
-  configuration, modification, probing, and netlist export.
-  Another simulator cannot read the files. A key for another
-  tool and
-  other rights are NOT IMPLEMENTED (the rights are the lines
-  of `common/tcl/encrypt_hdl.tcl`). `encrypt` is a licensed
-  command of Vivado: without that licence the run fails.
+  the simulator of Vivado (xsim; what it shows of the files:
+  Encrypted Files in the Vivado Simulator below). Not
+  granted: a view of the configuration, modification,
+  probing (debug probes in hardware), and netlist export.
+  The files hold the key of Vivado only: Verilator refuses
+  them, and other simulators are NOT TESTED. A key for
+  another tool and other rights are NOT IMPLEMENTED (the
+  rights are the lines of `common/tcl/encrypt_hdl.tcl`).
+  `encrypt` is a licensed command of Vivado: without that
+  licence the run fails.
 - What the protection is: the source text is hidden from
   people and from tools other than Vivado. What it is not:
   the key that opens the files is part of every Vivado
@@ -785,14 +788,60 @@ make test-encryption              # Encryption regression test
   synthesized out of context, and all four are simulated
   with xsim below a plain testbench. NOT TESTED: Vivado
   2019.1 and 2025.2, implementation and bitstream of
-  encrypted sources, what xsim shows of the inside of an
-  encrypted module (waves, scopes), whether Vivado enforces
-  the rights that are not granted, a real IP, macOS host.
+  encrypted sources, whether Vivado enforces the rights that
+  are not granted, a real IP, macOS host.
 - `make test-encryption` runs the checks with a stand-in for
   Vivado and, when Vivado is enabled in `local/env.sh`, the
   encryption itself, the synthesis, and the simulation
   (about three minutes); without Vivado that part is NOT
   TESTED.
+
+### Encrypted Files in the Vivado Simulator
+
+Measured with Vivado 2023.1 on a small fixture: a plain
+testbench `tb`, a plain wrapper in it (`u_wrap`), an encrypted
+module in the wrapper (`u_top`), and an encrypted submodule in
+that module (`u_sec_sub`).
+
+![The Vivado simulator with an encrypted module and submodule below a plain wrapper](common/rules/images/hdl_encryption_xsim.png)
+
+- The simulator shows nothing of an encrypted module. The Scope
+  window and `get_scopes` list the testbench and the wrapper
+  only; `add_wave -r /` and `log_wave -r /` take the signals of
+  those two; a path into an encrypted instance is refused, also
+  when it is correct (`add_wave`: "Nothing was found", the red
+  line in the console of the figure; `get_value`: "No such HDL
+  object").
+- The names inside an encrypted module (signals, instances,
+  functions) are in no file that the compilation and the
+  simulation write. The name of an encrypted module and the
+  name of a file that it includes are (logs, library, waveform
+  database).
+- A testbench reads a signal inside an encrypted module through
+  a hierarchical reference when its author knows the names of
+  the instances and of the signal:
+
+      wire [3:0] peek_sub_cnt = tb.u_wrap.u_top.u_sec_sub.sec_sub_cnt;
+
+  `peek_sub_cnt` is a signal of the testbench and is shown like
+  any other (the lowest group of the figure: a register, a
+  counter, and a flag of the encrypted submodule); `$display`
+  of such a reference prints the value. A name that does not
+  exist stops the elaboration ("is not declared under prefix");
+  the tool suggests no name.
+- So the author of an IP debugs its encrypted files with such
+  references, and someone without the sources has to guess the
+  names. The right `xilinx_enable_probing` of the key concerns
+  debug probes in hardware, not these references. No setting of
+  the key file that refuses them and keeps the simulation was
+  found (`encrypt` refuses `control runtime_visibility =
+  "false"`).
+- `make test-encryption` checks the three statements on its own
+  fixture (no scope of an encrypted module or VHDL entity, the
+  refused path, the value through a hierarchical reference).
+  NOT TESTED: writing through such a reference (`force`),
+  `$dumpvars`, VPI, a reference into an encrypted VHDL entity,
+  Vivado 2019.1 and 2025.2.
 
 ## System Build and Software
 

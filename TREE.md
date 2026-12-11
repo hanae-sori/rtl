@@ -67,7 +67,9 @@
 │   │   ├── DESIGN_RULES.md
 │   │   ├── IP_RULES.md
 │   │   ├── TB_RULES.md
-│   │   └── VIVADO_RULES.md
+│   │   ├── VIVADO_RULES.md
+│   │   └── images
+│   │       └── hdl_encryption_xsim.png
 │   ├── scripts
 │   │   ├── check_env.sh
 │   │   ├── check_hdl_tree.sh
@@ -166,5 +168,5 @@
     └── tb
         └── common
 
-80 directories, 83 files
+81 directories, 84 files
 ~~~

@@ -19,9 +19,10 @@
 #
 # Rights: synthesis, implementation, bitstream generation, and
 # simulation (xsim) in Vivado. Not granted: a view of the
-# configuration, modification, probing, and netlist export. The key
-# file holds no "control decryption" line: such a line with
-# activity==simulation withholds the simulation.
+# configuration, modification, probing (debug probes in hardware),
+# and netlist export. The key file holds no "control decryption"
+# line: such a line with activity==simulation withholds the
+# simulation.
 
 if {[llength $argv] != 3} {
     puts "ERROR: usage: encrypt_hdl.tcl <v_src|vhd_src> <list file> <work directory>"

@@ -759,7 +759,8 @@ if [[ "$HAVE_VV" != 1 ]]; then
         "vivado: VHDL file is encrypted" "vivado: no source text in the results" \
         "vivado: no source text in the logs" "vivado: rights of the results" \
         "vivado: empty source file fails" "vivado: the encrypted IP is synthesized" \
-        "vivado: the encrypted IP is simulated with xsim"; do
+        "vivado: the encrypted IP is simulated with xsim" \
+        "vivado: what xsim shows of an encrypted module"; do
         not_tested "$name"
     done
 else
@@ -782,7 +783,7 @@ else
     expect_grep "vivado: rights of the results, bitstream" \
         'control xilinx_enable_bitstream = "true"' "$ENC/v_src/t_enc.sv"
     expect_no_fixed "vivado: rights of the results, simulation is not withheld" \
-        "activity==simulation" "$ENC"
+        "control decryption" "$ENC"
     expect_grep "vivado: rights of the results, no netlist export" \
         'control xilinx_enable_netlist_export = "false"' "$ENC/vhd_src/t_enc_v.vhd"
 
@@ -811,7 +812,10 @@ EOF
     fi
 
     # The simulation right: xsim compiles, elaborates, and runs the
-    # encrypted files below a plain testbench.
+    # encrypted files below a plain testbench. What xsim shows of
+    # them (README.md, Encrypted Files in the Vivado Simulator): no
+    # scope and no object of an encrypted instance, but the value of
+    # a signal that the testbench names by a hierarchical reference.
     mkdir -p "$TMP/xsim"
     cat > "$TMP/xsim/tb.sv" <<'EOF'
 `timescale 1ns/1ps
@@ -827,22 +831,45 @@ module tb;
     initial begin
         repeat (3) @(posedge clk);
         #1;
+        $display("SIM_PEEK: %h", tb.u_dut.nxt);
         if (q === 8'hF1 && qv === 1'b1) $display("SIM_RESULT: PASS");
         else $display("SIM_RESULT: FAIL q=%h qv=%b", q, qv);
         $finish;
     end
 endmodule
 EOF
+    cat > "$TMP/xsim/run.tcl" <<'EOF'
+puts "SIM_SCOPES: [get_scopes -r /tb/*]"
+if {[catch {get_value /tb/u_dut/nxt} msg]} {
+    puts "SIM_DIRECT: refused"
+} else {
+    puts "SIM_DIRECT: $msg"
+}
+run -all
+quit
+EOF
     vv_tool() { ( source "$VV_ROOT/settings64.sh" >/dev/null 2>&1; exec "$VV_ROOT/bin/$1" "${@:2}" ); }
     if (cd "$TMP/xsim" &&
         vv_tool xvlog -sv -i "$ENC/v_src/include" "$ENC/v_src/t_enc.sv" \
             "$ENC/v_src/sub/t_enc_sub.v" tb.sv &&
         vv_tool xvhdl "$ENC/vhd_src/t_enc_v.vhd" &&
-        vv_tool xelab tb -s sim -timescale 1ns/1ps &&
-        vv_tool xsim sim -runall) >"$OUT" 2>&1; then
+        vv_tool xelab tb -s sim -timescale 1ns/1ps -debug typical &&
+        vv_tool xsim sim -tclbatch run.tcl) >"$OUT" 2>&1; then
         cp "$OUT" "$TMP/xsim.txt"
         expect_grep "vivado: the encrypted IP (module, submodule, header, VHDL entity) is simulated with xsim" \
             '^SIM_RESULT: PASS$' "$TMP/xsim.txt"
+        scopes="$(grep '^SIM_SCOPES:' "$TMP/xsim.txt" | head -n 1)"
+        case "$scopes" in
+            *u_dut*|*u_vhd*) shown="an encrypted instance is listed" ;;
+            */tb/*)          shown="none" ;;
+            *)               shown="no scope of the testbench is listed" ;;
+        esac
+        printf '%s\n' "$scopes" > "$TMP/xsim_scopes.txt"
+        expect_eq "vivado: xsim lists no scope of an encrypted instance" "none" "$shown"
+        expect_grep "vivado: xsim refuses the path of a signal inside an encrypted module" \
+            '^SIM_DIRECT: refused$' "$TMP/xsim.txt"
+        expect_grep "vivado: a testbench reads a signal inside an encrypted module by its hierarchical name" \
+            '^SIM_PEEK: f0$' "$TMP/xsim.txt"
     else
         tail -n 30 "$OUT" > "$TMP/xsim.txt"; cp "$TMP/xsim.txt" "$OUT"
         report fail "vivado: the encrypted IP (module, submodule, header, VHDL entity) is simulated with xsim"
