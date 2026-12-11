@@ -318,6 +318,36 @@ Upload lists below).
   directory. The check is done by a script that prints only
   a verdict, or by the author. `enc/` holds only encrypted
   files and `<top>_wrapper.v`.
+- `make encryption [FILE=<path>]` (workspace root) is that
+  script, for the kinds `private` and `import`: it takes one
+  design file, or the directory of an IP or a directory in
+  it (below `src/hdl/<kind>/<lang>/<category>/<ip_name>/`;
+  without `FILE` it asks for the path), encrypts every HDL
+  file there as a whole, and moves the results, under their
+  names and with their path below the IP directory, to
+  `ip_projects/<kind>/<category>/<ip_name>/src/hdl/enc/<lang>/`.
+  Its work directory is `src/hdl/<kind>/enc_work.<random>/`.
+  It refuses a source that holds a protect pragma (the tool
+  can take one as a directive) or a NUL byte. It also
+  checks that each result is one protected envelope from its
+  first to its last line with the pragma lines of its key
+  file (one key, the rights), moves nothing unless every
+  file of the run passed, and replaces a file in `enc/` only
+  when that file is itself such an envelope (so never a
+  wrapper). The key is the public key of the running Vivado;
+  the rights are synthesis, implementation, bitstream
+  generation, and simulation with xsim, not a view of the
+  configuration, probing (debug probes in hardware), netlist
+  export, or modification (`common/tcl/encrypt_hdl.tcl`). In
+  xsim an encrypted module shows no scope and no signal, but
+  a testbench whose author knows the names reads a signal
+  inside it through a hierarchical reference. The
+  encryption hides the source text from people and from
+  other tools; everyone with a Vivado installation that
+  knows the key can use the files in a design. Shared code
+  (`src/hdl/private/v_src/common/`) is refused: its
+  encryption for an IP is NOT IMPLEMENTED. The details and
+  limits are in `README.md`, HDL Encryption.
 
 ## Shared RTL Sources
 

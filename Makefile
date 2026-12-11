@@ -43,6 +43,7 @@ GIT_WORKFLOW := "$(SCRIPT_DIR)/git_workflow.sh"
 .PHONY: project ip tree test-generator rtl-header test-rtl-header test-lint
 .PHONY: test-package test-project-flow test-sim
 .PHONY: check-hdl-tree test-hdl-tree
+.PHONY: encryption test-encryption
 .PHONY: env-init env env-show
 .PHONY: env-cpu env-vivado env-verilator clean-local
 .PHONY: git-status git-check git-branch git-pull
@@ -84,6 +85,11 @@ help:
 	@echo "                            regression test"
 	@echo " make test-project-flow   : Run system flow (make bitstream, make vitis,"
 	@echo "                            make run) regression test"
+	@echo " make encryption [FILE=<path>]"
+	@echo "                          : Encrypt HDL of a private or imported IP with"
+	@echo "                            Vivado into src/hdl/enc/ of its IP project"
+	@echo "                            (asks for the path without FILE)"
+	@echo " make test-encryption     : Run HDL encryption regression test"
 	@echo " make check-hdl-tree      : List HDL files outside the src/hdl source tree"
 	@echo " make test-hdl-tree       : Run HDL tree check regression test"
 	@echo " make tree                : Update TREE.md"
@@ -166,6 +172,16 @@ test-package:
 
 test-project-flow:
 	@"$(SCRIPT_DIR)/test_project_flow.sh"
+
+# Encrypt design files of a private or imported IP with Vivado
+# (IEEE 1735) into src/hdl/enc/ of its IP project. Without FILE the
+# script asks for the path. FILE comes from the command line only.
+encryption:
+	@$(if $(filter-out undefined command,$(firstword $(origin FILE))),$(error FILE is given on the make command line only (from: $(origin FILE))))
+	@ENC_ARG_FILE="$$FILE" "$(SCRIPT_DIR)/run_encrypt.sh"
+
+test-encryption:
+	@"$(SCRIPT_DIR)/test_encrypt.sh"
 
 # List HDL files outside the source tree of
 # common/rules/DESIGN_RULES.md (Source Tree). Names only.

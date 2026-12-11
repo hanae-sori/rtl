@@ -67,7 +67,9 @@
 │   │   ├── DESIGN_RULES.md
 │   │   ├── IP_RULES.md
 │   │   ├── TB_RULES.md
-│   │   └── VIVADO_RULES.md
+│   │   ├── VIVADO_RULES.md
+│   │   └── images
+│   │       └── hdl_encryption_xsim.png
 │   ├── scripts
 │   │   ├── check_env.sh
 │   │   ├── check_hdl_tree.sh
@@ -81,6 +83,7 @@
 │   │   ├── print_tree.sh
 │   │   ├── project_info.sh
 │   │   ├── rtl_header.sh
+│   │   ├── run_encrypt.sh
 │   │   ├── run_lint.sh
 │   │   ├── run_package.sh
 │   │   ├── run_sim.sh
@@ -89,6 +92,7 @@
 │   │   ├── run_xsct.sh
 │   │   ├── test_check_hdl_tree.sh
 │   │   ├── test_create_project.sh
+│   │   ├── test_encrypt.sh
 │   │   ├── test_git_workflow.sh
 │   │   ├── test_lint.sh
 │   │   ├── test_package.sh
@@ -102,6 +106,7 @@
 │   │   ├── build_project.tcl
 │   │   ├── create_project.tcl
 │   │   ├── create_vitis.tcl
+│   │   ├── encrypt_hdl.tcl
 │   │   ├── package_ip.tcl
 │   │   ├── rtl_common.tcl
 │   │   └── run_app.tcl
@@ -163,5 +168,5 @@
     └── tb
         └── common
 
-80 directories, 80 files
+81 directories, 84 files
 ~~~
