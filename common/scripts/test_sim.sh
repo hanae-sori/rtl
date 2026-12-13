@@ -734,6 +734,633 @@ else
 fi
 
 # ============================================================
+# Shared Project of a Category (part C: C4, C6, I2, I3, I4, I5)
+# ============================================================
+# The shared project ip_projects/<kind>/<category>/common/ simulates
+# one module per run: make sim HDL_TOP=<module> takes HDL_FILES_,
+# SIM_TOP_, SIM_FILES_ and SIM_CPP_FILES_<module>; the testbench files
+# are in src/tb/<module>/ of the project or in the workspace
+# src/tb/common/; the testbench include directory is src/tb/<module>;
+# the summary is reports/sim/<module>.md (no SUMMARY.md); logs and
+# build directories keep their names. Include directories (I4): the
+# private shared include, the common/include of the kind and category,
+# the IP's own include, each only where it exists (in a shared project
+# the last two are one directory, given once).
+
+SHW="$WS/ip_projects/ai/peripheral/common"
+SHS="$WS/src/hdl/ai/v_src/peripheral/common"
+SHS_R='$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/common'
+fake_env
+expect_ok "shared: make ip NAME=common CATEGORY=peripheral KIND=ai (C3)" \
+    make -C "$WS" --no-print-directory ip NAME=common CATEGORY=peripheral KIND=ai
+cp "$SHW/Makefile" "$TMP/sh_mk.orig"
+# Review CR-2002: make help of the shared project names the module
+# argument of make sim.
+make -C "$SHW" --no-print-directory help > "$TMP/sh_help.txt" 2>&1
+expect_grep "shared: make help names make sim HDL_TOP=<module> (I2, CR-2002)" 'make sim HDL_TOP=<module>' \
+    "$TMP/sh_help.txt"
+# sh_sim [<line>...]: the generated Makefile with the lines before its
+# include line; without lines the modules s_one (sv and C++
+# testbench) and s_two (sv testbench only).
+sh_sim() {
+    {
+        grep -v '^include ' "$TMP/sh_mk.orig"
+        if [[ $# -eq 0 ]]; then
+            echo "HDL_FILES_s_one     = $SHS_R/s_one.sv"
+            echo "SIM_TOP_s_one      := tb_s_one"
+            echo "SIM_FILES_s_one     = src/tb/s_one/tb_s_one.sv"
+            echo "SIM_CPP_FILES_s_one = src/tb/s_one/tb_s_one.cpp"
+            echo "HDL_FILES_s_two     = $SHS_R/s_two.sv"
+            echo "SIM_TOP_s_two      := tb_s_two"
+            echo "SIM_FILES_s_two     = src/tb/s_two/tb_s_two.sv"
+        else
+            printf '%s\n' "$@"
+        fi
+        grep '^include ' "$TMP/sh_mk.orig"
+    } > "$SHW/Makefile"
+}
+sh_sim
+mkdir -p "$SHS/include" "$SHW/src/tb/s_one" "$SHW/src/tb/s_two"
+echo '`define S_W 4' > "$SHS/include/s_defs.svh"
+sed -e 's/module t_sim/module s_one/' -e 's/\[3:0\]/[`S_W-1:0]/' "$SRC/t_sim.sv" > "$TMP/s_one.body"
+{ echo '`include "s_defs.svh"'; cat "$TMP/s_one.body"; } > "$SHS/s_one.sv"
+sed 's/module t_sim/module s_two/' "$SRC/t_sim.sv" > "$SHS/s_two.sv"
+sed -e 's/tb_t_sim/tb_s_one/' -e 's/t_sim u_dut/s_one u_dut/' "$IP/src/tb/tb_t_sim.sv" > "$SHW/src/tb/s_one/tb_s_one.sv"
+sed -e 's/Vt_sim/Vs_one/g' "$IP/src/tb/tb_t_sim.cpp" > "$SHW/src/tb/s_one/tb_s_one.cpp"
+sed -e 's/tb_t_sim/tb_s_two/' -e 's/t_sim u_dut/s_two u_dut/' "$IP/src/tb/tb_t_sim.sv" > "$SHW/src/tb/s_two/tb_s_two.sv"
+
+shsim() { make -C "$SHW" --no-print-directory sim "$@"; }
+# shrow <module> <way>: "<result>|<note>" of the way in the module's
+# summary.
+shrow() { awk -F' *[|] *' -v w="$2" '$2 == w { print $4 "|" $5 }' "$SHW/reports/sim/$1.md" 2>/dev/null; }
+shresults() { printf '%s %s %s' "$(shrow "$1" verilator-sv)" "$(shrow "$1" verilator-cpp)" "$(shrow "$1" xsim-sv)"; }
+sh_simrep() {
+    (cd "$SHW/reports/sim" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)
+}
+incdirs_of() { tr ' ' '\n' | sed -n 's/^+incdir+//p'; }
+# kept <name> <file> <checksum before>: the file existed before the run
+# and still has that checksum (a missing file never passes).
+kept() {
+    if [[ -z "$3" || ! -f "$2" ]]; then
+        printf 'file missing before or after the run: %s\n' "$2" >"$OUT"
+        report fail "$1"
+    else
+        expect_eq "$1" "$3" "$(cksum < "$2")"
+    fi
+}
+
+fake_reset
+expect_ok "shared (stand-ins): make sim HDL_TOP=s_one (I2)" shsim HDL_TOP=s_one
+cp "$OUT" "$TMP/sh_s_one.txt"
+expect_eq "shared (stand-ins): three ways pass for s_one" "PASS| PASS| PASS|" "$(shresults s_one)"
+expect_eq "shared (stand-ins): reports/sim/s_one.md written, no SUMMARY.md (C4, I3)" "yes no" \
+    "$([[ -f "$SHW/reports/sim/s_one.md" ]] && echo yes || echo no) $([[ -e "$SHW/reports/sim/SUMMARY.md" ]] && echo yes || echo no)"
+expect_grep "shared (stand-ins): the summary names the testbench top of s_one (I2)" '^- Testbench top : tb_s_one$' \
+    "$SHW/reports/sim/s_one.md"
+for way in verilator-sv verilator-cpp xsim-sv; do
+    expect_grep "shared (stand-ins): log of $way keeps its name reports/sim/$way.log (I3)" '^EXIT: 0$' \
+        "$SHW/reports/sim/$way.log"
+done
+SV_CALL="$(grep -e '--binary' "$FAKE/verilator_calls")"
+CPP_CALL="$(grep -e '--cc' "$FAKE/verilator_calls")"
+expect_eq "shared verilator-sv: options with the testbench top of s_one" \
+    "--binary --timing -Wno-fatal -j 3 --top-module tb_s_one -Mdir obj_dir/sim_verilator-sv -o sim" \
+    "${SV_CALL%% +incdir*}"
+expect_eq "shared verilator-sv: include directories: the category common include once, then src/tb/s_one (I4, I5)" \
+    "$(printf '%s\n' "$SHS/include" "$SHW/src/tb/s_one")" "$(echo "$SV_CALL" | incdirs_of)"
+expect_eq "shared verilator-sv: the files of HDL_FILES_s_one, then SIM_FILES_s_one (I2)" \
+    "$SHS/s_one.sv $SHW/src/tb/s_one/tb_s_one.sv" "${SV_CALL#*"$SHW/src/tb/s_one "}"
+expect_eq "shared verilator-cpp: the module s_one is the top (I2)" \
+    "--cc --exe --build -Wno-fatal -j 3 --top-module s_one -Mdir obj_dir/sim_verilator-cpp -o sim" \
+    "${CPP_CALL%% +incdir*}"
+expect_eq "shared verilator-cpp: the files of HDL_FILES_s_one, then SIM_CPP_FILES_s_one (I2)" \
+    "$SHS/s_one.sv $SHW/src/tb/s_one/tb_s_one.cpp" "${CPP_CALL#*"$SHW/src/tb/s_one "}"
+expect_eq "shared xsim-sv: three tools; include directories as for Verilator (I4, I5)" \
+    "xvlog -sv -i $SHS/include -i $SHW/src/tb/s_one $SHS/s_one.sv $SHW/src/tb/s_one/tb_s_one.sv [cwd sim_xsim-sv]|xelab tb_s_one -s sim -timescale 1ns/1ps [cwd sim_xsim-sv]|xsim sim -runall [cwd sim_xsim-sv]" \
+    "$(tr '\n' '|' < "$FAKE/xsim_calls" | sed 's/|$//')"
+S1="$(cksum < "$SHW/reports/sim/s_one.md" 2>/dev/null)"
+fake_reset
+expect_ok "shared (stand-ins): make sim HDL_TOP=s_two (I2)" shsim HDL_TOP=s_two
+expect_eq "shared (stand-ins): s_two has no C++ testbench, its sv ways pass" "PASS| NOT TESTED PASS|" \
+    "$(shrow s_two verilator-sv) $(shrow s_two verilator-cpp | cut -d'|' -f1) $(shrow s_two xsim-sv)"
+kept "shared (stand-ins): the s_two run left s_one.md unchanged (I3)" "$SHW/reports/sim/s_one.md" "$S1"
+expect_grep "shared (stand-ins): verilator-sv of s_two with tb_s_two" '--top-module tb_s_two ' "$FAKE/verilator_calls"
+expect_eq "shared (stand-ins): summaries are s_one.md and s_two.md, no SUMMARY.md (C4, I3)" \
+    "$(printf '%s\n' s_one.md s_two.md)" "$(cd "$SHW/reports/sim" && ls -A | grep '\.md$' | LC_ALL=C sort)"
+expect_eq "shared (stand-ins): logs keep the names <way>.log, the s_two run wrote verilator-sv.log (I3)" "yes|" \
+    "$(grep -qx '^EXIT: 0$' "$SHW/reports/sim/verilator-sv.log" 2>/dev/null && grep -q 'tb_s_two' "$SHW/reports/sim/verilator-sv.log" && echo yes || echo no)|$(cd "$SHW/reports/sim" 2>/dev/null && ls -A | grep '\.log$' | grep -vxE '(verilator-sv|verilator-cpp|xsim-sv)\.log')"
+expect_eq "shared (stand-ins): build directories keep the names obj_dir/sim_<way> (I3)" "yes|" \
+    "$([[ -d "$SHW/obj_dir/sim_verilator-sv" ]] && echo yes || echo no)|$(cd "$SHW/obj_dir" 2>/dev/null && ls -A | grep -vxE 'sim_(verilator-sv|verilator-cpp|xsim-sv)')"
+S2="$(cksum < "$SHW/reports/sim/s_two.md" 2>/dev/null)"
+fake_reset
+expect_ok "shared (stand-ins): make sim HDL_TOP=s_one SIMULATOR=verilator TB=sv" shsim HDL_TOP=s_one SIMULATOR=verilator TB=sv
+kept "shared (stand-ins): the s_one run left s_two.md unchanged (I3)" "$SHW/reports/sim/s_two.md" "$S2"
+expect_eq "shared (stand-ins): selection works per module" "PASS| NOT TESTED|not selected NOT TESTED|not selected" \
+    "$(shresults s_one)"
+# I5: the workspace src/tb/common/ is a place of the testbench files.
+fake_reset
+sh_sim "HDL_FILES_s_one = $SHS_R/s_one.sv" "SIM_TOP_s_one := tb_s_one" \
+    'SIM_FILES_s_one = src/tb/s_one/tb_s_one.sv $(RTL_ROOT)/src/tb/common/sv/tb_shared.sv'
+expect_ok "shared (stand-ins): a testbench file of the workspace src/tb/common/ (I5)" shsim HDL_TOP=s_one TB=sv
+sh_sim
+
+# I2, I5: refused before any tool runs; the summaries stay.
+# sh_refused <name> <pattern> <command...>
+sh_refused() {
+    local name="$1" pat="$2" rb
+    shift 2
+    fake_reset
+    rb="$(sh_simrep)"
+    expect_fail "$name" "$pat" "$@"
+    expect_eq "  no tool called" "0 0" \
+        "$([[ -f "$FAKE/verilator_calls" ]] && echo 1 || echo 0) $([[ -f "$FAKE/xsim_calls" ]] && echo 1 || echo 0)"
+    expect_eq "  reports/sim unchanged" "$rb" "$(sh_simrep)"
+}
+SIM_ENV_UNSET=(-u HDL_TOP -u HDL_FILES -u SIM_TOP -u SIM_FILES -u SIM_CPP_FILES -u SIMULATOR -u TB)
+sh_refused "shared: make sim without HDL_TOP refused, the message shows the call (I2)" \
+    'make sim HDL_TOP=<module>' shsim
+sh_refused "shared: HDL_TOP from the environment refused (I2)" 'HDL_TOP.*command line' \
+    env "${SIM_ENV_UNSET[@]}" HDL_TOP=s_one make -C "$SHW" --no-print-directory sim
+sh_sim "HDL_TOP := s_one" "HDL_FILES_s_one = $SHS_R/s_one.sv" "SIM_TOP_s_one := tb_s_one" \
+    "SIM_FILES_s_one = src/tb/s_one/tb_s_one.sv"
+sh_refused "shared: HDL_TOP set in the project Makefile refused (I2)" 'HDL_TOP.*command line' shsim
+# CR-2007: the other origins and the empty value, as in lint.
+sh_sim "HDL_TOP ?= s_one" "HDL_FILES_s_one = $SHS_R/s_one.sv" "SIM_TOP_s_one := tb_s_one" \
+    "SIM_FILES_s_one = src/tb/s_one/tb_s_one.sv"
+sh_refused "shared: HDL_TOP set with ?= in the project Makefile refused (I2, CR-2007)" 'HDL_TOP.*command line' shsim
+sh_sim "override HDL_TOP := s_one" "HDL_FILES_s_one = $SHS_R/s_one.sv" "SIM_TOP_s_one := tb_s_one" \
+    "SIM_FILES_s_one = src/tb/s_one/tb_s_one.sv"
+sh_refused "shared: override HDL_TOP in the project Makefile refused, also with HDL_TOP on the command line (I2, CR-2007)" \
+    'HDL_TOP.*command line' shsim HDL_TOP=s_one
+sh_sim
+sh_refused "shared: HDL_TOP from the environment under make -e refused (I2, CR-2007)" 'HDL_TOP.*command line' \
+    env "${SIM_ENV_UNSET[@]}" HDL_TOP=s_one make -C "$SHW" --no-print-directory -e sim
+sh_refused "shared: make sim HDL_TOP= (empty) refused (I2, CR-2007)" 'make sim HDL_TOP=<module>' shsim HDL_TOP=
+sh_refused "shared: a module without HDL_FILES_<module> refused (I2)" 'HDL_FILES_s_none' shsim HDL_TOP=s_none
+for t in 1s 's-one' 's.one' 's/one'; do
+    sh_refused "shared: malformed module name '$t' refused (I2)" 'HDL_TOP' shsim "HDL_TOP=$t"
+done
+# D-3 (decision accepted by the Lead): a module named SUMMARY, in any
+# letter case, is refused (its summary would be SUMMARY.md, I3); the
+# scripts stop when PROJECT_NAME is common and the directory is not, or
+# the other way round.
+sh_sim "HDL_FILES_SUMMARY = $SHS_R/s_two.sv" "SIM_TOP_SUMMARY := tb_s_two" \
+    "SIM_FILES_SUMMARY = src/tb/s_two/tb_s_two.sv" "HDL_FILES_summary = $SHS_R/s_two.sv" \
+    "SIM_TOP_summary := tb_s_two" "SIM_FILES_summary = src/tb/s_two/tb_s_two.sv"
+for t in SUMMARY summary; do
+    sh_refused "shared: module name '$t' refused (D-3, I3)" 'HDL_TOP.*SUMMARY' shsim "HDL_TOP=$t" TB=sv
+done
+{
+    grep -v '^include ' "$TMP/sh_mk.orig" | sed 's/^PROJECT_NAME[[:space:]]*:=.*/PROJECT_NAME := s_two/'
+    echo "HDL_TOP   := s_two"
+    echo "HDL_FILES  = $SHS_R/s_two.sv"
+    echo "SIM_TOP   := tb_s_two"
+    echo "SIM_FILES  = src/tb/s_two/tb_s_two.sv"
+    grep '^include ' "$TMP/sh_mk.orig"
+} > "$SHW/Makefile"
+expect_eq "fixture: the shared project directory with PROJECT_NAME s_two" 1 \
+    "$(grep -c '^PROJECT_NAME := s_two$' "$SHW/Makefile")"
+sh_refused "shared: the directory common with another PROJECT_NAME refused (D-3)" 'PROJECT_NAME.*common' \
+    shsim TB=sv
+sh_sim
+cp "$IP/Makefile" "$TMP/mk.keep_d3"
+{
+    echo "PROJECT_NAME := common"
+    echo "HDL_KIND     := ai"
+    echo "HDL_CATEGORY := peripheral"
+    echo "HDL_FILES_t_sim = \$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/t_sim/t_sim.sv"
+    echo "SIM_TOP_t_sim  := tb_t_sim"
+    echo "SIM_FILES_t_sim = src/tb/t_sim/tb_t_sim.sv"
+    echo "include \$(dir \$(abspath \$(lastword \$(MAKEFILE_LIST))))../../../../common/make/ip.mk"
+} > "$IP/Makefile"
+mkdir -p "$IP/src/tb/t_sim"
+cp "$IP/src/tb/tb_t_sim.sv" "$IP/src/tb/t_sim/tb_t_sim.sv"
+fake_reset
+OB="$(cd "$IP/reports/sim" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)"
+expect_fail "ordinary: PROJECT_NAME common in the directory t_sim refused (D-3)" 'PROJECT_NAME.*common' \
+    sim HDL_TOP=t_sim TB=sv
+expect_eq "  no tool called" "0 0" \
+    "$([[ -f "$FAKE/verilator_calls" ]] && echo 1 || echo 0) $([[ -f "$FAKE/xsim_calls" ]] && echo 1 || echo 0)"
+expect_eq "  reports/sim unchanged" "$OB" \
+    "$(cd "$IP/reports/sim" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)"
+rm -rf "$IP/src/tb/t_sim"
+cp "$TMP/mk.keep_d3" "$IP/Makefile"
+sh_sim "HDL_FILES_s_one = $SHS_R/s_one.sv" "SIM_TOP_s_one := tb_s_one" "SIM_FILES_s_one = src/tb/s_two/tb_s_two.sv"
+sh_refused "shared: a testbench file of another module's src/tb/<module>/ refused (I5)" \
+    'SIM_FILES(_s_one)?: file outside its place' shsim HDL_TOP=s_one TB=sv
+cp "$SHW/src/tb/s_one/tb_s_one.sv" "$SHW/src/tb/tb_flat.sv"
+sh_sim "HDL_FILES_s_one = $SHS_R/s_one.sv" "SIM_TOP_s_one := tb_s_one" "SIM_FILES_s_one = src/tb/tb_flat.sv"
+sh_refused "shared: a testbench file directly in src/tb/ refused (I5)" \
+    'SIM_FILES(_s_one)?: file outside its place' shsim HDL_TOP=s_one TB=sv
+rm -f "$SHW/src/tb/tb_flat.sv"
+sh_sim "HDL_FILES_s_one = $SHS_R/s_one.sv" "SIM_CPP_FILES_s_one = src/tb/s_two/tb_s_one.cpp"
+cp "$SHW/src/tb/s_one/tb_s_one.cpp" "$SHW/src/tb/s_two/tb_s_one.cpp"
+sh_refused "shared: a C++ testbench file of another module's src/tb/<module>/ refused (I5)" \
+    'SIM_CPP_FILES(_s_one)?: file outside its place' shsim HDL_TOP=s_one TB=cpp
+rm -f "$SHW/src/tb/s_two/tb_s_one.cpp"
+sh_sim "HDL_FILES_s_one = $TMP/outside/tb_out.sv" "SIM_TOP_s_one := tb_s_one" "SIM_FILES_s_one = src/tb/s_one/tb_s_one.sv"
+sh_refused "shared: HDL_FILES_<module> with a file outside the workspace refused like HDL_FILES (I2)" \
+    'HDL_FILES(_s_one)?: file outside its place' shsim HDL_TOP=s_one TB=sv
+sh_sim
+expect_eq "shared: no SUMMARY.md after the refused runs (I3)" no \
+    "$([[ -e "$SHW/reports/sim/SUMMARY.md" ]] && echo yes || echo no)"
+
+# SR-2001, CR-2007: reports/sim/<module>.md is tracked; it fails closed
+# like SUMMARY.md (a tool line with a path of this workspace or with
+# the user name; a symbolic link at its name). The other module's
+# summary stays, no SUMMARY.md appears, no temporary file is left.
+fake_reset
+S1="$(cksum < "$SHW/reports/sim/s_one.md" 2>/dev/null)"
+S2="$(cksum < "$SHW/reports/sim/s_two.md" 2>/dev/null)"
+sh_tmp_left() { find "$SHW/reports/sim" -name '.*' ! -name .gitkeep -type f | wc -l | tr -d ' '; }
+echo "Verilator 9.999 built in $WS/tools" > "$FAKE/version_text"
+expect_fail "shared: s_one summary with a path of this workspace fails closed (I3, SR-2001)" \
+    's_one\.md not written: it would contain an absolute path' shsim HDL_TOP=s_one
+kept "  s_one.md kept (SR-2001)" "$SHW/reports/sim/s_one.md" "$S1"
+kept "  s_two.md kept (SR-2001)" "$SHW/reports/sim/s_two.md" "$S2"
+expect_eq "  no SUMMARY.md, no temporary file (I3, SR-2001)" "no 0" \
+    "$([[ -e "$SHW/reports/sim/SUMMARY.md" ]] && echo yes || echo no) $(sh_tmp_left)"
+echo "Verilator 9.999 built by $(id -un)" > "$FAKE/version_text"
+expect_fail "shared: s_one summary with the user name fails closed (I3, SR-2001)" \
+    's_one\.md not written: it would contain the user name' shsim HDL_TOP=s_one
+kept "  s_one.md kept (SR-2001)" "$SHW/reports/sim/s_one.md" "$S1"
+kept "  s_two.md kept (SR-2001)" "$SHW/reports/sim/s_two.md" "$S2"
+rm -f "$FAKE/version_text"
+expect_eq "  no SUMMARY.md, no temporary file (I3, SR-2001)" "no 0" \
+    "$([[ -e "$SHW/reports/sim/SUMMARY.md" ]] && echo yes || echo no) $(sh_tmp_left)"
+echo "victim" > "$TMP/sh_sim_victim"
+mv "$SHW/reports/sim/s_two.md" "$TMP/sh_s_two.keep"
+ln -s "$TMP/sh_sim_victim" "$SHW/reports/sim/s_two.md"
+fake_reset
+expect_fail "shared: reports/sim/s_two.md that is a symbolic link refused (I3, SR-2001)" \
+    'Simulation output must not be a symbolic link: reports/sim/s_two\.md' shsim HDL_TOP=s_two
+expect_eq "  nothing written through the link (SR-2001)" "victim" "$(cat "$TMP/sh_sim_victim")"
+kept "  s_one.md kept (SR-2001)" "$SHW/reports/sim/s_one.md" "$S1"
+expect_eq "  no SUMMARY.md, no temporary file (I3, SR-2001)" "no 0" \
+    "$([[ -e "$SHW/reports/sim/SUMMARY.md" ]] && echo yes || echo no) $(sh_tmp_left)"
+rm -f "$SHW/reports/sim/s_two.md"
+mv "$TMP/sh_s_two.keep" "$SHW/reports/sim/s_two.md"
+
+# I12: the kind ai gets no private shared include, also where it
+# exists; private and import keep it first (I4). From here on the
+# private shared include exists and holds p_only.svh, a header that
+# exists nowhere else.
+PINC="$WS/src/hdl/private/v_src/common/include"
+mkdir -p "$PINC"
+printf '`define P_ONLY_W 4\n' > "$PINC/p_only.svh"
+fake_reset
+expect_ok "I12 shared (stand-ins): make sim HDL_TOP=s_one with the private shared include present" shsim HDL_TOP=s_one
+SV_CALL="$(grep -e '--binary' "$FAKE/verilator_calls")"
+expect_eq "I12 shared verilator-sv: no private shared include for ai (I12)" \
+    "$(printf '%s\n' "$SHS/include" "$SHW/src/tb/s_one")" "$(echo "$SV_CALL" | incdirs_of)"
+expect_eq "I12 shared verilator-cpp: no private shared include for ai (I12)" \
+    "$(printf '%s\n' "$SHS/include" "$SHW/src/tb/s_one")" "$(grep -e '--cc' "$FAKE/verilator_calls" | incdirs_of)"
+expect_grep "I12 shared xsim-sv: no private shared include for ai (I12)" \
+    "^xvlog -sv -i $SHS/include -i $SHW/src/tb/s_one $SHS/s_one\\.sv " "$FAKE/xsim_calls"
+
+# I4 in an ordinary IP project (t_sim, ai/peripheral): the common
+# include of its kind and category comes before its own include; no
+# private shared include for ai (I12; it exists here).
+fake_reset
+expect_ok "ordinary (stand-ins): make sim with the category common include present" sim TB=sv
+SV_CALL="$(grep -e '--binary' "$FAKE/verilator_calls")"
+expect_eq "ordinary verilator-sv: include directories category common, own, src/tb; no private shared include (I4, I12)" \
+    "$(printf '%s\n' "$SHS/include" "$SRC/include" "$IP/src/tb")" "$(echo "$SV_CALL" | incdirs_of)"
+expect_grep "ordinary xsim-sv: include directories category common, own, src/tb; no private shared include (I4, I12)" \
+    "^xvlog -sv -i $SHS/include -i $SRC/include -i $IP/src/tb $SRC/t_sim\\.sv " "$FAKE/xsim_calls"
+expect_eq "ordinary (stand-ins): the summary is still reports/sim/SUMMARY.md, no <top>.md (I3)" "yes no" \
+    "$([[ -f "$SUM" ]] && echo yes || echo no) $([[ -e "$IP/reports/sim/t_sim.md" ]] && echo yes || echo no)"
+
+# I12 with one module in three kinds: t_pa (ai), t_pp (private), t_pi
+# (import), each in the category peripheral, whose design includes
+# p_only.svh, with an sv and a C++ testbench.
+# pinc_ip <kind> <name>
+pinc_ip() {
+    local k="$1" n="$2"
+    local d="$WS/ip_projects/$1/peripheral/$2" s="$WS/src/hdl/$1/v_src/peripheral/$2"
+    make -C "$WS" --no-print-directory ip "NAME=$n" CATEGORY=peripheral "KIND=$k" >"$TMP/mk_ip_$n.txt" 2>&1 ||
+        return 1
+    { echo '`include "p_only.svh"'
+      sed -e "s/module t_sim/module $n/" -e 's/\[3:0\]/[`P_ONLY_W-1:0]/' "$SRC/t_sim.sv"; } > "$s/$n.sv"
+    mkdir -p "$d/src/tb"
+    sed -e "s/tb_t_sim/tb_$n/" -e "s/t_sim u_dut/$n u_dut/" "$IP/src/tb/tb_t_sim.sv" > "$d/src/tb/tb_$n.sv"
+    sed -e "s/Vt_sim/V$n/g" "$IP/src/tb/tb_t_sim.cpp" > "$d/src/tb/tb_$n.cpp"
+    {
+        grep -v -e '^HDL_TOP ' -e '^HDL_FILES ' -e '^SIM_' -e '^include ' "$d/Makefile"
+        echo "HDL_TOP   := $n"
+        echo "HDL_FILES  = \$(RTL_SRC_DIR)/hdl/$k/v_src/peripheral/$n/$n.sv"
+        echo "SIM_TOP   := tb_$n"
+        echo "SIM_FILES  = src/tb/tb_$n.sv"
+        echo "SIM_CPP_FILES = src/tb/tb_$n.cpp"
+        grep '^include ' "$d/Makefile"
+    } > "$TMP/mk_$n.full"
+    cp "$TMP/mk_$n.full" "$d/Makefile"
+}
+pdir() { echo "$WS/ip_projects/$1/peripheral/$2"; }
+psim() { local d; d="$(pdir "$1" "$2")"; shift 2; make -C "$d" --no-print-directory sim "$@"; }
+# prow <kind> <name> <way>: "<result>|<note>" in that project's summary.
+prow() {
+    awk -F' *[|] *' -v w="$3" '$2 == w { print $4 "|" $5 }' "$(pdir "$1" "$2")/reports/sim/SUMMARY.md" 2>/dev/null
+}
+expect_ok "fixture: ai project t_pa whose design includes p_only.svh" pinc_ip ai t_pa
+expect_ok "fixture: private project t_pp whose design includes p_only.svh" pinc_ip private t_pp
+expect_ok "fixture: import project t_pi whose design includes p_only.svh" pinc_ip import t_pi
+fake_reset
+expect_ok "I12 ordinary ai (stand-ins): make sim of t_pa" psim ai t_pa TB=sv
+expect_eq "I12 ordinary ai verilator-sv: category common, own, src/tb; no private shared include (I12)" \
+    "$(printf '%s\n' "$SHS/include" "$WS/src/hdl/ai/v_src/peripheral/t_pa/include" "$(pdir ai t_pa)/src/tb")" \
+    "$(grep -e '--binary' "$FAKE/verilator_calls" | incdirs_of)"
+for kn in private:t_pp import:t_pi; do
+    k="${kn%%:*}"; n="${kn#*:}"
+    fake_reset
+    expect_ok "I12 ordinary $k (stand-ins): make sim of $n" psim "$k" "$n" TB=sv
+    expect_eq "I12 ordinary $k verilator-sv: the private shared include first, then own, src/tb (I4)" \
+        "$(printf '%s\n' "$PINC" "$WS/src/hdl/$k/v_src/peripheral/$n/include" "$(pdir "$k" "$n")/src/tb")" \
+        "$(grep -e '--binary' "$FAKE/verilator_calls" | incdirs_of)"
+    expect_grep "I12 ordinary $k xsim-sv: the private shared include first (I4)" \
+        "^xvlog -sv -i $PINC -i $WS/src/hdl/$k/v_src/peripheral/$n/include -i $(pdir "$k" "$n")/src/tb " \
+        "$FAKE/xsim_calls"
+done
+# CR-2007, C6, I4: the three-element order "private shared, category
+# common, own" in simulation, for private and import.
+for kn in private:t_pp import:t_pi; do
+    k="${kn%%:*}"; n="${kn#*:}"
+    CAT="$WS/src/hdl/$k/v_src/peripheral/common/include"
+    mkdir -p "$CAT"
+    fake_reset
+    expect_ok "ordinary $k (stand-ins): make sim of $n with a category common include" psim "$k" "$n" TB=sv
+    expect_eq "ordinary $k verilator-sv: private shared, category common, own, src/tb (C6, I4, CR-2007)" \
+        "$(printf '%s\n' "$PINC" "$CAT" "$WS/src/hdl/$k/v_src/peripheral/$n/include" "$(pdir "$k" "$n")/src/tb")" \
+        "$(grep -e '--binary' "$FAKE/verilator_calls" | incdirs_of)"
+    expect_grep "ordinary $k xsim-sv: private shared, category common, own, src/tb (C6, I4, CR-2007)" \
+        "^xvlog -sv -i $PINC -i $CAT -i $WS/src/hdl/$k/v_src/peripheral/$n/include -i $(pdir "$k" "$n")/src/tb " \
+        "$FAKE/xsim_calls"
+    rmdir "$CAT" "$(dirname "$CAT")" 2>/dev/null
+done
+
+# I13 (review CR-2001 c): in a project of the kind ai, make sim refuses
+# an HDL_FILES entry (also HDL_FILES_<module>) below src/hdl/private/
+# before any tool runs; nothing is written. The same entry is accepted
+# in a private and an import project.
+I13_PAT='of the kind ai must not name a file below src/hdl/private/'
+printf 'module c_prv (input wire logic a_i, output logic y_o);\n    assign y_o = a_i;\nendmodule\n' \
+    > "$WS/src/hdl/private/v_src/common/c_prv.sv"
+PRV_MK='$(RTL_SRC_DIR)/hdl/private/v_src/common/c_prv.sv'
+# p_refused <name> <pattern> <project dir> <make args...>: refused, no
+# tool called, reports/sim of that project unchanged.
+p_refused() {
+    local name="$1" pat="$2" d="$3" rb
+    shift 3
+    fake_reset
+    rb="$(cd "$d/reports/sim" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)"
+    expect_fail "$name" "$pat" make -C "$d" --no-print-directory sim "$@"
+    expect_eq "  no tool called" "0 0" \
+        "$([[ -f "$FAKE/verilator_calls" ]] && echo 1 || echo 0) $([[ -f "$FAKE/xsim_calls" ]] && echo 1 || echo 0)"
+    expect_eq "  reports/sim unchanged" "$rb" \
+        "$(cd "$d/reports/sim" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)"
+}
+p_refused "I13 ordinary ai: HDL_FILES with a file of src/hdl/private/ refused (A7, I13)" "$I13_PAT" "$(pdir ai t_pa)" \
+    TB=sv "HDL_FILES=\$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/t_pa/t_pa.sv $PRV_MK"
+p_refused "I13 ordinary ai: a path that climbs from src/hdl/ai/ into src/hdl/private/ refused (A7, I13)" "$I13_PAT" \
+    "$(pdir ai t_pa)" TB=sv \
+    "HDL_FILES=\$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/t_pa/t_pa.sv \$(RTL_SRC_DIR)/hdl/ai/../private/v_src/common/c_prv.sv"
+# Boundary: a directory link below src/hdl/ai/ into src/hdl/private/;
+# the check uses the physical path.
+ln -s ../../../private/v_src/common "$WS/src/hdl/ai/v_src/peripheral/i13_lnk"
+p_refused "I13 ordinary ai: a file reached through a directory link from src/hdl/ai/ into src/hdl/private/ refused (A7, I13)" \
+    "$I13_PAT" "$(pdir ai t_pa)" TB=sv \
+    "HDL_FILES=\$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/t_pa/t_pa.sv \$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/i13_lnk/c_prv.sv"
+rm -f "$WS/src/hdl/ai/v_src/peripheral/i13_lnk"
+sh_sim "HDL_FILES_s_one = $SHS_R/s_one.sv $PRV_MK" "SIM_TOP_s_one := tb_s_one" \
+    "SIM_FILES_s_one = src/tb/s_one/tb_s_one.sv"
+p_refused "I13 shared ai: HDL_FILES_<module> with a file of src/hdl/private/ refused (A7, I13)" "$I13_PAT" "$SHW" \
+    HDL_TOP=s_one TB=sv
+sh_sim
+for kn in private:t_pp import:t_pi; do
+    k="${kn%%:*}"; n="${kn#*:}"
+    fake_reset
+    expect_ok "I13 ordinary $k: the same file accepted (I4, I13)" \
+        psim "$k" "$n" TB=sv "HDL_FILES=\$(RTL_SRC_DIR)/hdl/$k/v_src/peripheral/$n/$n.sv $PRV_MK"
+    expect_grep "  the file is on the verilator-sv call (I13)" " $WS/src/hdl/private/v_src/common/c_prv\\.sv " \
+        "$FAKE/verilator_calls"
+done
+
+# I14 (review CR-2003): a SIM_ARG_* value on the make command line stops
+# make sim before any tool runs; no summary changes. In the
+# environment the value of ip.mk wins, as before.
+# i14_pat <name>: the refusal of ip.mk for that variable.
+i14_pat() { printf '%s cannot be given on the make command line' "$1"; }
+for v in SIM_ARG_PROJECT SIM_ARG_SHARED SIM_ARG_KIND SIM_ARG_TOP SIM_ARG_FILES SIM_ARG_TB_TOP SIM_ARG_TB_FILES \
+    SIM_ARG_CPP_FILES SIM_ARG_DEFINES SIM_ARG_INCDIRS SIM_ARG_SIMULATOR SIM_ARG_TB; do
+    p_refused "I14 shared: $v on the make command line refused (I14)" "$(i14_pat "$v")" "$SHW" HDL_TOP=s_one "$v=s_two"
+done
+p_refused "I14 ordinary ai: SIM_ARG_INCDIRS with the private shared include refused (I12, I14)" \
+    "$(i14_pat SIM_ARG_INCDIRS)" "$(pdir ai t_pa)" "SIM_ARG_INCDIRS=$PINC"
+p_refused "I14 ordinary private: SIM_ARG_TB_TOP on the make command line refused (I14)" \
+    "$(i14_pat SIM_ARG_TB_TOP)" "$(pdir private t_pp)" SIM_ARG_TB_TOP=tb_x
+S1="$(cksum < "$SHW/reports/sim/s_one.md" 2>/dev/null)"
+S2="$(cksum < "$SHW/reports/sim/s_two.md" 2>/dev/null)"
+fake_reset
+expect_ok "I14 shared: SIM_ARG_TOP and SIM_ARG_TB_TOP of s_two in the environment, the values of ip.mk win (I14)" \
+    env "${SIM_ENV_UNSET[@]}" SIM_ARG_TOP=s_two SIM_ARG_TB_TOP=tb_s_two \
+    make -C "$SHW" --no-print-directory sim HDL_TOP=s_one TB=sv SIMULATOR=verilator
+expect_grep "  the testbench top is tb_s_one (I14)" '--top-module tb_s_one ' "$FAKE/verilator_calls"
+kept "  s_two.md unchanged (I3, I14)" "$SHW/reports/sim/s_two.md" "$S2"
+fake_reset
+expect_ok "I14 shared: the same under make -e (I14)" \
+    env "${SIM_ENV_UNSET[@]}" SIM_ARG_TOP=s_two SIM_ARG_TB_TOP=tb_s_two \
+    make -C "$SHW" --no-print-directory -e sim HDL_TOP=s_one TB=sv SIMULATOR=verilator
+expect_grep "  the testbench top is tb_s_one (I14)" '--top-module tb_s_one ' "$FAKE/verilator_calls"
+kept "  s_two.md unchanged (I3, I14)" "$SHW/reports/sim/s_two.md" "$S2"
+# The same module as a module of the ai shared project.
+{ echo '`include "p_only.svh"'
+  sed -e 's/module t_sim/module s_pinc/' -e 's/\[3:0\]/[`P_ONLY_W-1:0]/' "$SRC/t_sim.sv"; } > "$SHS/s_pinc.sv"
+mkdir -p "$SHW/src/tb/s_pinc"
+sed -e 's/tb_t_sim/tb_s_pinc/' -e 's/t_sim u_dut/s_pinc u_dut/' "$IP/src/tb/tb_t_sim.sv" > "$SHW/src/tb/s_pinc/tb_s_pinc.sv"
+SH_PINC=("HDL_FILES_s_pinc = $SHS_R/s_pinc.sv" "SIM_TOP_s_pinc := tb_s_pinc"
+    "SIM_FILES_s_pinc = src/tb/s_pinc/tb_s_pinc.sv")
+
+# I15 (review CR-2101): a project below ip_projects/ai/ is a project of
+# the kind ai whatever kind value it gets; run_sim.sh refuses, before
+# any tool runs, a design file and an include directory whose physical
+# path is below src/hdl/private/. No make variable (HDL_KIND,
+# SIM_INCDIRS, SIM_INCDIR_CANDIDATES, LINT_INCDIR_CANDIDATES; command
+# line, or the environment with make -e) brings private code or
+# headers into an ai project, so no PASS reaches its tracked summary.
+# Projects below ip_projects/private/ and ip_projects/import/ are
+# unaffected.
+# The refusals of run_sim.sh for a project below ip_projects/ai/ with
+# the kind value <k> (ai: I13 wording; private or import: I15 wording).
+i15_why() { if [[ "$1" == ai ]]; then echo 'of the kind ai'; else echo "below ip_projects/ai/ \\(HDL_KIND $1\\)"; fi; }
+i15_file_pat() { echo "HDL_FILES of a project $(i15_why "$1") must not name a file below src/hdl/private/"; }
+i15_inc_pat() { echo "Include directory of a project $(i15_why "$1") must not be in src/hdl/private/"; }
+# Both a file and an include directory are private: either refusal.
+i15_any_pat() { echo "($(i15_file_pat "$1")|$(i15_inc_pat "$1"))"; }
+PA_D="$(pdir ai t_pa)"
+PA_F="\$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/t_pa/t_pa.sv"
+expect_ok "fixture: the ai project t_pa has a summary before the I15 rows" test -f "$PA_D/reports/sim/SUMMARY.md"
+# s15_refused <name> <pattern> <project dir> <command...>: refused, no
+# tool called, reports/sim of that project unchanged.
+s15_refused() {
+    local name="$1" pat="$2" d="$3" rb
+    shift 3
+    fake_reset
+    rb="$(cd "$d/reports/sim" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)"
+    expect_fail "$name" "$pat" "$@"
+    expect_eq "  no tool called" "0 0" \
+        "$([[ -f "$FAKE/verilator_calls" ]] && echo 1 || echo 0) $([[ -f "$FAKE/xsim_calls" ]] && echo 1 || echo 0)"
+    expect_eq "  reports/sim unchanged" "$rb" \
+        "$(cd "$d/reports/sim" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)"
+}
+for k in private import; do
+    s15_refused "I15 ordinary ai: make sim HDL_KIND=$k, t_pa includes p_only.svh, refused (A7, I12, I15)" \
+        "$(i15_inc_pat "$k")" "$PA_D" psim ai t_pa TB=sv "HDL_KIND=$k"
+    s15_refused "I15 ordinary ai: make sim HDL_KIND=$k with a file of src/hdl/private/ refused (A7, I15)" \
+        "$(i15_any_pat "$k")" "$PA_D" psim ai t_pa TB=sv "HDL_KIND=$k" "HDL_FILES=$PA_F $PRV_MK"
+done
+for v in SIM_INCDIRS SIM_INCDIR_CANDIDATES LINT_INCDIR_CANDIDATES; do
+    s15_refused "I15 ordinary ai: $v=<private shared include> on the command line refused (A7, I12, I15)" \
+        "$(i15_inc_pat ai)" "$PA_D" psim ai t_pa TB=sv "$v=$PINC"
+done
+for v in SIM_INCDIRS SIM_INCDIR_CANDIDATES; do
+    s15_refused "I15 ordinary ai: $v=<private shared include> from the environment with make -e refused (A7, I12, I15)" \
+        "$(i15_inc_pat ai)" "$PA_D" env "${SIM_ENV_UNSET[@]}" "$v=$PINC" make -C "$PA_D" --no-print-directory -e sim TB=sv
+done
+# The shared project of ai/peripheral, module s_pinc.
+sh_sim "${SH_PINC[@]}"
+s15_refused "I15 shared ai: make sim HDL_KIND=private HDL_TOP=s_pinc refused (A7, I12, I15)" \
+    "$(i15_inc_pat private)" "$SHW" shsim HDL_TOP=s_pinc TB=sv HDL_KIND=private
+s15_refused "I15 shared ai: SIM_INCDIRS=<private shared include> HDL_TOP=s_pinc refused (A7, I12, I15)" \
+    "$(i15_inc_pat ai)" "$SHW" shsim HDL_TOP=s_pinc TB=sv "SIM_INCDIRS=$PINC"
+sh_sim
+# Direct calls of run_sim.sh: the place decides, also with the kind
+# value private.
+# sim_call <VAR=value>...: run_sim.sh with the variables that ip.mk
+# exports (defaults: the private project t_pp, Verilator, sv
+# testbench), then the given ones.
+PP_D="$(pdir private t_pp)"
+sim_call() {
+    env SIM_ARG_PROJECT="$PP_D" SIM_ARG_SHARED= SIM_ARG_KIND=private SIM_ARG_TOP=t_pp \
+        SIM_ARG_FILES="$WS/src/hdl/private/v_src/peripheral/t_pp/t_pp.sv" SIM_ARG_TB_TOP=tb_t_pp \
+        SIM_ARG_TB_FILES="$PP_D/src/tb/tb_t_pp.sv" SIM_ARG_CPP_FILES= SIM_ARG_DEFINES= SIM_ARG_INCDIRS="$PINC" \
+        SIM_ARG_SIMULATOR=verilator SIM_ARG_TB=sv "$@" "$WS/common/scripts/run_sim.sh"
+}
+# pa_call <VAR=value>...: the same for the ai project t_pa.
+pa_call() {
+    sim_call SIM_ARG_PROJECT="$PA_D" SIM_ARG_TOP=t_pa SIM_ARG_FILES="$WS/src/hdl/ai/v_src/peripheral/t_pa/t_pa.sv" \
+        SIM_ARG_TB_TOP=tb_t_pa SIM_ARG_TB_FILES="$PA_D/src/tb/tb_t_pa.sv" SIM_ARG_INCDIRS= "$@"
+}
+s15_refused "I15 direct call: kind value private at the place ip_projects/ai/, the private shared include refused (A7, I15)" \
+    "$(i15_inc_pat private)" "$PA_D" pa_call SIM_ARG_KIND=private SIM_ARG_INCDIRS="$PINC"
+s15_refused "I15 direct call: kind value import at the place ip_projects/ai/, a file of src/hdl/private/ refused (A7, I15)" \
+    "$(i15_file_pat import)" "$PA_D" pa_call SIM_ARG_KIND=import \
+    SIM_ARG_FILES="$WS/src/hdl/ai/v_src/peripheral/t_pa/t_pa.sv $WS/src/hdl/private/v_src/common/c_prv.sv"
+# Controls: private and import projects keep the private file and
+# include; an ai project with ai files and the ai category include
+# passes.
+for kn in private:t_pp import:t_pi; do
+    k="${kn%%:*}"; n="${kn#*:}"
+    fake_reset
+    expect_ok "I15 control: $k project with a file of src/hdl/private/ and the private shared include PASS (I4, I15)" \
+        psim "$k" "$n" TB=sv "HDL_FILES=\$(RTL_SRC_DIR)/hdl/$k/v_src/peripheral/$n/$n.sv $PRV_MK"
+    expect_eq "  verilator-sv lists the private shared include first (I4)" "$PINC" \
+        "$(grep -e '--binary' "$FAKE/verilator_calls" | incdirs_of | head -n 1)"
+done
+fake_reset
+expect_ok "I15 control: private project with SIM_INCDIRS=<private shared include> on the command line PASS (I15)" \
+    psim private t_pp TB=sv "SIM_INCDIRS=$PINC"
+fake_reset
+expect_ok "I15 control: ai project with ai files only and the ai category include PASS (I12, I15)" psim ai t_pa TB=sv
+expect_eq "  verilator-sv: category common, own, src/tb; no private shared include (I12)" \
+    "$(printf '%s\n' "$SHS/include" "$WS/src/hdl/ai/v_src/peripheral/t_pa/include" "$PA_D/src/tb")" \
+    "$(grep -e '--binary' "$FAKE/verilator_calls" | incdirs_of)"
+fake_reset
+expect_ok "I15 control: direct call, kind value private at a private place with a private file and include PASS (I15)" \
+    sim_call SIM_ARG_FILES="$WS/src/hdl/private/v_src/peripheral/t_pp/t_pp.sv $WS/src/hdl/private/v_src/common/c_prv.sv"
+expect_grep "  the private file is on the verilator-sv call (I15)" " $WS/src/hdl/private/v_src/common/c_prv\\.sv " \
+    "$FAKE/verilator_calls"
+
+# CR-2105: src/hdl/private as a symbolic link to another directory of
+# the same workspace: a file named through the link or by its physical
+# path, and the include by its physical path, are refused in an ai
+# project. The fixture uses absolute paths below the temporary
+# workspace only.
+mv "$WS/src/hdl/private" "$WS/priv_real"
+ln -s "$WS/priv_real" "$WS/src/hdl/private"
+s15_refused "CR-2105 ordinary ai: src/hdl/private is a link; a file named through it refused (A7, I13, CR-2105)" \
+    "$I13_PAT" "$PA_D" psim ai t_pa TB=sv "HDL_FILES=$PA_F $PRV_MK"
+s15_refused "CR-2105 ordinary ai: src/hdl/private is a link; the file named by its physical path refused (A7, I13, CR-2105)" \
+    "$I13_PAT" "$PA_D" psim ai t_pa TB=sv "HDL_FILES=$PA_F $WS/priv_real/v_src/common/c_prv.sv"
+s15_refused "CR-2105 direct call: src/hdl/private is a link; its include by the physical path refused (A7, I15, CR-2105)" \
+    "$(i15_inc_pat ai)" "$PA_D" pa_call SIM_ARG_KIND=ai SIM_ARG_INCDIRS="$WS/priv_real/v_src/common/include"
+rm -f "$WS/src/hdl/private"
+mv "$WS/priv_real" "$WS/src/hdl/private"
+expect_ok "fixture: src/hdl/private restored as a directory (CR-2105)" \
+    test -d "$WS/src/hdl/private/v_src/common" -a ! -L "$WS/src/hdl/private"
+
+# CR-2102: the fail-closed checks of the kind and shared values that
+# ip.mk passes; only a direct call reaches them. No tool runs, the
+# reports stay.
+for kv in '' AI 'ai ' Ai; do
+    s15_refused "CR-2102 direct call: SIM_ARG_KIND '$kv' refused" "Invalid SIM_ARG_KIND: '$kv'" "$PP_D" \
+        sim_call "SIM_ARG_KIND=$kv"
+done
+s15_refused "CR-2102 direct call: SIM_ARG_SHARED 2 refused" "Invalid SIM_ARG_SHARED: '2'" "$PP_D" \
+    sim_call SIM_ARG_SHARED=2
+
+if [[ $HAVE_VL -eq 1 ]]; then
+    tool_env
+    expect_ok "shared (Verilator): s_one passes in both ways (header of the category common include)" \
+        shsim HDL_TOP=s_one SIMULATOR=verilator
+    expect_eq "shared (Verilator): s_one results" "PASS| PASS| NOT TESTED|not selected" "$(shresults s_one)"
+    expect_fail "shared (Verilator): s_two with a failing check" 'Simulation FAIL' \
+        shsim HDL_TOP=s_two SIMULATOR=verilator SIM_DEFINES=TB_BREAK
+    expect_eq "shared (Verilator): s_two sv way fails" "FAIL|SIM_RESULT: FAIL line" "$(shrow s_two verilator-sv)"
+    expect_eq "shared (Verilator): s_one.md kept its results (I3)" "PASS| PASS| NOT TESTED|not selected" "$(shresults s_one)"
+    # I12 with Verilator: the ai module does not find the header of the
+    # private shared include (as in a clone); private and import do.
+    expect_fail "I12 ordinary ai (Verilator): t_pa does not find the private shared header (A7, I12)" \
+        'Simulation FAIL' psim ai t_pa SIMULATOR=verilator
+    expect_eq "  verilator-sv and verilator-cpp FAIL (I12)" "FAIL FAIL" \
+        "$(prow ai t_pa verilator-sv | cut -d'|' -f1) $(prow ai t_pa verilator-cpp | cut -d'|' -f1)"
+    expect_grep "  the log names the missing p_only.svh (I12)" "Cannot find include file.*p_only\\.svh" \
+        "$(pdir ai t_pa)/reports/sim/verilator-sv.log"
+    for kn in private:t_pp import:t_pi; do
+        k="${kn%%:*}"; n="${kn#*:}"
+        expect_ok "I12 ordinary $k (Verilator): $n finds the private shared header (I4)" \
+            psim "$k" "$n" SIMULATOR=verilator
+        expect_eq "  $n results (I4)" "PASS| PASS|" "$(prow "$k" "$n" verilator-sv) $(prow "$k" "$n" verilator-cpp)"
+    done
+    sh_sim "${SH_PINC[@]}"
+    expect_fail "I12 shared ai (Verilator): s_pinc does not find the private shared header (A7, I12)" \
+        'Simulation FAIL' shsim HDL_TOP=s_pinc SIMULATOR=verilator TB=sv
+    expect_grep "  the log names the missing p_only.svh (I12)" "Cannot find include file.*p_only\\.svh" \
+        "$SHW/reports/sim/verilator-sv.log"
+    sh_sim
+else
+    not_tested "shared: s_one and s_two with Verilator" Verilator
+    not_tested "I12: ai (ordinary, shared) does not find a private shared header; private and import do" Verilator
+fi
+if [[ $HAVE_VV -eq 1 ]]; then
+    tool_env
+    expect_ok "shared (xsim): s_one passes (header of the category common include)" shsim HDL_TOP=s_one SIMULATOR=xsim
+    expect_eq "shared (xsim): s_one result" "PASS|" "$(shrow s_one xsim-sv)"
+    expect_fail "I12 ordinary ai (xsim): t_pa does not find the private shared header (A7, I12)" \
+        'Simulation FAIL' psim ai t_pa SIMULATOR=xsim
+    expect_eq "  xsim-sv FAIL (I12)" "FAIL" "$(prow ai t_pa xsim-sv | cut -d'|' -f1)"
+    expect_ok "I12 ordinary private (xsim): t_pp finds the private shared header (I4)" psim private t_pp SIMULATOR=xsim
+    expect_eq "  t_pp xsim-sv PASS (I4)" "PASS|" "$(prow private t_pp xsim-sv)"
+    sh_sim "${SH_PINC[@]}"
+    expect_fail "I12 shared ai (xsim): s_pinc does not find the private shared header (A7, I12)" \
+        'Simulation FAIL' shsim HDL_TOP=s_pinc SIMULATOR=xsim
+    sh_sim
+else
+    not_tested "shared: s_one with the Vivado simulator" "Vivado simulator"
+    not_tested "I12: ai does not find a private shared header with xsim; private does" "Vivado simulator"
+fi
+fake_env
+
+# ============================================================
 # Result
 # ============================================================
 

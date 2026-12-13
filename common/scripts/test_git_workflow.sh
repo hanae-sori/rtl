@@ -2791,6 +2791,107 @@ expect_ok "git-commit refuses real names in a project testbench and in listed im
     commit_refused $P/private/cpu/p_ip/src/tb/real_p.sv $H/import/v_src/bus/spi/real_spi.v \
     $H/ai/v_src/mem/a_ip/real_a.sv
 upl_restore
+
+# --- C1, C2, C8 (part C): shared code of a category -------------
+# common at the place of an IP name below a category holds the code
+# shared by the IPs of that category, in the three trees:
+# src/hdl/<kind>/{v_src,vhd_src}/<category>/common/,
+# ip_projects/<kind>/<category>/common/ (the shared project: per
+# module docs/<module>/, src/tb/<module>/, reports/sim/<module>.md;
+# reports/lint/<module>.md is not tracked), and
+# src/fw/<kind>/<category>/common/. Upload follows the kind: ai
+# everything, private the project and the drivers but never the HDL,
+# import nothing (the lists cannot hold the name common). These rows
+# pin today's behaviour of make git-commit (C8, I9: no change).
+SHC_ON="$H/ai/v_src/peripheral/common/apb_slv.sv
+$H/ai/v_src/peripheral/common/include/apb_defs.svh
+$H/ai/v_src/peripheral/common/include/.gitkeep
+$H/ai/vhd_src/peripheral/common/apb_pkg.vhd
+$H/ai/vhd_src/peripheral/common/.gitkeep
+$P/ai/peripheral/common/Makefile
+$P/ai/peripheral/common/README.md
+$P/ai/peripheral/common/docs/apb_slv/SPEC.md
+$P/ai/peripheral/common/src/tb/apb_slv/tb_apb_slv.sv
+$P/ai/peripheral/common/src/tb/apb_slv/include/tb_apb.svh
+$P/ai/peripheral/common/src/tb/apb_slv/tb_apb_slv.cpp
+$P/ai/peripheral/common/reports/sim/apb_slv.md
+$P/ai/peripheral/common/src/hdl/.gitkeep
+$P/private/bus/common/Makefile
+$P/private/bus/common/docs/axi_reg/SPEC.md
+$P/private/bus/common/src/tb/axi_reg/tb_axi_reg.sv
+$P/private/bus/common/src/tb/axi_reg/tb_axi_ent.vhd
+$P/private/bus/common/reports/sim/axi_reg.md
+$F/ai/peripheral/common/common/apb_regs.h
+$F/private/bus/common/standalone/x.c"
+SHC_OFF="$H/private/v_src/bus/common/axi_reg.sv
+$H/private/v_src/bus/common/include/axi_defs.svh
+$H/private/v_src/bus/common/include/.gitkeep
+$H/private/vhd_src/bus/common/axi_pkg.vhd
+$H/import/v_src/peripheral/common/i_mod.v
+$H/import/v_src/peripheral/common/include/.gitkeep
+$H/import/vhd_src/peripheral/common/i_ent.vhd
+$P/import/peripheral/common/Makefile
+$P/import/peripheral/common/docs/i_mod/SPEC.md
+$P/import/peripheral/common/src/tb/i_mod/tb_i_mod.sv
+$P/import/peripheral/common/reports/sim/i_mod.md
+$F/import/peripheral/common/common/i_regs.h
+$P/ai/peripheral/common/reports/lint/apb_slv.md
+$P/ai/peripheral/common/reports/lint/lint.log
+$P/private/bus/common/reports/lint/axi_reg.md
+$P/ai/peripheral/common/src/hdl/enc/v_src/apb_slv.sv
+$P/ai/peripheral/common/vivado/build/2023_1/xc7z020clg484-1/common.xpr"
+# shc_mk <list>: create each path (an empty .gitkeep, else a file
+# with the Engineer placeholder line).
+shc_mk() {
+    local p
+    while IFS= read -r p; do
+        case "$p" in
+            */.gitkeep) mk_keep "$p" ;;
+            *.vhd) mk_src "$p" "-- Engineer     : <engineer>" ;;
+            *) mk_src "$p" "$PH" ;;
+        esac
+    done <<EOF
+$1
+EOF
+}
+# shellcheck disable=SC2046
+upl_ign "category common (C1, C2, C8): ai HDL, shared projects of ai and private with their module places, ai and private drivers not ignored" \
+    no $(printf '%s\n' "$SHC_ON")
+# shellcheck disable=SC2046
+upl_ign "category common (C2, C4, C8): private HDL, the whole import common, lint summaries, src/hdl and vivado/build of a shared project ignored" \
+    yes $(printf '%s\n' "$SHC_OFF")
+shc_mk "$SHC_ON"
+shc_mk "$SHC_OFF"
+expect_ok "git-commit accepts the shared code of a category as the kind rules say (C8, I9)" \
+    commit_accepted "feat: shared code of a category"
+expect_eq "  committed exactly the uploaded places; private HDL and import common not staged (C2, C8)" \
+    "$(printf '%s\n' "$SHC_ON" | LC_ALL=C sort)" "$(last_files)"
+upl_restore
+# Force-added, the second barrier refuses what the first one keeps
+# out: private HDL (rule 1) and the import common in its three trees
+# (rule 7; the import list cannot hold the name common).
+upl_case "git-commit refuses force-added private HDL below <category>/common/ (rule 1, C2, C8)" 1 \
+    $H/private/v_src/bus/common/axi_reg.sv $H/private/vhd_src/bus/common/axi_pkg.vhd
+upl_case "git-commit refuses the force-added common of import in its three trees (rule $UPL_R_IMP, C2, C8)" \
+    "$UPL_R_IMP" $H/import/v_src/peripheral/common/i_mod.v $P/import/peripheral/common/Makefile \
+    $F/import/peripheral/common/common/i_regs.h
+# HDL below src/tb/<kind>/... (a workspace testbench place sorted by
+# kind does not exist; only src/tb/common/ does) stays refused, also
+# without a force-add (C8).
+mk_src src/tb/ai/peripheral/common/tb_apb.sv "$PH"
+mk_src src/tb/private/bus/common/tb_axi.sv "$PH"
+mk_src src/tb/ai/tb_x.vhd "-- Engineer     : <engineer>"
+PROT_RULE=3
+expect_ok "git-commit refuses HDL below src/tb/<kind>/ (rule 3, C8)" \
+    prot_refused src/tb/ai/peripheral/common/tb_apb.sv src/tb/private/bus/common/tb_axi.sv src/tb/ai/tb_x.vhd
+PROT_RULE='[1-6]'
+upl_restore
+# The Engineer rule applies at the shared places too.
+hdl $H/ai/v_src/peripheral/common/real_c.sv "// Engineer     : $REAL_NAME"
+hdl $P/ai/peripheral/common/src/tb/apb_slv/real_tb.sv "// Engineer     : $REAL_NAME"
+expect_ok "git-commit refuses real names in ai shared HDL and a shared project testbench (C8)" \
+    commit_refused $H/ai/v_src/peripheral/common/real_c.sv $P/ai/peripheral/common/src/tb/apb_slv/real_tb.sv
+upl_restore
 # Tracked from before (committed without git-commit): a change is
 # refused, deleting and untracking are accepted (I4).
 UPL_OLD="$H/import/v_src/cpu/t_unl/a.v
@@ -2890,6 +2991,9 @@ upl_bad_list() {
         crlf) printf '%s\n' "$names" >"$f"; printf 't_unl\r\n' >>"$f" ;;
         dup) printf '%s\n' "$names" "$(printf '%s\n' "$names" | sed -n 1p)" >"$f" ;;
         reserved) printf '%s\n' "$names" rtl_common >"$f" ;;
+        # SR-2002 (C2): the lists refuse the name common, so no list
+        # entry can open <category>/common/ of the import trees.
+        reserved_common) printf '%s\n' "$names" common >"$f" ;;
         comment) printf '%s\n' "# names" "$names" >"$f" ;;
         space) printf '%s\n' "$names" 't unl' >"$f" ;;
         slash) printf '%s\n' "$names" 't_unl/' >"$f" ;;
@@ -2898,7 +3002,7 @@ upl_bad_list() {
     esac
 }
 for lf in "$UPL_IMP" "$UPL_REL"; do
-    for c in link missing upper star crlf dup reserved comment space slash bang digit; do
+    for c in link missing upper star crlf dup reserved reserved_common comment space slash bang digit; do
         upl_bad_list "$lf" "$c"
         mk_src docs/x.md "x"
         expect_ok "git-commit refuses the whole commit: $(basename "$lf") refused ($c, R4)" \

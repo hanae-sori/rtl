@@ -10,6 +10,9 @@ Packaging and release of reusable IP. Commands and limits:
 | `private` | NOT IMPLEMENTED (`make encryption` fills the project's `src/hdl/enc/`; packaging from there does not exist); `make package` refuses it | Encrypted sources only |
 | `import`, `ai` | `make package`: sources as they are | `make release`: local release, never uploaded |
 
+- The shared project of a category
+  (`ip_projects/<kind>/<category>/common/`) is not one IP:
+  `make package` and `make release` refuse it.
 - A package made by `make package` holds plain sources. It
   never holds a file of `src/hdl/private/`: an IP that needs
   shared private code (`rst_sync`, `rtl_defs.svh`) is not

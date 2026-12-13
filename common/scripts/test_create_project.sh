@@ -768,14 +768,16 @@ expect_eq "the chosen kind and category created (A2, C1, E1)" \
         ./hdl/private/v_src/bus/t_kx/include/.gitkeep ./hdl/private/vhd_src/bus/t_kx/.gitkeep)" \
     "$(src_added "$SRC1")"
 
-# Reserved name common (shared code), in any letter case (A7).
+# Reserved name common (shared code) in another letter case (A7).
+# Part C (C3) changed the rows "IP name common rejected" and "IP name
+# common rejected with KIND=ai": make ip NAME=common now creates the
+# shared project of a category (Shared Project of a Category, below).
 SRCB="$(tree_checksum "$WS/src")"
 IPB="$(tree_checksum "$WS/ip_projects")"
-expect_fail "IP name common rejected" "[Rr]eserved" mk ip NAME=common CATEGORY=cpu
 expect_fail "IP name Common rejected" "[Rr]eserved" mk ip NAME=Common CATEGORY=bus
 expect_fail "IP name COMMON rejected" "[Rr]eserved" mk ip NAME=COMMON CATEGORY=mem
-expect_fail "IP name common rejected with KIND=ai (A7)" "[Rr]eserved" mk ip NAME=common CATEGORY=peripheral KIND=ai
 expect_fail "IP name cOmmon rejected with KIND=import (A7)" "[Rr]eserved" mk ip NAME=cOmmon CATEGORY=cpu KIND=import
+expect_fail "IP name Common rejected with KIND=ai (A7)" "[Rr]eserved" mk ip NAME=Common CATEGORY=peripheral KIND=ai
 expect_eq "reserved IP names: no project created" "" \
     "$(find "$WS/ip_projects" -iname common)"
 expect_eq "reserved IP names: ip_projects/ unchanged" "$IPB" "$(tree_checksum "$WS/ip_projects")"
@@ -1383,7 +1385,9 @@ WSN="$TMP/ws_noip"
 m5_ws "$WSN" no
 SRCB="$(tree_checksum "$WSN/src")"
 expect_fail "no ip_projects/: invalid name rejected" "Invalid project name" mk_in "$WSN" ip NAME=1bad CATEGORY=cpu
-expect_fail "no ip_projects/: reserved name rejected" "[Rr]eserved" mk_in "$WSN" ip NAME=common CATEGORY=cpu
+# Part C (C3) changed this row from NAME=common (now the shared
+# project of a category) to rtl_common, which stays reserved.
+expect_fail "no ip_projects/: reserved name rejected" "[Rr]eserved" mk_in "$WSN" ip NAME=rtl_common CATEGORY=cpu
 # B3: refusals in a workspace without ip_projects/ and without
 # src/hdl/private/ leave no project and no parent directory.
 expect_cat_refused "no ip_projects/: CATEGORY missing" mk_in "$WSN" ip NAME=t_m5
@@ -2581,6 +2585,274 @@ expect_ok "make ip KIND=import with a name of the import list accepted (upload r
     mk_in "$WSUL" ip NAME=t_ul CATEGORY=cpu KIND=import
 expect_file "  project created below import/cpu/ (upload rules R1)" "$WSUL/ip_projects/import/cpu/t_ul/Makefile"
 : >"$(ul_file imports)"
+
+# ============================================================
+# Shared Project of a Category (part C: C1, C3, I1, I7)
+# ============================================================
+# make ip NAME=common CATEGORY=<c> [KIND=<k>] creates the shared
+# project ip_projects/<kind>/<category>/common/ and the HDL places
+# src/hdl/<kind>/v_src/<category>/common/include/ and
+# src/hdl/<kind>/vhd_src/<category>/common/, no src/fw/ directory;
+# one per kind and category. Every other IP name stays unique in the
+# workspace; a shared project and an ordinary IP never block each
+# other. CATEGORY stays required, rtl_common stays reserved.
+
+WSS="$TMP/ws_shared"
+m5_ws "$WSS" yes
+: >"$WSS/common/scripts/upload_imports.txt"
+: >"$WSS/common/scripts/upload_releases.txt"
+SHP="$WSS/ip_projects"
+# sh_src_added <earlier file list of src/>: files added below src/.
+sh_src_added() {
+    printf '%s\n' "$1" > "$TMP/sh_before.txt"
+    file_list "$WSS/src" > "$TMP/sh_now.txt"
+    LC_ALL=C comm -13 "$TMP/sh_before.txt" "$TMP/sh_now.txt"
+}
+sh_state() { tree_checksum "$WSS/ip_projects"; tree_checksum "$WSS/src"; }
+# sh_line <output file> <kind> <category>: the lines that name the run
+# as the shared project (the word shared) and its kind and category.
+sh_line() { grep -i 'shared' "$1" | grep -w -- "$2" | grep -w -- "$3"; }
+
+# An ordinary IP of kind ai and category peripheral first: it does
+# not block the shared project of that kind and category (I7).
+expect_ok "shared project: fixture, ordinary IP t_sh in ai/peripheral" \
+    mk_in "$WSS" ip NAME=t_sh CATEGORY=peripheral KIND=ai
+cp "$OUT" "$TMP/sh_ord_out.txt"
+expect_eq "shared project: an ordinary make ip does not call itself a shared project (I7)" "" \
+    "$(grep -i 'shared project' "$TMP/sh_ord_out.txt")"
+# Existing HDL below src/hdl/ai/v_src/cpu/common/ (A2): left untouched.
+mkdir -p "$WSS/src/hdl/ai/v_src/cpu/common"
+echo "dummy fixture text" > "$WSS/src/hdl/ai/v_src/cpu/common/c_x.sv"
+SHX="$(tree_checksum "$WSS/src/hdl/ai/v_src/cpu/common")"
+
+for k in private ai import; do
+    S0="$(file_list "$WSS/src")"
+    if [[ "$k" == private ]]; then
+        expect_ok "shared project: make ip NAME=common CATEGORY=peripheral (KIND default private) (C3, I7)" \
+            mk_in "$WSS" ip NAME=common CATEGORY=peripheral
+    else
+        expect_ok "shared project: make ip NAME=common CATEGORY=peripheral KIND=$k (C3, I7)" \
+            mk_in "$WSS" ip NAME=common CATEGORY=peripheral KIND="$k"
+    fi
+    cp "$OUT" "$TMP/sh_out_$k.txt"
+    D="$SHP/$k/peripheral/common"
+    expect_file "  KIND=$k: ip_projects/$k/peripheral/common/Makefile (C1, C3, I7)" "$D/Makefile"
+    expect_eq "  KIND=$k: exactly src/hdl/$k/v_src/peripheral/common/include/ and src/hdl/$k/vhd_src/peripheral/common/ created, nothing below src/fw/ (C1, C3, I7)" \
+        "$(lines "./hdl/$k/v_src/peripheral/common/include/.gitkeep" "./hdl/$k/vhd_src/peripheral/common/.gitkeep")" \
+        "$(sh_src_added "$S0")"
+    expect_eq "  KIND=$k: no src/fw/$k/peripheral/common/ (C3, I7)" "" \
+        "$(ls -d "$WSS/src/fw/$k/peripheral/common" 2>/dev/null)"
+    expect_eq "  KIND=$k: the output names the shared project of peripheral and $k (I7)" yes \
+        "$([[ -n "$(sh_line "$TMP/sh_out_$k.txt" "$k" peripheral)" ]] && echo yes || echo no)"
+    expect_eq "  KIND=$k: no source directory reported for src/fw/ (I7)" "" \
+        "$(grep -E 'src/fw/' "$TMP/sh_out_$k.txt" | grep -E '^\[INFO\] Source directory')"
+    # I1: the Makefile of the shared project.
+    expect_grep "  KIND=$k: Makefile PROJECT_NAME := common (I1)" '^PROJECT_NAME[[:space:]]*:=[[:space:]]*common[[:space:]]*$' \
+        "$D/Makefile"
+    expect_eq "  KIND=$k: Makefile defines HDL_KIND := $k once (I1)" "HDL_KIND := $k" \
+        "$(grep -E '^[[:space:]]*(export[[:space:]]+|override[[:space:]]+)?HDL_KIND[[:space:]]*([:?+!]|::)?=' "$D/Makefile" |
+            sed -E 's/[[:space:]]*:=[[:space:]]*/ := /; s/[[:space:]]+$//')"
+    expect_eq "  KIND=$k: Makefile defines HDL_CATEGORY := peripheral once (I1)" "HDL_CATEGORY := peripheral" \
+        "$(grep -E '^[[:space:]]*(export[[:space:]]+|override[[:space:]]+)?HDL_CATEGORY[[:space:]]*([:?+!]|::)?=' "$D/Makefile" |
+            sed -E 's/[[:space:]]*:=[[:space:]]*/ := /; s/[[:space:]]+$//')"
+    for v in HDL_FILES SIM_TOP SIM_FILES SIM_CPP_FILES; do
+        expect_grep "  KIND=$k: Makefile explains ${v}_<module> in a comment (I1)" "^#.*${v}_" "$D/Makefile"
+    done
+    expect_eq "  KIND=$k: Makefile sets no HDL_TOP (selected on the command line, I2)" "" \
+        "$(grep -E '^[[:space:]]*(export[[:space:]]+|override[[:space:]]+)?HDL_TOP[[:space:]]*([:?+!]|::)?=' "$D/Makefile")"
+    expect_grep "  KIND=$k: Makefile includes ip.mk four levels up" \
+        '^include \$\(dir \$\(abspath \$\(lastword \$\(MAKEFILE_LIST\)\)\)\)\.\./\.\./\.\./\.\./common/make/ip\.mk$' \
+        "$D/Makefile"
+    expect_eq "  KIND=$k: no unresolved placeholders" "" "$(grep -rlE '@[A-Z][A-Z_]*@' "$D")"
+    expect_eq "  KIND=$k: src/hdl of the project holds only .gitkeep files" "" \
+        "$(cd "$D/src/hdl" 2>/dev/null && find . -type f ! -name .gitkeep)"
+    # D-1, D-2 (decisions accepted by the Lead; I6: never packaged or
+    # released): no package/, a README.md, no release-list warning.
+    expect_eq "  KIND=$k: no package/ in the shared project (D-1, I6)" "" "$(ls -d "$D/package" 2>/dev/null)"
+    expect_file "  KIND=$k: README.md of the shared project (D-1)" "$D/README.md"
+    expect_eq "  KIND=$k: no release-list warning (D-2, I6)" "" \
+        "$(grep -F 'release list' "$TMP/sh_out_$k.txt")"
+done
+expect_ok "fixture: the ordinary IP t_sh has package/ (D-1 baseline)" test -d "$SHP/ai/peripheral/t_sh/package"
+# I13 (review CR-2001 c): the Makefile of an ai IP names rst_sync.sv (a
+# file of src/hdl/private/) only with the words "kinds private and
+# import only", and no active line of it names src/hdl/private/.
+TSH_MK="$SHP/ai/peripheral/t_sh/Makefile"
+expect_eq "ai IP Makefile: rst_sync.sv only with 'kinds private and import only' (I13)" yes \
+    "$(if ! grep -q 'rst_sync' "$TSH_MK" ||
+        sed -n 's/^#[[:space:]]*//p' "$TSH_MK" | tr '\n' ' ' | grep -qF 'kinds private and import only'; then
+        echo yes; else echo no; fi)"
+expect_eq "ai IP Makefile: no active line names src/hdl/private/ (I13)" "" \
+    "$(grep -v '^[[:space:]]*#' "$TSH_MK" | grep -F 'hdl/private/')"
+expect_eq "shared project: the per-kind notice once for private and ai (upload rules I5)" "1 1" \
+    "$(grep -c '^\[INFO\] KIND=private: ' "$TMP/sh_out_private.txt") $(grep -c '^\[INFO\] KIND=ai: ' "$TMP/sh_out_ai.txt")"
+# I7, C2: for KIND=import the existing lines on the import list apply;
+# the lists cannot hold the name common.
+expect_eq "shared project KIND=import: the import list cannot hold 'common' (I7, C2)" 1 \
+    "$(grep -cxF -- "$(imp_cannot_line peripheral common "$UPL_RSN_RES")" "$TMP/sh_out_import.txt")"
+expect_eq "shared project KIND=import: no 'is in the import list' line (C2)" "" \
+    "$(grep -F "'common' is in the import list" "$TMP/sh_out_import.txt")"
+expect_eq "shared project: the ordinary IP t_sh of ai/peripheral untouched (I7)" yes \
+    "$([[ -f "$SHP/ai/peripheral/t_sh/Makefile" ]] && echo yes || echo no)"
+
+# One per kind and category: a second run is refused, nothing changes.
+SHB="$(sh_state)"
+for k in private ai import; do
+    expect_fail "shared project: second make ip NAME=common CATEGORY=peripheral KIND=$k refused (C3, I7)" \
+        "already exists" mk_in "$WSS" ip NAME=common CATEGORY=peripheral KIND="$k"
+done
+expect_eq "shared project: refused second runs change nothing (C3, I7)" "$SHB" "$(sh_state)"
+# Another category of the same kind works again; existing HDL below
+# its common/ is left untouched (A2).
+S0="$(file_list "$WSS/src")"
+expect_ok "shared project: make ip NAME=common CATEGORY=cpu KIND=ai, another category (C3, I7)" \
+    mk_in "$WSS" ip NAME=common CATEGORY=cpu KIND=ai
+cp "$OUT" "$TMP/sh_out_cpu.txt"
+expect_file "  ip_projects/ai/cpu/common/Makefile (C3, I7)" "$SHP/ai/cpu/common/Makefile"
+expect_eq "  existing src/hdl/ai/v_src/cpu/common/ untouched (A2, C3)" "$SHX" \
+    "$(tree_checksum "$WSS/src/hdl/ai/v_src/cpu/common")"
+expect_eq "  only src/hdl/ai/vhd_src/cpu/common/ added (A2, C3, I7)" "./hdl/ai/vhd_src/cpu/common/.gitkeep" \
+    "$(sh_src_added "$S0")"
+expect_eq "  the output names the shared project of cpu and ai (I7)" yes \
+    "$([[ -n "$(sh_line "$TMP/sh_out_cpu.txt" ai cpu)" ]] && echo yes || echo no)"
+# A directory of that name without a Makefile stops make ip, as for
+# every project.
+mkdir -p "$SHP/private/mem/common/docs"
+echo "keep" > "$SHP/private/mem/common/docs/note.md"
+SHB="$(sh_state)"
+expect_fail "shared project: an existing directory ip_projects/private/mem/common/ stops make ip (C3)" \
+    "already exists" mk_in "$WSS" ip NAME=common CATEGORY=mem
+expect_eq "  nothing changed (C3)" "$SHB" "$(sh_state)"
+rm -rf "$SHP/private/mem"
+# CATEGORY stays required and checked; KIND is checked; rtl_common
+# stays reserved; the letter-case variants of common stay refused.
+SHB="$(sh_state)"
+expect_cat_refused "shared project: CATEGORY missing (I7)" mk_in "$WSS" ip NAME=common
+expect_cat_refused "shared project: CATEGORY missing with KIND=ai (I7)" mk_in "$WSS" ip NAME=common KIND=ai
+expect_cat_refused "shared project: CATEGORY empty (I7)" mk_in "$WSS" ip NAME=common CATEGORY=
+expect_cat_refused "shared project: CATEGORY=dsp not in the list (I7)" mk_in "$WSS" ip NAME=common CATEGORY=dsp
+expect_cat_refused "shared project: CATEGORY=common refused (I7)" mk_in "$WSS" ip NAME=common CATEGORY=common
+expect_kind_refused "shared project: KIND=enc refused (I7)" mk_in "$WSS" ip NAME=common CATEGORY=bus KIND=enc
+expect_fail "shared project workspace: rtl_common still reserved (I7)" "Reserved IP name: 'rtl_common'" \
+    mk_in "$WSS" ip NAME=rtl_common CATEGORY=bus KIND=ai
+expect_fail "shared project workspace: Common still refused (A7)" "[Rr]eserved" \
+    mk_in "$WSS" ip NAME=Common CATEGORY=bus KIND=ai
+expect_eq "shared project: refusals change nothing (I7)" "$SHB" "$(sh_state)"
+expect_eq "shared project: no project directory of the refused runs" "" \
+    "$(ls -d "$SHP"/*/bus/common "$SHP"/*/dsp "$SHP"/*/common "$SHP"/*/bus/rtl_common "$SHP"/*/bus/Common 2>/dev/null)"
+# Uniqueness of the other names (I7): a shared project does not block
+# another IP of its kind and category; an ordinary name stays unique.
+expect_ok "shared project: another IP t_sh2 in ai/peripheral next to the shared project (I7)" \
+    mk_in "$WSS" ip NAME=t_sh2 CATEGORY=peripheral KIND=ai
+SHB="$(sh_state)"
+expect_fail "shared project workspace: t_sh is still unique (another kind and category) (I7)" \
+    "Project already exists: (.*/)?ip_projects/ai/peripheral/t_sh/?\$" mk_in "$WSS" ip NAME=t_sh CATEGORY=bus
+expect_fail "shared project workspace: t_sh2 is still unique (same kind and category) (I7)" \
+    "already exists" mk_in "$WSS" ip NAME=t_sh2 CATEGORY=peripheral KIND=ai
+expect_eq "  nothing changed (I7)" "$SHB" "$(sh_state)"
+expect_eq "shared project: the directories of ip_projects/ (C1, C3)" \
+    "$(lines ./ai ./ai/cpu ./ai/cpu/common ./ai/peripheral ./ai/peripheral/common ./ai/peripheral/t_sh \
+        ./ai/peripheral/t_sh2 ./import ./import/peripheral ./import/peripheral/common ./private \
+        ./private/peripheral ./private/peripheral/common)" \
+    "$(cd "$SHP" && find . -mindepth 1 -maxdepth 3 -type d | LC_ALL=C sort)"
+expect_eq "shared project: no src/fw/<kind>/<category>/common/ anywhere (C1, C3)" "" \
+    "$(ls -d "$WSS"/src/fw/*/*/common 2>/dev/null)"
+
+# Review SR-2004: a symbolic link in the overlay of the shared project
+# (common/templates/ip_project_common/, here the copy of the temporary
+# workspace) never brings its target into the new project, whether
+# make ip refuses or skips it: no file of the project holds the
+# target's text and the project holds no link.
+OVL="$WSS/common/templates/ip_project_common"
+echo "SR2004_LINK_TARGET_TEXT" > "$TMP/sr2004_target.txt"
+cp "$OVL/Makefile" "$TMP/sr2004_ovl_makefile"
+sr2004_check() {
+    local d="$SHP/ai/mem/common"
+    expect_eq "  the link target is in no file of the project (SR-2004)" "" \
+        "$(grep -rlF SR2004_LINK_TARGET_TEXT "$d" 2>/dev/null)"
+    expect_eq "  the project holds no symbolic link (SR-2004)" "" "$(find "$d" -type l 2>/dev/null)"
+    rm -rf "$d" "$WSS/src/hdl/ai/v_src/mem/common" "$WSS/src/hdl/ai/vhd_src/mem/common"
+}
+# sr2004_run <name>: make ip NAME=common CATEGORY=mem KIND=ai. Either
+# outcome is allowed, but not a failure for another reason: created
+# (the project Makefile exists), or refused with a message on the
+# symbolic link and nothing changed.
+sr2004_run() {
+    local name="$1" rc=0 before
+    before="$(sh_state)"
+    mk_in "$WSS" ip NAME=common CATEGORY=mem KIND=ai >"$TMP/sr2004_out.txt" 2>&1 || rc=$?
+    if [[ $rc -eq 0 ]]; then
+        expect_file "$name: created, with its Makefile (SR-2004)" "$SHP/ai/mem/common/Makefile"
+    else
+        expect_grep "$name: refused, the message names the symbolic link (SR-2004)" '[Ss]ymbolic link' \
+            "$TMP/sr2004_out.txt"
+        expect_eq "  nothing changed (SR-2004)" "$before" "$(sh_state)"
+    fi
+}
+ln -s "$TMP/sr2004_target.txt" "$OVL/NOTES.md"
+sr2004_run "shared project: make ip NAME=common with a link of a new name in the overlay"
+sr2004_check
+rm -f "$OVL/NOTES.md"
+rm -f "$OVL/Makefile"
+ln -s "$TMP/sr2004_target.txt" "$OVL/Makefile"
+sr2004_run "shared project: make ip NAME=common with the overlay Makefile as a link"
+sr2004_check
+rm -f "$OVL/Makefile"
+cp "$TMP/sr2004_ovl_makefile" "$OVL/Makefile"
+expect_eq "fixture: the overlay is restored (SR-2004)" "" "$(find "$OVL" -type l)"
+
+# Review CR-2104: the overlay check fails closed. An overlay that cannot
+# be read, or whose Makefile or README.md is missing, unreadable or not
+# a regular file, stops make ip NAME=common before anything is created.
+# cr2104_refused <name> <pattern>: make ip NAME=common CATEGORY=mem
+# KIND=ai is refused with that message and nothing changes.
+cr2104_refused() {
+    local before
+    before="$(sh_state)"
+    expect_fail "$1" "$2" mk_in "$WSS" ip NAME=common CATEGORY=mem KIND=ai
+    expect_eq "  nothing changed (CR-2104)" "$before" "$(sh_state)"
+    # Only after a failure above does the project exist: removed so
+    # that the failure is reported once, not again by the next rows.
+    rm -rf "$SHP/ai/mem/common" "$WSS/src/hdl/ai/v_src/mem/common" "$WSS/src/hdl/ai/vhd_src/mem/common"
+}
+# cr2104_file_pat <file>: the refusal for that overlay file.
+cr2104_file_pat() { echo "Template file is not a readable regular file: .*ip_project_common/$1\$"; }
+# mode_of <path>: its permission bits (GNU or BSD stat).
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+if [[ "$(id -u)" -eq 0 ]]; then
+    echo "[NOT TESTED] shared project: unreadable overlay and unreadable overlay Makefile (CR-2104): running as root, mode 000 does not stop reading"
+else
+    m="$(mode_of "$OVL")"
+    chmod 000 "$OVL"
+    cr2104_refused "shared project: overlay directory unreadable (mode 000), make ip NAME=common refused (CR-2104)" \
+        'Template cannot be read: .*ip_project_common$'
+    chmod "$m" "$OVL"
+    m="$(mode_of "$OVL/Makefile")"
+    chmod 000 "$OVL/Makefile"
+    cr2104_refused "shared project: overlay Makefile unreadable (mode 000), make ip NAME=common refused (CR-2104)" \
+        "$(cr2104_file_pat Makefile)"
+    chmod "$m" "$OVL/Makefile"
+fi
+for f in Makefile README.md; do
+    mv "$OVL/$f" "$TMP/cr2104_$f.off"
+    cr2104_refused "shared project: overlay $f missing, make ip NAME=common refused (D-1, CR-2104)" "$(cr2104_file_pat "$f")"
+    mkdir "$OVL/$f"
+    cr2104_refused "shared project: overlay $f is a directory, make ip NAME=common refused (D-1, CR-2104)" \
+        "$(cr2104_file_pat "$f")"
+    rmdir "$OVL/$f"
+    mv "$TMP/cr2104_$f.off" "$OVL/$f"
+done
+expect_eq "fixture: the overlay is restored (CR-2104)" "$(cksum < "$TMP/sr2004_ovl_makefile")" \
+    "$(cksum < "$OVL/Makefile")"
+# Control: with the restored overlay the same run creates the project.
+expect_ok "fixture: make ip NAME=common CATEGORY=mem KIND=ai with the restored overlay (SR-2004, CR-2104)" \
+    mk_in "$WSS" ip NAME=common CATEGORY=mem KIND=ai
+expect_eq "  no file of the project holds the link target (SR-2004)" "" \
+    "$(grep -rlF SR2004_LINK_TARGET_TEXT "$SHP/ai/mem/common" 2>/dev/null)"
+expect_grep "  the overlay Makefile is used: it explains HDL_FILES_<module> (D-1, CR-2104)" '^#.*HDL_FILES_' \
+    "$SHP/ai/mem/common/Makefile"
+expect_eq "  no package/ (D-1, CR-2104)" "" "$(ls -d "$SHP/ai/mem/common/package" 2>/dev/null)"
+rm -rf "$SHP/ai/mem" "$WSS/src/hdl/ai/v_src/mem/common" "$WSS/src/hdl/ai/vhd_src/mem/common"
 
 # ============================================================
 # Summary

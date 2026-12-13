@@ -304,6 +304,31 @@ make -C "$WS" --no-print-directory check-hdl-tree >"$RUN" 2>&1; RC=$?
 expect_rc "make check-hdl-tree on correct tree: exit 0" 0
 expect_line "make check-hdl-tree on correct tree: summary" "$(summary_line 0)"
 
+# C7, I8 (part C): common at the place of an IP name below a category
+# of the list holds the code shared by the IPs of that category, in
+# every kind and both language directories (headers in its include/,
+# subdirectories allowed). The files stay for the rest of the test
+# (no category mem: the category list rows count the files below mem/).
+SHARED_OK="$WH/private/v_src/peripheral/common/s_apb.sv
+$WH/private/v_src/peripheral/common/include/s_defs.svh
+$WH/private/v_src/cpu/common/sub/s_deep.v
+$WH/private/vhd_src/bus/common/s_pkg.vhd
+$WH/ai/v_src/peripheral/common/a_apb.sv
+$WH/ai/v_src/peripheral/common/include/a_defs.svh
+$WH/ai/vhd_src/bus/common/a_pkg.vhdl
+$WH/ai/vhd_src/cpu/common/sub/a_ent.vhd
+$WH/import/v_src/cpu/common/i_c.v
+$WH/import/v_src/cpu/common/include/i_c.vh
+$WH/import/vhd_src/peripheral/common/sub/i_c.vhd"
+mk_files "$SHARED_OK"
+run_chk
+expect_rc "category common: <kind>/<lang>/<category>/common/ in place in every kind: exit 0 (C7, I8)" 0
+expect_out "category common: <kind>/<lang>/<category>/common/ in place in every kind: summary only (C7, I8)" \
+    "$(summary_line 0)"
+expect_no_text "category common: no file contents printed" "$TOKEN"
+make -C "$WS" --no-print-directory check-hdl-tree >"$RUN" 2>&1; RC=$?
+expect_rc "make check-hdl-tree with category common in every kind: exit 0 (C7, I8)" 0
+
 # ============================================================
 # Category List (one place, B2)
 # ============================================================
@@ -524,6 +549,27 @@ misplaced_case "workspace: .svh below import/vhd_src/common/include (D8)" "$WH/i
 misplaced_case "workspace: .sv below ai/vhd_src/common/sub (D8)" "$WH/ai/vhd_src/common/sub/w.sv"
 misplaced_case "workspace: .vhdl below ai/v_src/common/include (D8)" "$WH/ai/v_src/common/include/w.vhdl"
 misplaced_case "workspace: Common below import/v_src (D8)" "$WH/import/v_src/Common/x.v"
+# C7, I8 (part C): the place of a category is still defined in
+# private/ only (the D8 rows above), whatever is in place below
+# <category>/common/; common below a category that is not in the list
+# is listed in every kind; the language rules hold below
+# <category>/common/ too.
+misplaced_case "workspace: ai/v_src/common/ still not a place next to ai/v_src/<category>/common/ (C7, I8)" \
+    "$WH/ai/v_src/common/include/a_c2.svh"
+misplaced_case "workspace: import/vhd_src/common/ still not a place next to import/vhd_src/<category>/common/ (C7, I8)" \
+    "$WH/import/vhd_src/common/i_c2.vhd"
+misplaced_case "workspace: common below an unknown category, private (C7, I8)" "$WH/private/v_src/dsp/common/x.sv"
+misplaced_case "workspace: common below an unknown category, ai (C7, I8)" "$WH/ai/v_src/dsp/common/include/x.svh"
+misplaced_case "workspace: common below an unknown category, import vhd_src (C7, I8)" \
+    "$WH/import/vhd_src/dsp/common/x.vhd"
+misplaced_case "workspace: common below a category in another letter case (C7, I8)" "$WH/ai/v_src/Peripheral/common/x.sv"
+misplaced_case "workspace: common directly in the language directory of a kind is not a category common (C7, I8)" \
+    "$WH/import/v_src/common/sub/x.v"
+misplaced_case "workspace: .vhd below <kind>/v_src/<category>/common (C7, I8)" "$WH/ai/v_src/peripheral/common/w.vhd"
+misplaced_case "workspace: .sv below <kind>/vhd_src/<category>/common (C7, I8)" "$WH/private/vhd_src/bus/common/w.sv"
+misplaced_case "workspace: .svh below <kind>/vhd_src/<category>/common/include (C7, I8)" \
+    "$WH/import/vhd_src/peripheral/common/include/w.svh"
+misplaced_case "workspace: common directly below the kind is not a place (C7, I8)" "$WH/ai/common/v_src/peripheral/x.sv"
 misplaced_case "workspace: .vh directly below src/hdl" "$WH/h.vh"
 misplaced_case "workspace: .vhd directly below src/hdl" "$WH/e.vhd"
 misplaced_case "workspace: upper-case extension .SV below src/hdl" "$WH/T.SV"
@@ -591,6 +637,13 @@ misplaced_case "ip project of kind import below a category not in the list: enc/
     "ip_projects/import/badcat/t_ib/src/hdl/enc/v_src/t_ib.sv"
 misplaced_case "ip project below a category not in the list: directly below src/hdl (review CR-011)" \
     "ip_projects/private/badcat/t_bz/src/hdl/t_bz_top.sv"
+# C1, C7 (part C): the shared project ip_projects/<kind>/<category>/
+# common/ is scanned like every IP project (its src/hdl holds no
+# HDL outside enc/).
+misplaced_case "shared project: directly below its src/hdl (C1, C7)" "ip_projects/ai/peripheral/common/src/hdl/c_top.sv"
+misplaced_case "shared project: src/hdl/include (C1, C7)" "ip_projects/private/bus/common/src/hdl/include/c.svh"
+misplaced_case "shared project below a category not in the list: enc/v_src (C1, C7)" \
+    "ip_projects/import/dsp/common/src/hdl/enc/v_src/c_wrapper.v"
 # Boundary: the same enc/ file of a project of a valid kind and
 # category stays in place (the correct tree above holds such files).
 mk_file "ip_projects/ai/cpu/t_ok/src/hdl/enc/v_src/t_ok_wrapper.v"

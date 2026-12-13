@@ -14,6 +14,9 @@ set -euo pipefail
 #                  workspace; kind private or import. A relative
 #                  path is taken from the workspace root. Empty: the
 #                  script asks for the path (one line from stdin).
+#                  Shared code (src/hdl/private/<lang>/common/ and
+#                  src/hdl/<kind>/<lang>/<category>/common/) is
+#                  refused: its encryption is NOT IMPLEMENTED.
 #
 # Encrypts the HDL files (.v .sv .vh .svh in v_src/, .vhd .vhdl in
 # vhd_src/; the extension in any letter case) with the encrypt
@@ -129,6 +132,9 @@ case "$LANG_DIR" in
 esac
 if [[ "$CATEGORY" == common ]]; then
     die "Shared code (src/hdl/$KIND/$LANG_DIR/common/) belongs to no IP project: its encryption is NOT IMPLEMENTED."
+fi
+if [[ "${IP_NAME:-}" == common ]]; then
+    die "Shared code of a category (src/hdl/$KIND/$LANG_DIR/$CATEGORY/common/) belongs to no IP: its encryption is NOT IMPLEMENTED."
 fi
 [[ -n "${IP_NAME:-}" ]] ||
     die "Give a file or a directory of one IP (src/hdl/$KIND/$LANG_DIR/<category>/<ip_name>/...)."

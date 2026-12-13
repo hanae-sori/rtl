@@ -16,9 +16,12 @@ through symbolic links.
     │   │   ├── v_src/
     │   │   │   ├── <category>/<ip_name>/   #   .v .sv
     │   │   │   │   └── include/            #   .vh .svh
+    │   │   │   ├── <category>/common/      #   shared code of a category
+    │   │   │   │   └── include/
     │   │   │   └── common/                 #   shared code, in private/ only
     │   │   └── vhd_src/
-    │   │       └── <category>/<ip_name>/   #   .vhd .vhdl
+    │   │       ├── <category>/<ip_name>/   #   .vhd .vhdl
+    │   │       └── <category>/common/
     │   ├── import/
     │   └── ai/
     ├── fw/
@@ -35,6 +38,7 @@ through symbolic links.
     └── instance/               # system projects only: v_src/, vhd_src/
 
     ip_projects/<kind>/<category>/<ip_name>/   # IP project
+    ip_projects/<kind>/<category>/common/      # shared project of a category
 
 `<category>` places an IP from the SoC point of view: `cpu`,
 `bus`, `peripheral`, or `mem`. The list is the file
@@ -52,12 +56,23 @@ the rows of the regression tests that pin the list on purpose
 (`test_create_project.sh`, `test_check_hdl_tree.sh`).
 `common` at the place of a category holds code shared by
 several IPs; it exists in `private/` only (`v_src/common/`,
-`vhd_src/common/`), is listed as misplaced below `import/`
-and `ai/`, and is reserved as an IP name. An IP name is used
-once in the workspace, whatever its kind and category
-(checked through the IP projects, below every kind and
-category of `ip_projects/` and at the former place
-`ip_projects/<ip_name>/`).
+`vhd_src/common/`) and is listed as misplaced below `import/`
+and `ai/`. `common` at the place of an IP name holds the code
+shared by the IPs of one category, in every kind and with the
+same shape in the three trees:
+`src/hdl/<kind>/{v_src,vhd_src}/<category>/common/` (module
+files, headers in `v_src/<category>/common/include/`),
+`ip_projects/<kind>/<category>/common/` (the shared project:
+documents, testbenches, lint and simulation of those modules),
+and `src/fw/<kind>/<category>/common/` (defined, created only
+when needed). Its upload follows the kind: `ai` always;
+`private` the project, never the HDL; `import` never (the
+upload lists refuse the name `common`). There is one shared
+project per kind and category. Every other IP name is used once in the
+workspace, whatever its kind and category (checked through the
+IP projects, below every kind and category of `ip_projects/`
+and at the former place `ip_projects/<ip_name>/`); a shared
+project never blocks another IP name.
 
 | Directory | Content | Written by | Uploaded |
 |---|---|---|---|
@@ -143,6 +158,14 @@ Upload lists below).
   places and `KIND=import` places that are tracked once the
   IP is named in the import list: never put hand-written
   design code there.
+  `make ip NAME=common CATEGORY=<category> [KIND=<kind>]`
+  creates the shared project of that kind and category,
+  `ip_projects/<kind>/<category>/common/` (without `package/`:
+  it is not one IP and is not packaged or released), with
+  `src/hdl/<kind>/v_src/<category>/common/include/` and
+  `src/hdl/<kind>/vhd_src/<category>/common/`, and no
+  `src/fw/` directory. `common` in another letter case and
+  `rtl_common` are refused as IP names.
   `make project` creates `src/app/<project_name>/`; with
   `LOCAL=1` the system project stays local: its name goes
   into `common/scripts/local_projects.txt`, and
@@ -250,7 +273,8 @@ Upload lists below).
   outside the tree, also one in the wrong language directory,
   by name only: below the workspace `src/hdl` everything
   outside `<kind>/v_src/` and `<kind>/vhd_src/` or, there, not
-  below `<category>/<ip_name>/` or, in `private/` only,
+  below `<category>/<ip_name>/` (`<category>/common/`
+  included, in every kind) or, in `private/` only,
   `common/` (a category that is not in the list included);
   below a system project's `src/hdl` everything outside the
   language directories of `enc/` and `instance/`; below an IP
@@ -345,7 +369,8 @@ Upload lists below).
   encryption hides the source text from people and from
   other tools; everyone with a Vivado installation that
   knows the key can use the files in a design. Shared code
-  (`src/hdl/private/v_src/common/`) is refused: its
+  (`src/hdl/private/v_src/common/` and
+  `src/hdl/<kind>/<lang>/<category>/common/`) is refused: its
   encryption for an IP is NOT IMPLEMENTED. The details and
   limits are in `README.md`, HDL Encryption.
 
@@ -356,13 +381,34 @@ Code shared by several IPs has the reserved name `common`:
     src/hdl/private/v_src/common/include/rtl_defs.svh  # macros
     src/hdl/private/v_src/common/include/rtl_func.svh  # common functions
     src/hdl/private/v_src/common/rst_sync.sv           # reset synchronizer
+    src/hdl/<kind>/v_src/<category>/common/            # modules shared in a category
+    src/hdl/<kind>/v_src/<category>/common/include/    # their headers
     src/tb/common/include/sim.svh                      # simulation-only macros
     src/tb/common/sv/sim_setuphold_check.sv            # testbench setup/hold checker
 
 - Include paths (Verilator `-I`, xvlog `-i`, Vivado
   `include_dirs`): `src/hdl/private/v_src/common/include`,
-  then the `include` of the IP
-  (`src/hdl/<kind>/v_src/<category>/<ip_name>/include`).
+  then the shared headers of the category
+  (`src/hdl/<kind>/v_src/<category>/common/include`, the kind
+  and category of the IP), then the `include` of the IP
+  (`src/hdl/<kind>/v_src/<category>/<ip_name>/include`; in the
+  shared project the same directory as the one before, given
+  once). Code of the kind `ai` gets the last two only (see the
+  last bullet of this section).
+- Modules shared by the IPs of one category lie in
+  `src/hdl/<kind>/{v_src,vhd_src}/<category>/common/` of the
+  kind of their code, one module per file as everywhere. Their
+  shared project `ip_projects/<kind>/<category>/common/` (made
+  with `make ip NAME=common`) holds per module the documents
+  `docs/<module>/`, the testbench `src/tb/<module>/`, and the
+  summaries `reports/lint/<module>.md` (not tracked) and
+  `reports/sim/<module>.md`; its Makefile names the files of
+  each module (`HDL_FILES_<module>`, `SIM_TOP_<module>`,
+  `SIM_FILES_<module>`, `SIM_CPP_FILES_<module>`), and
+  `make lint HDL_TOP=<module>` and `make sim HDL_TOP=<module>`
+  take one module (`README.md`, IP Lint and IP Simulation).
+  An IP that uses such a module adds its file to its own
+  `HDL_FILES`.
 - Add `rst_sync.sv` to the file list of designs that use it.
 - Design files never include `sim.svh`. Simulation flows
   compile it first; it defines `RTL_SIM` and the delay hooks.
@@ -375,10 +421,12 @@ Code shared by several IPs has the reserved name `common`:
   functions only to `rtl_func.svh`.
 - `make lint` and `make sim` (IP projects) add these include
   paths, each only where it exists; `make sim` adds
-  `src/tb/common/include` and the project's `src/tb` and
+  `src/tb/common/include` and the project's `src/tb` (in the
+  shared project its `src/tb/<module>`) and
   compiles `sim.svh` first where it exists. `make package`
   takes the headers directly in the IP's own `include/` and
-  refuses files of `private/`. Planned, not implemented yet:
+  refuses files of `private/`; the headers of the category's
+  `common/include/` are not packaged (NOT IMPLEMENTED). Planned, not implemented yet:
   include-path setup in the Vivado project flow. Until then,
   pass the include paths manually there.
 - System projects (`projects/`) are block designs. Their own
@@ -391,11 +439,44 @@ Code shared by several IPs has the reserved name `common`:
   take reset synchronization from the block design (for
   example Processor System Reset) instead of `rst_sync`. The
   other rules apply.
+- Design code of the kind `ai` (`src/hdl/ai/`, its
+  `<category>/common/` included) is self-contained in the same
+  way: it is always uploaded, so it must build from the
+  repository alone, and `src/hdl/private/` is not in the
+  repository. It does not include `rtl_defs.svh` or
+  `rtl_func.svh` and uses no delay hooks; it uses `$clog2`
+  (guard n = 1) instead of `clog2_w`; its file lists name no
+  file of `src/hdl/private/` (no `rst_sync.sv`: reset
+  synchronization in `ai` code is its own or comes from the
+  block design). It may include the headers
+  of `ai/` (the IP's own `include/` and that of its category's
+  `common/`). Never copy text of `src/hdl/private/`
+  (`rtl_defs.svh`, `rtl_func.svh`, `rst_sync.sv` included) into
+  `ai/`; write what is needed anew from the rules of this file.
+  The File Layout below, the delay hooks, and the
+  `clog2_w` rule apply to it with these exceptions. In an IP
+  project whose `HDL_KIND` is `ai` (the shared project
+  included), `make lint` and `make sim` leave out
+  `src/hdl/private/v_src/common/include`, so an `ai` module that
+  includes `rtl_defs.svh` or `rtl_func.svh` fails on this server
+  as it would in a clone. Whatever the make variables say,
+  `run_lint.sh` and `run_sim.sh` refuse, in a project whose
+  `HDL_KIND` is `ai` or that lies below `ip_projects/ai/`, an
+  `HDL_FILES` (or `HDL_FILES_<module>`) entry and an include
+  directory in `src/hdl/private/` (limits: `README.md`, IP
+  Lint). Nothing else is checked: an `ai` project can still
+  name other places that are never uploaded (the `common` of
+  `import`, an imported IP that is not in the import list, a
+  project's `src/hdl/enc/`); such code builds here and fails in
+  a clone. No check reads the code, so an `include` whose text
+  names a path into `src/hdl/private/` is not detected either.
 
 ## File Layout
 
 - One module per file; the file name is the module name.
-- File order:
+- File order (design code of the kind `ai` and the modules of
+  `instance/` leave out the `rtl_defs.svh` and `rtl_func.svh`
+  lines, see Shared RTL Sources):
 
   ```systemverilog
   // header block (see Header)

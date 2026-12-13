@@ -33,7 +33,9 @@ set -euo pipefail
 #     private/v_src/common/, private/vhd_src/common/ (shared code)
 #     with <kind> one of private, import, ai and <category> one
 #     of the names that common/scripts/hdl_categories.sh accepts
-#     from common/scripts/hdl_categories.txt (exact name)
+#     from common/scripts/hdl_categories.txt (exact name);
+#     <ip_name> common there is the place of the code shared by
+#     the IPs of that category, in every kind
 #   project src/hdl:
 #     <kind>/v_src/            .v .sv .vh .svh
 #     <kind>/vhd_src/          .vhd .vhdl
@@ -111,7 +113,8 @@ in_place() {
             *) return 1 ;;
         esac
         # <lang>/common/<file...> or
-        # <lang>/<category>/<ip_name>/<file...>
+        # <lang>/<category>/<ip_name>/<file...> (<ip_name> common:
+        # the shared code of the category, in every kind)
         case "$rel" in
             */*/*) ;;
             *) return 1 ;;
