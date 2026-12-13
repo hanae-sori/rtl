@@ -37,6 +37,13 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+# make lint refuses a workspace inside another git working tree
+# (private_root.sh): stop before any row.
+if (unset GIT_DIR GIT_WORK_TREE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM
+    git -C "$TMP" rev-parse --git-dir) >/dev/null 2>&1; then
+    echo "[ERROR] The temporary directory lies inside a git working tree or repository: set TMPDIR outside any."
+    exit 1
+fi
 
 unset HDL_TOP HDL_FILES LINT_DEFINES MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 # The project Makefile variables and those of make ip (CR-B-003,
@@ -2231,6 +2238,537 @@ fi
 rm_empty "$W/private/v_src/peripheral/common/include" "$W/ai/v_src/bus/common/include" \
     "$W/import/v_src/peripheral/common/include" "$W/private/v_src/bus/common/include" \
     "$W/private/vhd_src/peripheral/common/include"
+write_env "$HAVE_VL"
+
+# ============================================================
+# Private Root Itself and Resolve Failure (part L: J9, CR-2202)
+# ============================================================
+# The ai project t_gen of the temporary workspace (outside git): the
+# private root itself as an include directory, with and without a
+# trailing slash, is refused; when src/hdl/private/ cannot be
+# entered, the ai check fails closed before Verilator runs.
+
+write_env 1 "$TMP/bin/vl_mark"
+i15_refused "CR-2202 ordinary ai: LINT_INCDIRS=<src/hdl/private itself> refused (A7, I15, J9)" \
+    "$(i15_inc_pat ai)" "$GEN" mkg lint HDL_TOP=t_gen "HDL_FILES=$GEN_FILE" "LINT_INCDIRS=$WS/src/hdl/private"
+i15_refused "CR-2202 ordinary ai: LINT_INCDIRS=<src/hdl/private/ with a trailing slash> refused (A7, I15, J9)" \
+    "$(i15_inc_pat ai)" "$GEN" mkg lint HDL_TOP=t_gen "HDL_FILES=$GEN_FILE" "LINT_INCDIRS=$WS/src/hdl/private/"
+i15_refused "CR-2202 ordinary ai: LINT_INCDIRS=<src/hdl/private as a relative path> refused (A7, I15, J9)" \
+    "$(i15_inc_pat ai)" "$GEN" mkg lint HDL_TOP=t_gen "HDL_FILES=$GEN_FILE" "LINT_INCDIRS=../../../../src/hdl/private"
+if [[ "$(id -u)" == 0 ]]; then
+    not_tested "CR-2202 resolve failure: src/hdl/private/ that cannot be entered (running as root)"
+else
+    chmod 000 "$WS/src/hdl/private"
+    i15_refused "CR-2202 ordinary ai: src/hdl/private/ cannot be entered: refused before Verilator runs (A7, I15, J9)" \
+        '\[ERROR\] Cannot resolve src/hdl/private/ of the workspace' "$GEN" mkg lint HDL_TOP=t_gen "HDL_FILES=$GEN_FILE"
+    chmod 755 "$WS/src/hdl/private"
+fi
+rm -f "$TMP/vl_called"
+expect_ok "CR-2202 control: the ai project t_gen with its own file PASS" mkg lint HDL_TOP=t_gen "HDL_FILES=$GEN_FILE"
+expect_eq "  Verilator run" yes "$(called)"
+write_env "$HAVE_VL"
+
+# ============================================================
+# Linked Worktree: Private Code from the Main Checkout (part L: L1-L4, J4-J6, J8, J9)
+# ============================================================
+# A scratch main checkout GM (git init, one commit of a copy of the
+# workspace Makefile and common/), a linked worktree GW of it (git
+# worktree add), and a copy GC outside git, all below the temporary
+# directory and with fake files only. The private tree exists in GM
+# and GC; GW has none. The projects are the same in all three:
+# t_wl (private), t_wi (import, uses the private shared header and
+# module), t_wa (ai). In GW make lint reads every path below
+# GW/src/hdl/private/ from GM/src/hdl/private/ in place, refuses to
+# run when GW/src/hdl/private/ holds a file, keeps every other path
+# inside GW, and writes the summary that the same run writes in GM.
+
+# Refusal messages of the interface (common/scripts/private_paths.sh,
+# common/make/ip.mk, common/scripts/private_root.sh).
+WT_J5_PAT='src/hdl/private/ of this linked worktree holds a file or a symbolic link'
+WT_MAIN_RES_PAT='Cannot resolve src/hdl/private/ of the main checkout'
+# wt_root_pat <variable>: private_root.sh refused the variable, and
+# make lint stopped on it.
+wt_root_pat() { echo "\\[ERROR\\] $1 is set: git would be redirected"; }
+
+unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_NAMESPACE GIT_CEILING_DIRECTORIES \
+      GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+GM="$TMP/wt_main"
+GW="$TMP/wt_work"
+GC="$TMP/wt_copy"
+GM_P="$TMP_P/wt_main"
+GW_P="$TMP_P/wt_work"
+WT_OK=1
+if ! command -v git >/dev/null 2>&1; then
+    WT_OK=0
+    not_tested "linked worktree lint: git not found"
+fi
+wt_git() {
+    git -c user.name="RTL Test" -c user.email=rtl-test@example.invalid -c init.defaultBranch=main \
+        -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+}
+# wt_base <dir>: Makefile and common/ of the workspace under test.
+wt_base() { mkdir -p "$1" && cp "$RTL_ROOT/Makefile" "$1/" && cp -R "$RTL_ROOT/common" "$1/"; }
+# wt_private <workspace>: the fake private tree (copies of this test's
+# fixtures).
+wt_private() {
+    local p="$1/src/hdl/private/v_src"
+    mkdir -p "$p/common/include" "$p/peripheral/t_wl/include" &&
+    cp "$CMN/include/t_defs.svh" "$CMN/include/t_cwarn.svh" "$p/common/include/" &&
+    cp "$CMN/c_sub.sv" "$p/common/" &&
+    cp "$SRC/t_top.sv" "$SRC/t_warn.sv" "$SRC/w_sub.sv" "$SRC/t_hdr.sv" "$p/peripheral/t_wl/" &&
+    cp "$SRC/include/t_local.svh" "$SRC/include/t_lwarn.svh" "$p/peripheral/t_wl/include/"
+}
+# wt_mk <workspace> <kind> <name> <top> <files...>: a project Makefile.
+wt_mk() {
+    local ws="$1" k="$2" n="$3" t="$4" f
+    shift 4
+    mkdir -p "$ws/ip_projects/$k/peripheral/$n"
+    {
+        echo "PROJECT_NAME := $n"
+        echo "HDL_KIND     := $k"
+        echo "HDL_CATEGORY := peripheral"
+        echo "HDL_TOP   := $t"
+        printf 'HDL_FILES  ='
+        for f in "$@"; do printf ' %s' "$f"; done
+        echo
+        echo 'include $(dir $(abspath $(lastword $(MAKEFILE_LIST))))../../../../common/make/ip.mk'
+    } > "$ws/ip_projects/$k/peripheral/$n/Makefile"
+}
+# wt_projects <workspace>: the three projects and the import and ai HDL.
+wt_projects() {
+    local ws="$1" i="$1/src/hdl/import/v_src/peripheral/t_wi" a="$1/src/hdl/ai/v_src/peripheral/t_wa"
+    mkdir -p "$i/include" "$a/include" || return 1
+    cat > "$i/t_itop.sv" <<'EOF'
+`include "t_defs.svh"
+`default_nettype none
+module t_itop (
+    input  wire logic             clk,
+    input  wire logic [`T_W-1:0]  d_i,
+    output logic      [`T_W-1:0]  q_o
+);
+    c_sub u_c_sub (.clk(clk), .d_i(d_i), .q_o(q_o));
+endmodule
+`default_nettype wire
+EOF
+    cat > "$a/t_atop.sv" <<'EOF'
+`default_nettype none
+module t_atop (
+    input  wire logic       clk,
+    input  wire logic [3:0] d_i,
+    output logic      [3:0] q_o
+);
+    always_ff @(posedge clk) q_o <= d_i;
+endmodule
+`default_nettype wire
+EOF
+    wt_mk "$ws" private t_wl t_top '$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_wl/t_top.sv' \
+        '$(RTL_SRC_DIR)/hdl/private/v_src/common/c_sub.sv'
+    wt_mk "$ws" import t_wi t_itop '$(RTL_SRC_DIR)/hdl/import/v_src/peripheral/t_wi/t_itop.sv' \
+        '$(RTL_SRC_DIR)/hdl/private/v_src/common/c_sub.sv'
+    wt_mk "$ws" ai t_wa t_atop '$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/t_wa/t_atop.sv'
+}
+# wt_env <enable> <bin>: local/env.sh of the three workspaces.
+wt_env() {
+    local d
+    for d in "$GM" "$GW" "$GC"; do
+        mkdir -p "$d/local"
+        sed -e '/^export ENABLE_VERILATOR=/d' -e '/^export RTL_VERILATOR_BIN=/d' \
+            -e 's/@ENABLE_[A-Z_]*@/0/' -e 's/@[A-Z_]*@//' \
+            "$RTL_ROOT/common/templates/env.sh.example" > "$d/local/env.sh"
+        printf 'export ENABLE_VERILATOR=%s\nexport RTL_VERILATOR_BIN=%q\n' "$1" "$2" >> "$d/local/env.sh"
+    done
+}
+# Lint of project <kind>/<name> in GW, GM, GC.
+# wt_pd <kind>/<name>: the project directory below the workspace.
+wt_pd() { printf 'ip_projects/%s/peripheral/%s' "${1%%/*}" "${1#*/}"; }
+wtl() { local p="$1"; shift; make -C "$GW/$(wt_pd "$p")" --no-print-directory lint "$@"; }
+gml() { local p="$1"; shift; make -C "$GM/$(wt_pd "$p")" --no-print-directory lint "$@"; }
+gcl() { local p="$1"; shift; make -C "$GC/$(wt_pd "$p")" --no-print-directory lint "$@"; }
+# wt_summary <workspace> <kind>/<name>: its SUMMARY.md without the Date.
+wt_summary() { grep -v '^- Date ' "$1/$(wt_pd "$2")/reports/lint/SUMMARY.md" 2>&1; }
+wt_tree() {
+    (cd "$1" && find . -path ./.git -prune -o -print | LC_ALL=C sort &&
+        find . -path ./.git -prune -o -type f -exec cksum {} + | LC_ALL=C sort)
+}
+wt_no_private() { (cd "$GW" && find src/hdl/private -mindepth 1 2>/dev/null); }
+wt_links() { (cd "$GW" && find . -path ./.git -prune -o -type l -print); }
+wt_called() { [[ -s "$TMP/wt_called" ]] && echo yes || echo no; }
+# wt_resolved: the include directories and design files of the last
+# fake run, resolved physically from its working directory.
+wt_resolved() {
+    local cwd a
+    cwd="$(cat "$TMP/wt_cwd" 2>/dev/null)"
+    while IFS= read -r a; do
+        case "$a" in
+            +incdir+*)
+                a="${a#+incdir+}"
+                (cd "$cwd" && cd -P -- "$a" 2>/dev/null && pwd -P) || echo "unresolved: $a" ;;
+            *.sv|*.v)
+                (cd "$cwd" && cd -P -- "$(dirname -- "$a")" 2>/dev/null &&
+                    printf '%s/%s\n' "$(pwd -P)" "$(basename -- "$a")") || echo "unresolved: $a" ;;
+        esac
+    done < "$TMP/wt_args"
+}
+# wt_refused <name> <pattern> <kind>/<name> <command...>: refused, no
+# Verilator run, reports/lint of that project in GW unchanged, nothing
+# changed in GM.
+wt_refused() {
+    local name="$1" pat="$2" p="$3" rb mb
+    shift 3
+    rm -f "$TMP/wt_called"
+    rb="$(lint_reports "$GW/$(wt_pd "$p")")"
+    mb="$(wt_tree "$GM")"
+    expect_fail "$name" "$pat" "$@"
+    expect_eq "  Verilator not run" no "$(wt_called)"
+    expect_eq "  reports/lint unchanged" "$rb" "$(lint_reports "$GW/$(wt_pd "$p")")"
+    expect_eq "  nothing changed in the main checkout" "$mb" "$(wt_tree "$GM")"
+}
+
+# Fake Verilator of this section: records its working directory and
+# arguments; one warning per design file and per include directory
+# (a header in it), named as given; an error for a missing one.
+cat > "$TMP/bin/vl_wt" <<EOF
+#!/bin/sh
+if [ "\$1" = "--version" ]; then echo "Verilator 9.999 fake"; exit 0; fi
+echo called >> "$TMP/wt_called"
+pwd -P > "$TMP/wt_cwd"
+: > "$TMP/wt_args"
+for a in "\$@"; do printf '%s\n' "\$a" >> "$TMP/wt_args"; done
+for a in "\$@"; do
+    case "\$a" in
+        +incdir+*) d="\${a#+incdir+}"
+            if [ -d "\$d" ]; then echo "%Warning-WTINC: \$d/wt_hdr.svh:1:1: include directory seen"
+            else echo "%Error: include directory not found"; fi ;;
+        *.sv|*.v)
+            if [ -f "\$a" ]; then echo "%Warning-WTFILE: \$a:1:1: design file seen"
+            else echo "%Error: design file not found"; fi ;;
+    esac
+done
+exit 0
+EOF
+chmod +x "$TMP/bin/vl_wt"
+
+if [[ $WT_OK -eq 1 ]]; then
+    expect_ok "fixture: scratch main checkout with one commit (J4)" \
+        eval 'wt_base "$GM" && wt_git init -q "$GM" && wt_git -C "$GM" add -A &&
+            wt_git -C "$GM" commit -q -m "test: scratch workspace"'
+    expect_ok "fixture: linked worktree of the scratch main checkout (J4)" \
+        wt_git -C "$GM" worktree add -q -b t_wt "$GW"
+    expect_ok "fixture: copy outside git (J2)" wt_base "$GC"
+    expect_ok "fixture: fake private trees in the main checkout and in the copy (J4)" \
+        eval 'wt_private "$GM" && wt_private "$GC"'
+    expect_ok "fixture: projects in the three workspaces (J4)" \
+        eval 'wt_projects "$GM" && wt_projects "$GW" && wt_projects "$GC"'
+    expect_eq "fixture: the worktree's common git directory is the main checkout's" "$GM_P/.git" \
+        "$(cd "$GW" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+    # Guard: every run below must resolve to the scratch main checkout
+    # inside this test's temporary directory; stop before any make run
+    # otherwise.
+    case "$GM_P|$GW_P" in
+        "$TMP_P"/*"|$TMP_P"/*) ;;
+        *) echo "[FAIL] fixture guard: the scratch checkouts are not below the temporary directory; stopped"; exit 1 ;;
+    esac
+    if [[ "$(cd "$GW" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" != "$GM_P/.git" ||
+        "$(cd "$GM" && cd "$(git rev-parse --show-toplevel)" && pwd -P)" != "$GM_P" ]]; then
+        echo "[FAIL] fixture guard: the worktree does not belong to the scratch main checkout; stopped"
+        exit 1
+    fi
+    expect_eq "fixture: the worktree has no src/hdl/private/" "" "$(ls -d "$GW/src/hdl/private" 2>/dev/null)"
+    GC_IN_GIT=0
+    if git -C "$GC" rev-parse --git-dir >/dev/null 2>&1; then GC_IN_GIT=1; fi
+    ln -s "$GW" "$TMP/wt_link"
+    wt_env 1 "$TMP/bin/vl_wt"
+    PRIV_M="$GM_P/src/hdl/private/v_src"
+
+    # L1, J4: private project t_wl.
+    MB="$(wt_tree "$GM")"
+    rm -f "$TMP/wt_called"
+    expect_ok "worktree lint (fake): private project t_wl PASS (L1, J4)" wtl private/t_wl
+    expect_eq "  its include directories and files are read in place below the main checkout's private tree (L1, J4)" \
+        "$(printf '%s\n' "$PRIV_M/common/include" "$PRIV_M/peripheral/t_wl/include" \
+            "$PRIV_M/peripheral/t_wl/t_top.sv" "$PRIV_M/common/c_sub.sv")" "$(wt_resolved)"
+    expect_eq "  no error from the tool: every file and include directory found (L1, J4)" "0" \
+        "$(grep -c '^%Error' "$GW/ip_projects/private/peripheral/t_wl/reports/lint/lint.log")"
+    expect_eq "  nothing below the worktree's own src/hdl/private/, no src/hdl/private/ created (L1, J4)" "" \
+        "$(wt_no_private)$(ls -d "$GW/src/hdl/private" 2>/dev/null)"
+    expect_eq "  no symbolic link in the worktree (L1, J4)" "" "$(wt_links)"
+    expect_eq "  nothing changed in the main checkout (L1, J4)" "$MB" "$(wt_tree "$GM")"
+    expect_ok "main checkout lint (fake): private project t_wl PASS (J2)" gml private/t_wl
+    expect_eq "  the summary in the worktree equals the summary in the main checkout (L4, J6)" \
+        "$(wt_summary "$GM" private/t_wl)" "$(wt_summary "$GW" private/t_wl)"
+    expect_eq "  the worktree summary names no path of the main checkout or the temporary directory (L4, J6)" "" \
+        "$(grep -F -e "$GM_P" -e "$GM" -e "$TMP_P" -e "$TMP" "$GW/ip_projects/private/peripheral/t_wl/reports/lint/SUMMARY.md")"
+    expect_grep "  the summary names the files as src/hdl/private/ of the workspace (J6)" \
+        '^- \.\./\.\./\.\./\.\./src/hdl/private/v_src/peripheral/t_wl/t_top\.sv$' \
+        "$GW/ip_projects/private/peripheral/t_wl/reports/lint/SUMMARY.md"
+    if [[ $GC_IN_GIT -eq 0 ]]; then
+        expect_ok "copy outside git lint (fake): private project t_wl PASS (J2)" gcl private/t_wl
+        expect_eq "  the summary in the main checkout equals the summary outside git (J2)" \
+            "$(wt_summary "$GC" private/t_wl)" "$(wt_summary "$GM" private/t_wl)"
+    else
+        not_tested "copy outside git lint: the temporary directory is inside a git work tree"
+    fi
+
+    # L1, J4: other forms of a path below the worktree's src/hdl/private/.
+    for form in "../../../../src/hdl/private/v_src/peripheral/t_wl" "$GW/src/hdl/private/v_src/peripheral/t_wl" \
+        "$GW/src/hdl/ai/../private/v_src/peripheral/t_wl"; do
+        rm -f "$TMP/wt_called"
+        expect_ok "worktree lint (fake): HDL_FILES as ${form#"$TMP"/} read from the main checkout (L1, J4)" \
+            wtl private/t_wl "HDL_FILES=$form/t_top.sv"
+        expect_eq "  the file is the main checkout's (L1, J4)" \
+            "$(printf '%s\n' "$PRIV_M/common/include" "$PRIV_M/peripheral/t_wl/include" "$PRIV_M/peripheral/t_wl/t_top.sv")" \
+            "$(wt_resolved)"
+    done
+    rm -f "$TMP/wt_called"
+    expect_ok "worktree lint (fake): LINT_INCDIRS=<the worktree's private include, absolute> read from the main checkout (L1, J4)" \
+        wtl private/t_wl "LINT_INCDIRS=$GW/src/hdl/private/v_src/peripheral/t_wl/include"
+    expect_eq "  the include directory is the main checkout's (L1, J4)" "$PRIV_M/peripheral/t_wl/include" \
+        "$(wt_resolved | sed -n 1p)"
+    rm -f "$TMP/wt_called"
+    expect_ok "worktree reached through a symbolic link, lint (fake): t_wl PASS, files from the main checkout (L1, J4)" \
+        make -C "$TMP/wt_link/ip_projects/private/peripheral/t_wl" --no-print-directory lint
+    expect_eq "  the files are the main checkout's (L1, J4)" \
+        "$(printf '%s\n' "$PRIV_M/common/include" "$PRIV_M/peripheral/t_wl/include" \
+            "$PRIV_M/peripheral/t_wl/t_top.sv" "$PRIV_M/common/c_sub.sv")" "$(wt_resolved)"
+
+    # L1, L2, J4: import project t_wi with the private shared header
+    # and module; its own files stay those of the worktree.
+    MB="$(wt_tree "$GM")"
+    rm -f "$TMP/wt_called"
+    expect_ok "worktree lint (fake): import project t_wi PASS (L1, L2, J4)" wtl import/t_wi
+    expect_eq "  private shared include and module from the main checkout, its own include and file from the worktree (L1, L2, J4)" \
+        "$(printf '%s\n' "$PRIV_M/common/include" "$GW_P/src/hdl/import/v_src/peripheral/t_wi/include" \
+            "$GW_P/src/hdl/import/v_src/peripheral/t_wi/t_itop.sv" "$PRIV_M/common/c_sub.sv")" "$(wt_resolved)"
+    expect_eq "  nothing below the worktree's own src/hdl/private/ (L1, J4)" "" "$(wt_no_private)"
+    expect_eq "  nothing changed in the main checkout (L1, J4)" "$MB" "$(wt_tree "$GM")"
+    expect_ok "main checkout lint (fake): import project t_wi PASS (J2)" gml import/t_wi
+    expect_eq "  the summary in the worktree equals the summary in the main checkout (L4, J6)" \
+        "$(wt_summary "$GM" import/t_wi)" "$(wt_summary "$GW" import/t_wi)"
+
+    # J8 control, I12: the ai project t_wa gets no private include,
+    # also where the main checkout has one.
+    rm -f "$TMP/wt_called"
+    expect_ok "worktree lint (fake): ai project t_wa with ai files only PASS (I12, J8)" wtl ai/t_wa
+    expect_eq "  only its own include and file, from the worktree (I12, J8)" \
+        "$(printf '%s\n' "$GW_P/src/hdl/ai/v_src/peripheral/t_wa/include" "$GW_P/src/hdl/ai/v_src/peripheral/t_wa/t_atop.sv")" \
+        "$(wt_resolved)"
+
+    # J5: directories alone below the worktree's own src/hdl/private/
+    # do not count.
+    mkdir -p "$GW/src/hdl/private/v_src/peripheral/t_wl/include" "$GW/src/hdl/private/v_src/common/include"
+    rm -f "$TMP/wt_called"
+    expect_ok "worktree lint (fake): empty directories below the worktree's src/hdl/private/ do not stop it (J5)" \
+        wtl private/t_wl
+    expect_eq "  the files are still the main checkout's (L1, J4)" \
+        "$(printf '%s\n' "$PRIV_M/common/include" "$PRIV_M/peripheral/t_wl/include" \
+            "$PRIV_M/peripheral/t_wl/t_top.sv" "$PRIV_M/common/c_sub.sv")" "$(wt_resolved)"
+    expect_eq "  the directories stay empty (L1)" "" "$(cd "$GW/src/hdl/private" && find . -type f)"
+
+    # L3, J5: any file below the worktree's own src/hdl/private/ stops
+    # lint before Verilator runs, for every kind; the file stays.
+    printf 'fake fixture text\n' > "$TMP/wt_fake_file"
+    for fc in "v_src/peripheral/t_wl/t_top.sv:a file at the path of a redirected file" \
+        ".gitkeep:an empty .gitkeep" "v_src/common/include/t_defs.svh:a header in an include directory" \
+        "notes:a file without an extension directly below it"; do
+        f="${fc%%:*}"; why="${fc#*:}"
+        mkdir -p "$(dirname "$GW/src/hdl/private/$f")"
+        if [[ "$f" == .gitkeep ]]; then : > "$GW/src/hdl/private/$f"; else cp "$TMP/wt_fake_file" "$GW/src/hdl/private/$f"; fi
+        FB="$(cksum < "$GW/src/hdl/private/$f")"
+        wt_refused "worktree lint: $why below the worktree's src/hdl/private/ refused (L3, J5)" "$WT_J5_PAT" \
+            private/t_wl wtl private/t_wl
+        expect_eq "  the file is kept unchanged (L3)" "$FB" "$(cksum < "$GW/src/hdl/private/$f" 2>&1)"
+        rm -f "$GW/src/hdl/private/$f"
+    done
+    cp "$TMP/wt_fake_file" "$GW/src/hdl/private/v_src/common/c_sub.sv"
+    for p in import/t_wi ai/t_wa; do
+        wt_refused "worktree lint: a file below the worktree's src/hdl/private/ refused for $p (L3, J5)" "$WT_J5_PAT" \
+            "$p" wtl "$p"
+    done
+    ln -s "$TMP/outside/o_top.sv" "$GW/src/hdl/private/v_src/l_link.sv"
+    rm -f "$GW/src/hdl/private/v_src/common/c_sub.sv"
+    wt_refused "worktree lint: a symbolic link to a file below the worktree's src/hdl/private/ refused (L3, J5)" \
+        "$WT_J5_PAT" private/t_wl wtl private/t_wl
+    rm -f "$GW/src/hdl/private/v_src/l_link.sv"
+    rm -rf "$GW/src/hdl/private"
+
+    # L2, J4: every other path must lie inside the worktree: the main
+    # checkout named directly outside its private tree, and any other
+    # path outside the worktree, stay "outside the workspace".
+    wt_refused "worktree lint: a design file of the main checkout's src/hdl/ai/ refused as outside the workspace (L2, J4)" \
+        'HDL file outside the workspace' private/t_wl wtl private/t_wl \
+        "HDL_FILES=../../../../src/hdl/private/v_src/peripheral/t_wl/t_top.sv $GM/src/hdl/ai/v_src/peripheral/t_wa/t_atop.sv"
+    wt_refused "worktree lint: a design file of the main checkout's src/hdl/import/ refused as outside the workspace (L2, J4)" \
+        'HDL file outside the workspace' import/t_wi wtl import/t_wi \
+        "HDL_FILES=$GM/src/hdl/import/v_src/peripheral/t_wi/t_itop.sv"
+    wt_refused "worktree lint: an include directory of the main checkout's src/hdl/import/ refused as outside the workspace (L2, J4)" \
+        'Include directory outside the workspace' private/t_wl wtl private/t_wl \
+        "LINT_INCDIRS=$GM/src/hdl/import/v_src/peripheral/t_wi/include"
+    wt_refused "worktree lint: the main checkout root as an include directory refused as outside the workspace (L2, J4)" \
+        'Include directory outside the workspace' private/t_wl wtl private/t_wl "LINT_INCDIRS=$GM"
+    wt_refused "worktree lint: a file outside both checkouts refused as outside the workspace (L2, J4)" \
+        'HDL file outside the workspace' private/t_wl wtl private/t_wl "HDL_FILES=$TMP/outside/o_top.sv"
+    # Q1 of the interface: the main checkout's private tree named
+    # directly (not through the worktree's src/hdl/private/ prefix).
+    wt_refused "worktree lint: a file of the main checkout's private tree named by its absolute path refused as outside the workspace (L2, J4)" \
+        'HDL file outside the workspace' private/t_wl wtl private/t_wl \
+        "HDL_FILES=$GM/src/hdl/private/v_src/peripheral/t_wl/t_top.sv"
+    wt_refused "worktree lint: a file of the main checkout's private tree named by a relative path out of the worktree refused (L2, J4)" \
+        'HDL file outside the workspace' private/t_wl wtl private/t_wl \
+        "HDL_FILES=../../../../../wt_main/src/hdl/private/v_src/peripheral/t_wl/t_top.sv"
+    wt_refused "worktree lint: the main checkout's private include named by its absolute path refused as outside the workspace (L2, J4)" \
+        'Include directory outside the workspace' private/t_wl wtl private/t_wl \
+        "LINT_INCDIRS=$GM/src/hdl/private/v_src/common/include"
+    ln -s "$GM/src/hdl/private/v_src/common/include" "$GW/src/hdl/import/v_src/peripheral/t_wi/p_link"
+    wt_refused "worktree lint: a link in the worktree to the main checkout's private include refused as outside the workspace (L2, J4)" \
+        'Include directory outside the workspace' import/t_wi wtl import/t_wi \
+        "LINT_INCDIRS=$GW/src/hdl/import/v_src/peripheral/t_wi/p_link"
+    rm -f "$GW/src/hdl/import/v_src/peripheral/t_wi/p_link"
+
+    # L1, J4: the redirected path obeys today's file rules in the main
+    # checkout: it must exist there, a design file must not be a
+    # symbolic link, and its physical path must stay in the main
+    # checkout's private tree.
+    ln -s t_top.sv "$GM/src/hdl/private/v_src/peripheral/t_wl/t_lnk.sv"
+    ln -s "$TMP/outside" "$GM/src/hdl/private/v_src/peripheral/t_wl/o_dir"
+    wt_refused "worktree lint: a redirected file missing in the main checkout refused (L1, J4)" \
+        'HDL file not found in the main checkout' private/t_wl wtl private/t_wl \
+        "HDL_FILES=../../../../src/hdl/private/v_src/peripheral/t_wl/t_none.sv"
+    wt_refused "worktree lint: a redirected include directory missing in the main checkout refused (L1, J4)" \
+        'Include directory not found in the main checkout' private/t_wl wtl private/t_wl \
+        "LINT_INCDIRS=$GW/src/hdl/private/v_src/peripheral/t_wl/include.none"
+    wt_refused "worktree lint: a redirected design file that is a symbolic link in the main checkout refused (L1, J4)" \
+        'HDL file must not be a symbolic link' private/t_wl wtl private/t_wl \
+        "HDL_FILES=../../../../src/hdl/private/v_src/peripheral/t_wl/t_lnk.sv"
+    wt_refused "worktree lint: a redirected file whose physical path leaves the main checkout's private tree refused (L1, L2, J4)" \
+        'outside the private tree of the main checkout|outside the workspace' private/t_wl wtl private/t_wl \
+        "HDL_FILES=../../../../src/hdl/private/v_src/peripheral/t_wl/o_dir/o_top.sv"
+    wt_refused "worktree lint: a redirected include directory whose physical path leaves the main checkout's private tree refused (L1, L2, J4)" \
+        'outside the private tree of the main checkout|outside the workspace' private/t_wl wtl private/t_wl \
+        "LINT_INCDIRS=$GW/src/hdl/private/v_src/peripheral/t_wl/o_dir"
+    rm -f "$GM/src/hdl/private/v_src/peripheral/t_wl/t_lnk.sv" "$GM/src/hdl/private/v_src/peripheral/t_wl/o_dir"
+
+    # CR-3004: a lexical .. that climbs out of the redirected prefix is
+    # refused (its target, which exists, lies outside the main
+    # checkout's private tree); a .. that stays inside is redirected.
+    wt_refused "worktree lint: a design file whose .. climbs out of the redirected prefix refused (L2, J4, CR-3004)" \
+        'HDL file outside the private tree of the main checkout' private/t_wl wtl private/t_wl \
+        "HDL_FILES=../../../../src/hdl/private/v_src/../../ai/v_src/peripheral/t_wa/t_atop.sv"
+    wt_refused "worktree lint: an include directory whose .. climbs out of the redirected prefix refused (L2, J4, CR-3004)" \
+        'Include directory outside the private tree of the main checkout' private/t_wl wtl private/t_wl \
+        "LINT_INCDIRS=$GW/src/hdl/private/.."
+    rm -f "$TMP/wt_called"
+    expect_ok "worktree lint (fake): a .. that stays inside the redirected prefix is read from the main checkout (L1, J4, CR-3004)" \
+        wtl private/t_wl "HDL_FILES=../../../../src/hdl/private/v_src/common/../peripheral/t_wl/t_top.sv"
+    expect_eq "  the file is the main checkout's (L1, J4, CR-3004)" \
+        "$(printf '%s\n' "$PRIV_M/common/include" "$PRIV_M/peripheral/t_wl/include" "$PRIV_M/peripheral/t_wl/t_top.sv")" \
+        "$(wt_resolved)"
+
+    # J8: the ai project t_wa in the worktree names no file and no
+    # include directory of either private tree.
+    AF='$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/t_wa/t_atop.sv'
+    WT_AI_ANY="($(i15_file_pat ai)|$(i15_inc_pat ai)|outside the workspace)"
+    wt_refused "worktree lint ai: a file named by the worktree's private path (make variable form) refused (J8, I13)" \
+        "$(i15_file_pat ai)" ai/t_wa wtl ai/t_wa "HDL_FILES=$AF \$(RTL_SRC_DIR)/hdl/private/v_src/common/c_sub.sv"
+    wt_refused "worktree lint ai: a file named by the worktree's private path (relative) refused (J8, I13)" \
+        "$(i15_file_pat ai)" ai/t_wa wtl ai/t_wa "HDL_FILES=$AF ../../../../src/hdl/private/v_src/common/c_sub.sv"
+    wt_refused "worktree lint ai: a file named by the worktree's private path (absolute) refused (J8, I13)" \
+        "$(i15_file_pat ai)" ai/t_wa wtl ai/t_wa "HDL_FILES=$AF $GW/src/hdl/private/v_src/common/c_sub.sv"
+    wt_refused "worktree lint ai: a file named by the main checkout's private path refused (J8, I13)" \
+        "$WT_AI_ANY" ai/t_wa wtl ai/t_wa "HDL_FILES=$AF $GM/src/hdl/private/v_src/common/c_sub.sv"
+    wt_refused "worktree lint ai: an include directory named by the worktree's private path refused (J8, I15)" \
+        "$(i15_inc_pat ai)" ai/t_wa wtl ai/t_wa "LINT_INCDIRS=$GW/src/hdl/private/v_src/common/include"
+    wt_refused "worktree lint ai: an include directory named by the main checkout's private path refused (J8, I15)" \
+        "$WT_AI_ANY" ai/t_wa wtl ai/t_wa "LINT_INCDIRS=$GM/src/hdl/private/v_src/common/include"
+    wt_refused "worktree lint ai: the worktree's private root itself as an include directory refused (J8, J9, CR-2202)" \
+        "$(i15_inc_pat ai)" ai/t_wa wtl ai/t_wa "LINT_INCDIRS=$GW/src/hdl/private"
+    wt_refused "worktree lint ai: the worktree's private root with a trailing slash refused (J8, J9, CR-2202)" \
+        "$(i15_inc_pat ai)" ai/t_wa wtl ai/t_wa "LINT_INCDIRS=$GW/src/hdl/private/"
+    wt_refused "worktree lint ai: the main checkout's private root as an include directory refused (J8, J9, CR-2202)" \
+        "$WT_AI_ANY" ai/t_wa wtl ai/t_wa "LINT_INCDIRS=$GM/src/hdl/private"
+    wt_refused "worktree lint ai: HDL_KIND=private in the ai place brings no private include (J8, I15)" \
+        "$(i15_inc_pat private)" ai/t_wa wtl ai/t_wa HDL_KIND=private
+    if [[ "$(id -u)" == 0 ]]; then
+        not_tested "worktree lint ai: the main checkout's src/hdl/private/ cannot be entered (running as root)"
+    else
+        chmod 000 "$GM/src/hdl/private"
+        wt_refused "worktree lint ai: the main checkout's src/hdl/private/ cannot be entered: refused before Verilator runs (J8, J9)" \
+            "$WT_MAIN_RES_PAT" ai/t_wa wtl ai/t_wa
+        chmod 755 "$GM/src/hdl/private"
+    fi
+
+    # P1, J1: when private_root.sh cannot tell the main checkout, lint
+    # stops before Verilator runs (git redirected through the
+    # environment), for every kind; GIT_CEILING_DIRECTORIES at the
+    # worktree root would otherwise hide its repository.
+    for kv in "GIT_CEILING_DIRECTORIES=$GW_P" "GIT_DIR=$GM_P/.git" "GIT_WORK_TREE=$GW_P"; do
+        for p in private/t_wl import/t_wi ai/t_wa; do
+            wt_refused "worktree lint: ${kv%%=*} set stops lint of $p (P1, J1)" "$(wt_root_pat "${kv%%=*}")" "$p" \
+                env "$kv" make -C "$GW/$(wt_pd "$p")" --no-print-directory lint
+        done
+    done
+    expect_eq "  nothing below the worktree's own src/hdl/private/ (P1, J1)" "" "$(wt_no_private)"
+
+    # L4, J6: the fail-closed checks of the summary hold in the worktree
+    # and cover the main checkout's path.
+    fake_vl vl_wtm1 0 "%Warning-ABSM: $GM_P/common/x.sv:4:1: file of the main checkout"
+    fake_vl vl_wtm2 0 "%Warning-ABSM: src/hdl/t_top.sv:1:1: main checkout root $GM_P"
+    fake_vl vl_wtm3 0 "%Warning-ABSM: src/hdl/t_top.sv:1:1: main checkout ai $GM_P/src/hdl/ai/v_src/x.sv"
+    fake_vl vl_wtm4 0 "%Warning-ABSM: src/hdl/t_top.sv:1:1: main checkout parent $GM_P/../wt_main/common/x.sv"
+    fake_vl vl_wtu 0 "%Warning-USR: src/hdl/t_top.sv:1:1: owner $(id -un)"
+    fake_vl vl_wtp 0 "%Warning-ABSP: $GM_P/src/hdl/private/v_src/peripheral/t_wl/w.sv:5:1: private file of the main checkout"
+    WS_SUM="$GW/ip_projects/private/peripheral/t_wl/reports/lint/SUMMARY.md"
+    for vc in "vl_wtm1:a file of the main checkout" "vl_wtm2:the main checkout root in a message" \
+        "vl_wtm3:a path of the main checkout's src/hdl/ai/ in a message" \
+        "vl_wtm4:a climbing path of the main checkout in a message" "vl_wtu:the user name"; do
+        v="${vc%%:*}"; why="${vc#*:}"
+        wt_env 1 "$TMP/bin/$v"
+        SB="$(cksum < "$WS_SUM")"
+        expect_fail "worktree lint: $why: SUMMARY.md not written (L4, J6)" \
+            'SUMMARY\.md not written: it would contain' wtl private/t_wl
+        expect_eq "  SUMMARY.md unchanged (L4, J6)" "$SB" "$(cksum < "$WS_SUM")"
+    done
+    wt_env 1 "$TMP/bin/vl_wtp"
+    SB="$(cksum < "$WS_SUM")"
+    expect_ok "worktree lint: a warning naming a private file of the main checkout by its absolute path PASS (L4, J6)" \
+        wtl private/t_wl
+    expect_grep "  SUMMARY.md rewritten with the PASS (L4, J6)" '^- Result   : PASS$' "$WS_SUM"
+    expect_eq "  SUMMARY.md is a new one (L4, J6)" "changed" "$([[ "$(cksum < "$WS_SUM")" != "$SB" ]] && echo changed || echo same)"
+    expect_grep "  the summary names the file as the main checkout run does (L4, J6)" \
+        '\.\./\.\./\.\./\.\./src/hdl/private/v_src/peripheral/t_wl/w\.sv' "$WS_SUM"
+    expect_eq "  the summary holds no path of the main checkout or the temporary directory (L4, J6)" "" \
+        "$(grep -F -e "$GM_P" -e "$TMP_P" "$WS_SUM")"
+    wt_env 1 "$TMP/bin/vl_wt"
+
+    # Real Verilator: the same results in the worktree as in the main
+    # checkout, with warnings inside private files and headers.
+    if [[ "$HAVE_VL" == 1 ]]; then
+        wt_env 1 "$VL_BIN"
+        S_W="../../../../src/hdl/private/v_src/peripheral/t_wl"
+        for c in "t_top:$S_W/t_top.sv ../../../../src/hdl/private/v_src/common/c_sub.sv" "t_warn:$S_W/t_warn.sv $S_W/w_sub.sv" \
+            "t_hdr:$S_W/t_hdr.sv"; do
+            t="${c%%:*}"; f="${c#*:}"
+            wtl private/t_wl HDL_TOP="$t" "HDL_FILES=$f" >"$TMP/wt_vl_out.txt" 2>&1
+            gml private/t_wl HDL_TOP="$t" "HDL_FILES=$f" >"$OUT" 2>&1
+            expect_eq "worktree lint (Verilator): $t gives the summary of the main checkout (L1, L4, J4, J6)" \
+                "$(wt_summary "$GM" private/t_wl)" "$(wt_summary "$GW" private/t_wl)"
+            expect_eq "  no main checkout or temporary path in it (L4, J6)" "" \
+                "$(grep -F -e "$GM_P" -e "$TMP_P" "$WS_SUM")"
+        done
+        expect_grep "  the t_hdr warnings name the private headers as in the main checkout (J6)" \
+            '\.\./\.\./\.\./\.\./src/hdl/private/v_src/common/include/t_cwarn\.svh' "$WS_SUM"
+        expect_ok "worktree lint (Verilator): t_top PASS (L1, J4)" wtl private/t_wl
+        expect_ok "worktree lint (Verilator): import t_wi finds the private shared header and module PASS (L1, J4)" \
+            wtl import/t_wi
+        gml import/t_wi >"$OUT" 2>&1
+        expect_eq "  the summary equals the main checkout's (J6)" \
+            "$(wt_summary "$GM" import/t_wi)" "$(wt_summary "$GW" import/t_wi)"
+        expect_ok "worktree lint (Verilator): ai t_wa PASS (I12, J8)" wtl ai/t_wa
+        expect_eq "  nothing below the worktree's own src/hdl/private/ (L1, J4)" "" "$(wt_no_private)"
+    else
+        not_tested "worktree lint with Verilator: t_top, t_warn, t_hdr, t_wi, t_wa"
+    fi
+    expect_eq "worktree lint: no symbolic link left in the worktree (L1)" "" "$(wt_links)"
+fi
 write_env "$HAVE_VL"
 
 # ============================================================

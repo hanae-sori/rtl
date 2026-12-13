@@ -87,6 +87,25 @@ make test-generator                           # Generator regression test
   were; a source directory that got other content meanwhile
   stays and is named in a warning. `make ip` refuses
   `LOCAL`: an IP stays local by its kind.
+- In a linked worktree of the repository (`git worktree add`),
+  `make ip` with `KIND=private` (also `NAME=common`) creates
+  the HDL directories
+  `src/hdl/private/v_src/<category>/<ip_name>/include/` and
+  `src/hdl/private/vhd_src/<category>/<ip_name>/` in the main
+  checkout, the working tree that holds the private code (see
+  Source Tree, Private code in a linked worktree), and names
+  them with their absolute paths; the IP project and the
+  drivers are created in the worktree, and nothing below the
+  worktree's own `src/hdl/private/`. An existing source
+  directory there is left untouched, as in the main checkout
+  (the sources may have been put there first). When the main
+  checkout cannot be told, or when a directory of the path
+  below its root to an HDL directory that is to be created
+  (`src`, `src/hdl`, `src/hdl/private`, the language
+  directory, the category) is a symbolic link, nothing is
+  created. The IP name is checked for uniqueness against the
+  IP projects of the worktree only, not against the source
+  directories of the main checkout.
 - The default IP part is `xc7z020clg484-1`. Boards are
   defined in `boards/<vendor>/<board>/config.tcl`; the
   boards, their board files and constraint files, and what
@@ -137,6 +156,7 @@ ip_projects/<kind>/<category>/common/                # shared project of a categ
 ```bash
 make check-hdl-tree   # List HDL files outside the tree (workspace root)
 make test-hdl-tree    # Tree check regression test
+make test-private-root   # private_root.sh regression test
 ```
 
 - Raw sources live only in the workspace `src/` directory.
@@ -240,6 +260,55 @@ make test-hdl-tree    # Tree check regression test
   release holds plain sources.
   `make git-commit` is the second barrier (see Git Workflow,
   Rules enforced).
+- Private code in a linked worktree: `src/hdl/private/` is
+  not in the repository, so it exists in one working tree
+  only, the main checkout (the main working tree of the
+  repository). `common/scripts/private_root.sh` is the only
+  place that tells which workspace root holds it: the root
+  itself in the main checkout and in a workspace outside git,
+  the main checkout in a linked worktree (`git worktree add`),
+  found through the common git directory. It refuses, and
+  every caller stops, when git is redirected through the
+  environment (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`,
+  `GIT_CEILING_DIRECTORIES`, `GIT_DISCOVERY_ACROSS_FILESYSTEM`,
+  `GIT_INDEX_FILE`, `GIT_NAMESPACE`, `GIT_OBJECT_DIRECTORY`,
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`, also when empty; the root
+  `Makefile` does not pass them to its recipes, a project
+  `Makefile` does), in a bare repository, for a workspace root
+  that is not the top of its working tree, for a main checkout
+  whose `.git` is not its own git directory (a directory, not a
+  symbolic link: a separate git directory, a `.git` file, or a
+  submodule is refused), for a linked worktree whose `.git` is
+  not a regular file or whose git directory does not name it
+  back (its `gitdir` file; a worktree moved by hand needs
+  `git worktree repair`), for a main working tree that cannot
+  be told or that lacks the workspace layout, and for a `.git`
+  entry that git cannot read. A copy of the workspace below
+  the top of another repository's working tree is refused, so
+  `make ip` with `KIND=private`, `make lint`, and `make sim`
+  stop there; the regression tests build their workspaces
+  below `TMPDIR` (default `/tmp`), which must therefore lie
+  outside every git working tree. In a linked worktree `make ip` (`KIND=private`)
+  creates the HDL directories in the main checkout (Project
+  Generator), and `make lint` and `make sim` read every design
+  file and include directory below the worktree's
+  `src/hdl/private/` from the same relative path below that of
+  the main checkout, in place: no copy and no link. Every other
+  path must lie inside the worktree, as before; a path that
+  names the main checkout directly is outside the workspace.
+  They refuse to run when the worktree's own
+  `src/hdl/private/` holds a file or a symbolic link (empty
+  directories are allowed). `make encryption` and
+  `make package` are not changed: a `private` IP is encrypted
+  in the main checkout (HDL Encryption), and packaging refuses
+  the kind `private`. Limits: a worktree has no local assistant
+  configuration of its own (it is not tracked), so the read
+  restrictions that the main checkout has for the private code
+  do not reach the full logs (`reports/lint/lint.log`,
+  `reports/sim/<way>.log`) and the build directories
+  (`obj_dir/`) of a worktree, which hold text of that code:
+  only the rules keep them from being read. No check
+  recognizes hand-written code by its content.
 - Upload by kind (root `.gitignore`, section IP Projects,
   Drivers, and Released IP; `make git-commit`, rules 7 to 9):
 
@@ -493,11 +562,25 @@ make test-lint                # Lint regression test (workspace root)
   `HDL_KIND` is `ai` or that lies below `ip_projects/ai/`, it
   refuses an `HDL_FILES` entry and an include directory in
   `src/hdl/private/` (physical paths, also through a symbolic
-  link to that directory). The comparison keeps the letter
+  link to that directory; in a linked worktree that of the
+  worktree and that of the main checkout). The comparison keeps the letter
   case: on a file system that ignores letter case, a path
   spelled in another case may not be detected (NOT TESTED).
-  Other places that are not uploaded are not refused
+  A symbolic link inside an accepted directory (an include
+  directory, the project's `src/tb`, or the project directory)
+  that points into `src/hdl/private/` is not detected:
+  Verilator follows it when it searches for a header or a
+  module, and `make git-commit` would commit such a link in a
+  tracked place, with its target path as its content. Other places that are not uploaded are not refused
   (`common/rules/DESIGN_RULES.md`, Shared RTL Sources).
+  In a linked worktree (Source Tree, Private code in a linked
+  worktree) a candidate below `src/hdl/private/` is used where
+  it exists in the main checkout, and `run_lint.sh` reads it
+  and every `HDL_FILES` entry below the worktree's
+  `src/hdl/private/` there, in place; `SUMMARY.md` names them
+  as the same run in the main checkout does (for example
+  `../../../../src/hdl/private/...`), so the two summaries are
+  the same and neither holds the path of the main checkout.
   The shared headers of a category in another kind (for
   example `src/hdl/ai/v_src/<category>/common/include` for a
   `private` IP) are not on the include path. `make lint` stops
@@ -520,7 +603,9 @@ make test-lint                # Lint regression test (workspace root)
   IP projects, because its warning lines name files and
   identifiers of the design code). Paths of
   the project, the workspace, and the home directory are
-  masked (`.`, `<RTL_ROOT>`, `~`) where the path continues
+  masked (`.`, `<RTL_ROOT>`, `~`), and in a linked worktree
+  the private tree of the main checkout is named as in the
+  main checkout, where the path continues
   with `/` or the text ends. If `SUMMARY.md`
   would still contain an absolute path (a `/` followed by a
   path character, also after `-I`, `-y`, `-F`, `-f`, `-v`;
@@ -625,7 +710,12 @@ and the testbench that the project Makefile names:
   workspace; none is a symbolic link (also not `sim.svh`).
   `run_sim.sh` refuses design files and include directories
   in `src/hdl/private/` for an `ai` project as `run_lint.sh`
-  does (see IP Lint).
+  does (see IP Lint), and in a linked worktree it reads the
+  design files and include directories below the worktree's
+  `src/hdl/private/` from the main checkout as `make lint`
+  does (testbench files stay in the places above); the
+  summary is the same as that of the same run in the main
+  checkout.
   Include directories:
   those of `make lint` (for `HDL_KIND` `ai` without
   `src/hdl/private/v_src/common/include`), then
@@ -668,9 +758,10 @@ and the testbench that the project Makefile names:
 - Verified with Verilator 5.053 and the Vivado simulator
   2023.1 on a small test IP. NOT TESTED: other tool versions,
   macOS, VHDL (NOT IMPLEMENTED: `HDL_FILES` and `SIM_FILES`
-  take `.sv` and `.v`), waveform output (NOT IMPLEMENTED), an
-  IP of the kind `private` in a working tree other than the
-  one that holds its sources.
+  take `.sv` and `.v`), waveform output (NOT IMPLEMENTED). An
+  IP of the kind `private` simulates in the main checkout and
+  in its linked worktrees (Source Tree); in another clone its
+  sources do not exist.
 - `make test-sim` checks the selection, the refusals, and the
   result rule with stand-ins for the tools, and runs the
   three ways with the tools that the machine has (otherwise
@@ -888,8 +979,10 @@ make test-encryption              # Encryption regression test
   the number of files and, for a file that the tool refused,
   its name and the message of the tool.
 - Limits: `src/hdl/private/` exists in one working tree
-  only, so a `private` IP is encrypted there, into the
-  project of that working tree; a design file includes the
+  only, the main checkout (linked worktrees read it there for
+  `make lint` and `make sim` only, Source Tree), so a
+  `private` IP is encrypted there, into the project of that
+  working tree; a design file includes the
   shared header `rtl_defs.svh`, which this target does not
   encrypt, so the `enc/` of such an IP is not complete on
   its own (open, with the packaging of `private` IPs); a

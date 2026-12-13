@@ -81,6 +81,8 @@
 │   │   ├── load_env.sh
 │   │   ├── local_projects.txt
 │   │   ├── print_tree.sh
+│   │   ├── private_paths.sh
+│   │   ├── private_root.sh
 │   │   ├── project_info.sh
 │   │   ├── rtl_header.sh
 │   │   ├── run_encrypt.sh
@@ -96,6 +98,7 @@
 │   │   ├── test_git_workflow.sh
 │   │   ├── test_lint.sh
 │   │   ├── test_package.sh
+│   │   ├── test_private_root.sh
 │   │   ├── test_project_flow.sh
 │   │   ├── test_rtl_header.sh
 │   │   ├── test_sim.sh
@@ -171,5 +174,5 @@
     └── tb
         └── common
 
-82 directories, 86 files
+82 directories, 89 files
 ~~~

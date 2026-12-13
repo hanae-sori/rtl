@@ -69,6 +69,11 @@ include $(dir $(lastword $(MAKEFILE_LIST)))common.mk
 # With HDL_KIND ai, or in a project below ip_projects/ai/, lint and
 # sim refuse a file of HDL_FILES (or HDL_FILES_<module>) and an
 # include directory in src/hdl/private/ (run_lint.sh, run_sim.sh).
+# In a linked worktree (git worktree add) src/hdl/private/ is the one
+# of the main checkout: a candidate below $(RTL_SRC_DIR)/hdl/private/
+# is kept when it exists there (PRIVATE_ROOT, incdir_ok), and the
+# scripts read every file and include directory below the worktree's
+# src/hdl/private/ there, in place (common/scripts/private_paths.sh).
 
 # args_check: stops a recipe when one of the variables named in $(1)
 # comes from the make command line (it would replace the value set
@@ -87,8 +92,20 @@ LINT_INCDIR_CANDIDATES = \
     $(if $(filter ai,$(strip $(HDL_KIND))),,$(RTL_SRC_DIR)/hdl/private/v_src/common/include) \
     $(RTL_SRC_DIR)/hdl/$(strip $(HDL_KIND))/v_src/$(strip $(HDL_CATEGORY))/common/include \
     $(if $(IP_SHARED),,$(RTL_SRC_DIR)/hdl/$(strip $(HDL_KIND))/v_src/$(strip $(HDL_CATEGORY))/$(strip $(PROJECT_NAME))/include)
-LINT_INCDIRS   = $(foreach d,$(LINT_INCDIR_CANDIDATES), \
-                    $(patsubst %/.,%,$(wildcard $(d)/.)))
+LINT_INCDIRS   = $(foreach d,$(LINT_INCDIR_CANDIDATES),$(call incdir_ok,$(d)))
+
+# PRIVATE_ROOT: the workspace root that holds src/hdl/private/, the
+# output of common/scripts/private_root.sh, the only place that tells
+# it (the main checkout in a linked worktree, else this workspace),
+# run only when make lint or make sim runs; the word ERROR when it
+# refuses (its [ERROR] line goes to stderr), which stops the recipe.
+# incdir_ok: the candidate $(1) when it exists, else nothing; a
+# candidate below $(RTL_SRC_DIR)/hdl/private/ exists when the same
+# relative path exists below src/hdl/private/ of PRIVATE_ROOT. The
+# candidate is passed as it is: run_lint.sh and run_sim.sh read the
+# private tree of the main checkout in place (private_paths.sh).
+override PRIVATE_ROOT = $(shell "$(SCRIPT_DIR)/private_root.sh" || echo ERROR)
+override incdir_ok    = $(if $(filter $(RTL_SRC_DIR)/hdl/private/%,$(1)),$(if $(wildcard $(PRIVATE_ROOT)/src/hdl/private/$(patsubst $(RTL_SRC_DIR)/hdl/private/%,%,$(1))/.),$(1)),$(patsubst %/.,%,$(wildcard $(1)/.)))
 LINT_DEFINES   ?=
 
 # Allowed values of HDL_KIND and HDL_CATEGORY. The kinds are also
@@ -121,6 +138,7 @@ lint:
 	@$(if $(filter ERROR,$(HDL_CATEGORIES)),$(error The category list is refused (see the [ERROR] line above): common/scripts/hdl_categories.txt))
 	@$(if $(call lint_value_ok,HDL_CATEGORY,$(filter-out ERROR,$(HDL_CATEGORIES))),,$(error HDL_CATEGORY must be set in the project Makefile to one of: $(filter-out ERROR,$(HDL_CATEGORIES)) (common/scripts/hdl_categories.txt), as make ip writes it (value: '$(HDL_CATEGORY)', from: $(origin HDL_CATEGORY))))
 	@$(call shared_top_check,make lint HDL_TOP=<module>)
+	@$(if $(filter ERROR,$(PRIVATE_ROOT)),$(error The working tree that holds src/hdl/private/ cannot be told (see the [ERROR] line above): common/scripts/private_root.sh))
 	@"$(SCRIPT_DIR)/run_lint.sh"
 
 # ============================================================
@@ -161,8 +179,7 @@ SIM_DEFINES    ?=
 SIM_INCDIR_CANDIDATES = $(LINT_INCDIR_CANDIDATES) \
     $(RTL_SRC_DIR)/tb/common/include \
     $(PROJECT_DIR)/src/tb$(if $(IP_SHARED),/$(HDL_TOP))
-SIM_INCDIRS    = $(foreach d,$(SIM_INCDIR_CANDIDATES), \
-                    $(patsubst %/.,%,$(wildcard $(d)/.)))
+SIM_INCDIRS    = $(foreach d,$(SIM_INCDIR_CANDIDATES),$(call incdir_ok,$(d)))
 
 .PHONY: sim
 
@@ -185,6 +202,7 @@ sim:
 	@$(if $(filter ERROR,$(HDL_CATEGORIES)),$(error The category list is refused (see the [ERROR] line above): common/scripts/hdl_categories.txt))
 	@$(if $(call lint_value_ok,HDL_CATEGORY,$(filter-out ERROR,$(HDL_CATEGORIES))),,$(error HDL_CATEGORY must be set in the project Makefile to one of: $(filter-out ERROR,$(HDL_CATEGORIES)) (common/scripts/hdl_categories.txt), as make ip writes it (value: '$(HDL_CATEGORY)', from: $(origin HDL_CATEGORY))))
 	@$(call shared_top_check,make sim HDL_TOP=<module> [SIMULATOR=verilator|xsim] [TB=sv|cpp])
+	@$(if $(filter ERROR,$(PRIVATE_ROOT)),$(error The working tree that holds src/hdl/private/ cannot be told (see the [ERROR] line above): common/scripts/private_root.sh))
 	@"$(SCRIPT_DIR)/run_sim.sh"
 
 # ============================================================

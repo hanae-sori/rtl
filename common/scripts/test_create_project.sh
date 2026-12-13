@@ -29,6 +29,13 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+# make ip refuses a workspace inside another git working tree
+# (private_root.sh): stop before any row.
+if (unset GIT_DIR GIT_WORK_TREE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM
+    git -C "$TMP" rev-parse --git-dir) >/dev/null 2>&1; then
+    echo "[ERROR] The temporary directory lies inside a git working tree or repository: set TMPDIR outside any."
+    exit 1
+fi
 
 unset NAME BOARD PART VERSION VIVADO_VERSION CATEGORY KIND LOCAL MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
@@ -2853,6 +2860,451 @@ expect_grep "  the overlay Makefile is used: it explains HDL_FILES_<module> (D-1
     "$SHP/ai/mem/common/Makefile"
 expect_eq "  no package/ (D-1, CR-2104)" "" "$(ls -d "$SHP/ai/mem/common/package" 2>/dev/null)"
 rm -rf "$SHP/ai/mem" "$WSS/src/hdl/ai/v_src/mem/common" "$WSS/src/hdl/ai/vhd_src/mem/common"
+
+# ============================================================
+# Linked Worktree: Private HDL in the Main Checkout (part P: P2, P3, J2, J3)
+# ============================================================
+# A scratch main checkout (git init, one commit of a workspace copy)
+# and a linked worktree of it (git worktree add), both below the
+# temporary directory; their private trees hold fake files only.
+# make ip KIND=private in the worktree creates the HDL directories
+# below the main checkout's src/hdl/private/ and the project and the
+# drivers in the worktree, nothing below the worktree's own
+# src/hdl/private/. An existing entry of that name below the main
+# checkout's private tree (directory, file or link) is reported and
+# left untouched, as in the main checkout; the other language
+# directory and the project are created (J3 as corrected). A failing
+# run removes only what it made (rollback). KIND=ai and KIND=import
+# behave as in the main checkout, and the main checkout keeps
+# today's behaviour.
+
+unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_NAMESPACE GIT_CEILING_DIRECTORIES \
+      GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+GM="$TMP/wt_main"
+GW="$TMP/wt_work"
+m5_ws "$GM" yes
+expect_ok "fixture: scratch main checkout with one commit (J3)" \
+    eval 'tg -C "$GM" init -q && tg -C "$GM" add -A && tg -C "$GM" commit -qm "chore: scratch workspace"'
+expect_ok "fixture: linked worktree of the scratch main checkout (J3)" \
+    tg -C "$GM" worktree add -q -b develop/develop_20260101 "$GW"
+mkdir -p "$GW/local"
+write_env "$GW"
+GM_P="$(cd "$GM" && pwd -P)"
+GW_P="$(cd "$GW" && pwd -P)"
+expect_eq "fixture: the worktree's common git directory is the main checkout's (J3)" "$GM_P/.git" \
+    "$(cd "$GW" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+# Guard: every run below must resolve to the scratch main checkout
+# inside this test's temporary directory; stop before any make run
+# otherwise.
+TMP_PHYS="$(cd "$TMP" && pwd -P)"
+case "$GM_P|$GW_P" in
+    "$TMP_PHYS"/*"|$TMP_PHYS"/*) ;;
+    *) echo "[FAIL] fixture guard: the scratch checkouts are not below the temporary directory; stopped"; exit 1 ;;
+esac
+if [[ "$(cd "$GW" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" != "$GM_P/.git" ||
+    "$(cd "$GM" && cd "$(git rev-parse --show-toplevel)" && pwd -P)" != "$GM_P" ]]; then
+    echo "[FAIL] fixture guard: the worktree does not belong to the scratch main checkout; stopped"
+    exit 1
+fi
+expect_eq "fixture: neither checkout has src/hdl/private/ yet (R1)" "" \
+    "$(ls -d "$GM/src/hdl/private" "$GW/src/hdl/private" 2>/dev/null)"
+
+# wt_files <dir>: every path (directories and links too) below
+# <dir>, its .git excluded.
+wt_files() { (cd "$1" && find . -path ./.git -prune -o -print | LC_ALL=C sort); }
+# wt_sum <dir>: wt_files and the checksum of every file.
+wt_sum() { wt_files "$1"; (cd "$1" && find . -path ./.git -prune -o -type f -exec cksum {} + | LC_ALL=C sort); }
+# wt_added <earlier wt_files> <dir>: paths added below <dir> since.
+wt_added() {
+    printf '%s\n' "$1" > "$TMP/wt_before.txt"
+    wt_files "$2" > "$TMP/wt_now.txt"
+    LC_ALL=C comm -13 "$TMP/wt_before.txt" "$TMP/wt_now.txt"
+}
+# wt_no_private: nothing below the worktree's own src/hdl/private/.
+wt_no_private() { (cd "$GW" && find src/hdl/private -mindepth 1 2>/dev/null); }
+# wt_links: symbolic links in the worktree (its .git excluded).
+wt_links() { (cd "$GW" && find . -path ./.git -prune -o -type l -print); }
+# names_main_place <output file> <path below the workspace>: a line of
+# the output names the HDL place with the main checkout's root.
+names_main_place() {
+    if grep -F -- "$2" "$1" | grep -qF -e "$GM_P" -e "$GM"; then echo yes; else echo no; fi
+}
+
+# P3, J3: KIND=private in the worktree.
+GMF="$(wt_files "$GM")"
+GWF="$(wt_files "$GW")"
+expect_ok "worktree: make ip NAME=t_wp CATEGORY=peripheral KIND=private (P3, J3)" \
+    mk_in "$GW" ip NAME=t_wp CATEGORY=peripheral KIND=private
+cp "$OUT" "$TMP/wt_out_private.txt"
+expect_eq "  the HDL directories (with their .gitkeep) are created below the main checkout's src/hdl/private/, nothing else in the main checkout (P3, J3)" \
+    "$(lines ./src/hdl/private ./src/hdl/private/v_src ./src/hdl/private/v_src/peripheral \
+        ./src/hdl/private/v_src/peripheral/t_wp ./src/hdl/private/v_src/peripheral/t_wp/include \
+        ./src/hdl/private/v_src/peripheral/t_wp/include/.gitkeep ./src/hdl/private/vhd_src \
+        ./src/hdl/private/vhd_src/peripheral ./src/hdl/private/vhd_src/peripheral/t_wp \
+        ./src/hdl/private/vhd_src/peripheral/t_wp/.gitkeep)" "$(wt_added "$GMF" "$GM")"
+expect_eq "  they are directories, not links (P3, J3)" "yes yes" \
+    "$(is_dir "$GM/src/hdl/private/v_src/peripheral/t_wp/include") $(is_dir "$GM/src/hdl/private/vhd_src/peripheral/t_wp")"
+expect_eq "  nothing below the worktree's own src/hdl/private/ (J3)" "" "$(wt_no_private)"
+expect_eq "  no src/hdl/private/ in the worktree at all (J3)" "" "$(ls -d "$GW/src/hdl/private" 2>/dev/null)"
+expect_eq "  the project and the drivers are created in the worktree, nothing else (P3, J3)" "" \
+    "$(wt_added "$GWF" "$GW" | grep -vE '^\./(ip_projects/private(/peripheral(/t_wp(/.*)?)?)?|src/fw/private(/peripheral(/t_wp(/.*)?)?)?)$')"
+expect_eq "  project file list matches the template (J3)" "$(expected_list ip_project "$GW")" \
+    "$(file_list "$GW/ip_projects/private/peripheral/t_wp")"
+expect_eq "  src/fw/private/peripheral/t_wp holds only common/.gitkeep and standalone/.gitkeep (J3)" \
+    "$FW_NEW" "$(fw_entries "$GW" private/peripheral/t_wp)"
+check_hdl_vars "worktree KIND=private" "$GW/ip_projects/private/peripheral/t_wp/Makefile" t_wp private peripheral
+check_notice "worktree KIND=private" "$TMP/wt_out_private.txt" private peripheral t_wp
+expect_eq "  the output names the HDL place in the main checkout (J3)" "yes yes" \
+    "$(names_main_place "$TMP/wt_out_private.txt" src/hdl/private/v_src/peripheral/t_wp) $(names_main_place "$TMP/wt_out_private.txt" src/hdl/private/vhd_src/peripheral/t_wp)"
+expect_eq "  no symbolic link in the worktree (J3)" "" "$(wt_links)"
+expect_eq "  no created file of the worktree holds the main checkout's path (J6)" "" \
+    "$(grep -rlF -e "$GM_P" -e "$GM" "$GW/ip_projects/private/peripheral/t_wp" "$GW/src/fw/private/peripheral/t_wp")"
+
+# The default kind is private: the same in the worktree.
+GMF="$(wt_files "$GM")"
+GWF="$(wt_files "$GW")"
+expect_ok "worktree: make ip NAME=t_wd CATEGORY=cpu (KIND default private) (P3, J3)" \
+    mk_in "$GW" ip NAME=t_wd CATEGORY=cpu
+expect_eq "  the HDL directories are created below the main checkout's private tree (P3, J3)" \
+    "$(lines ./src/hdl/private/v_src/cpu ./src/hdl/private/v_src/cpu/t_wd ./src/hdl/private/v_src/cpu/t_wd/include \
+        ./src/hdl/private/v_src/cpu/t_wd/include/.gitkeep ./src/hdl/private/vhd_src/cpu \
+        ./src/hdl/private/vhd_src/cpu/t_wd ./src/hdl/private/vhd_src/cpu/t_wd/.gitkeep)" "$(wt_added "$GMF" "$GM")"
+expect_eq "  nothing below the worktree's own src/hdl/private/ (J3)" "" "$(wt_no_private)"
+expect_file "  the project is in the worktree (P3, J3)" "$GW/ip_projects/private/cpu/t_wd/Makefile"
+
+# J3, part C: the shared project NAME=common of the kind private.
+GMF="$(wt_files "$GM")"
+GWF="$(wt_files "$GW")"
+expect_ok "worktree: make ip NAME=common CATEGORY=bus KIND=private (J3, C3)" \
+    mk_in "$GW" ip NAME=common CATEGORY=bus KIND=private
+cp "$OUT" "$TMP/wt_out_common.txt"
+expect_eq "  the shared HDL directories are created below the main checkout's private tree (J3, C1)" \
+    "$(lines ./src/hdl/private/v_src/bus ./src/hdl/private/v_src/bus/common ./src/hdl/private/v_src/bus/common/include \
+        ./src/hdl/private/v_src/bus/common/include/.gitkeep ./src/hdl/private/vhd_src/bus \
+        ./src/hdl/private/vhd_src/bus/common ./src/hdl/private/vhd_src/bus/common/.gitkeep)" "$(wt_added "$GMF" "$GM")"
+expect_eq "  only the shared project in the worktree, no src/fw/ (J3, C3)" "" \
+    "$(wt_added "$GWF" "$GW" | grep -vE '^\./ip_projects/private/bus(/common(/.*)?)?$')"
+expect_file "  ip_projects/private/bus/common/Makefile (J3, C3)" "$GW/ip_projects/private/bus/common/Makefile"
+expect_eq "  nothing below the worktree's own src/hdl/private/ (J3)" "" "$(wt_no_private)"
+expect_eq "  the output names the shared HDL place in the main checkout (J3)" yes \
+    "$(names_main_place "$TMP/wt_out_common.txt" src/hdl/private/v_src/bus/common)"
+
+# J3 (as corrected by the Lead, 2026-12-13): an entry of the name below
+# the main checkout's private tree behaves in the worktree as in the
+# main checkout today: make ip reports that it exists, leaves it
+# untouched (nothing in it created, changed or deleted), creates the
+# other language directory below the main checkout's private tree and
+# the project (and drivers) in the worktree. Entries: an empty
+# directory (v_src or vhd_src), a directory with a file, a regular
+# file, a link to a directory, a dangling link; also for NAME=common.
+mkdir -p "$GM/src/hdl/private/v_src/mem/t_wx1" "$GM/src/hdl/private/vhd_src/mem/t_wx2" \
+    "$GM/src/hdl/private/v_src/mem/t_wx3" "$GM/src/hdl/private/v_src/mem/common" "$TMP/wt_target"
+echo "fake fixture text" > "$GM/src/hdl/private/v_src/mem/t_wx3/x.sv"
+echo "fake fixture text" > "$GM/src/hdl/private/v_src/mem/t_wx4"
+ln -s "$TMP/wt_target" "$GM/src/hdl/private/vhd_src/mem/t_wx5"
+ln -s "$TMP/wt_none" "$GM/src/hdl/private/v_src/mem/t_wx6"
+# names_main_exist <output file> <path below the workspace>: an [INFO]
+# line reports the entry as existing and left untouched and names it
+# with the main checkout's root.
+names_main_exist() {
+    if grep -E '^\[INFO\] .*exists.*left untouched' "$1" | grep -F -- "$2" | grep -qF -e "$GM_P/" -e "$GM/"; then
+        echo yes
+    else
+        echo no
+    fi
+}
+# entry_state <path>: the type, link target and content of one entry.
+entry_state() {
+    if [[ -L "$1" ]]; then
+        echo "link $(readlink "$1")"
+    elif [[ -d "$1" ]]; then
+        echo dir
+        wt_sum "$1"
+    elif [[ -f "$1" ]]; then
+        echo "file $(cksum < "$1")"
+    else
+        echo none
+    fi
+}
+for cs in "t_wx1:v_src:an empty v_src directory" "t_wx2:vhd_src:an empty vhd_src directory" \
+    "t_wx3:v_src:a v_src directory with a file" "t_wx4:v_src:a regular file" \
+    "t_wx5:vhd_src:a link to a directory" "t_wx6:v_src:a dangling link" "common:v_src:an empty v_src/mem/common directory"; do
+    n="${cs%%:*}"; rest="${cs#*:}"; lang="${rest%%:*}"; why="${rest#*:}"
+    if [[ "$lang" == v_src ]]; then other=vhd_src; else other=v_src; fi
+    ex="$GM/src/hdl/private/$lang/mem/$n"
+    EXS="$(entry_state "$ex")"
+    GMS="$(wt_sum "$GM")"
+    GWF="$(wt_files "$GW")"
+    expect_ok "worktree: make ip NAME=$n CATEGORY=mem KIND=private with $why of the name below the main checkout's private tree (J3)" \
+        mk_in "$GW" ip NAME="$n" CATEGORY=mem KIND=private
+    cp "$OUT" "$TMP/wt_out_exist.txt"
+    expect_eq "  the existing entry is left untouched (J3)" "$EXS" "$(entry_state "$ex")"
+    expect_eq "  the output reports it as existing, left untouched, below the main checkout (J3)" yes \
+        "$(names_main_exist "$TMP/wt_out_exist.txt" "src/hdl/private/$lang/mem/$n")"
+    expect_eq "  nothing else changed in the main checkout, only src/hdl/private/$other/mem/$n added (J3)" \
+        "$(printf '%s\n' "$GMS" | grep -vE "/src/hdl/private/$other/mem/$n(/|\$)")" \
+        "$(wt_sum "$GM" | grep -vE "/src/hdl/private/$other/mem/$n(/|\$)")"
+    expect_eq "  src/hdl/private/$other/mem/$n is a directory of the main checkout (J3)" yes \
+        "$(is_dir "$GM/src/hdl/private/$other/mem/$n")"
+    if [[ "$n" == common ]]; then
+        expect_eq "  only the shared project in the worktree (J3, C3)" "" \
+            "$(wt_added "$GWF" "$GW" | grep -vE '^\./ip_projects/private(/mem(/common(/.*)?)?)?$')"
+    else
+        expect_eq "  only the project and the drivers in the worktree (J3)" "" \
+            "$(wt_added "$GWF" "$GW" | grep -vE "^\./(ip_projects/private(/mem(/$n(/.*)?)?)?|src/fw/private(/mem(/$n(/.*)?)?)?)\$")"
+        expect_file "  the project is in the worktree (J3)" "$GW/ip_projects/private/mem/$n/Makefile"
+    fi
+    expect_eq "  nothing below the worktree's own src/hdl/private/ (J3)" "" "$(wt_no_private)"
+done
+expect_eq "  the link targets are untouched (J3)" "no|" \
+    "$([[ -e "$TMP/wt_none" || -L "$TMP/wt_none" ]] && echo yes || echo no)|$(ls -A "$TMP/wt_target")"
+
+# CR-3002: a run in the worktree that fails after it made HDL
+# directories below the main checkout's private tree removes there
+# only what it made. A mkdir shim lets the first directory of
+# src/fw/private/cpu/<ip> fail; with "drop" it first drops a fake file
+# into the HDL directory made last (as a concurrent run would).
+# wt_rollback_shim <ip> <drop|nodrop>
+wt_rollback_shim() {
+    local n="$1" drop="$2"
+    rm -f "$TMP/wrb_state_$n" "$TMP/wrb_drop_$n"
+    mkdir -p "$TMP/shim_wrb_$n"
+    cat >"$TMP/shim_wrb_$n/mkdir" <<EOF
+#!/bin/sh
+for a in "\$@"; do last="\$a"; done
+case "\$last" in
+    *src/hdl/private/v_src/cpu/$n|*src/hdl/private/v_src/cpu/$n/*|*src/hdl/private/vhd_src/cpu/$n|*src/hdl/private/vhd_src/cpu/$n/*)
+        "$REAL_MKDIR" "\$@" || exit \$?
+        echo "\$last" >>"$TMP/wrb_state_$n"
+        exit 0 ;;
+    *src/fw/private/cpu/$n|*src/fw/private/cpu/$n/*)
+        if [ "$drop" = drop ]; then
+            d="\$(sed -n '\$p' "$TMP/wrb_state_$n" 2>/dev/null)"
+            [ -n "\$d" ] || exit 1
+            echo "dummy fixture text" >"\$d/late.txt" || exit 1
+            echo "\$d/late.txt" >"$TMP/wrb_drop_$n"
+        fi
+        echo "mkdir shim: failing on \$last" >&2
+        exit 1 ;;
+esac
+exec "$REAL_MKDIR" "\$@"
+EOF
+    chmod +x "$TMP/shim_wrb_$n/mkdir"
+}
+wt_rollback_shim t_wrb drop
+GMF="$(wt_files "$GM")"
+GMS="$(wt_sum "$GM")"
+GWS="$(wt_sum "$GW")"
+expect_fail "worktree: make ip KIND=private fails after it made HDL directories in the main checkout (CR-3002)" \
+    "Cannot create source directory" env PATH="$TMP/shim_wrb_t_wrb:$PATH" \
+    make -C "$GW" --no-print-directory ip NAME=t_wrb CATEGORY=cpu KIND=private
+cp "$OUT" "$TMP/wrb_out.txt"
+expect_ok "fixture: the run made HDL directories in the main checkout" test -s "$TMP/wrb_state_t_wrb"
+expect_ok "fixture: the shim dropped a file into a directory the run made there" test -s "$TMP/wrb_drop_t_wrb"
+WRB_DROP="$(cat "$TMP/wrb_drop_t_wrb" 2>/dev/null)"
+expect_ok "  the dropped file survives (CR-3002)" test -f "$WRB_DROP"
+WRB_REL="./${WRB_DROP#"$GM_P"/}"
+# The directories from the dropped file up to the first one that
+# existed before the run.
+WRB_KEEP=""
+d="$(dirname "$WRB_REL")"
+while [[ "$d" == ./src/* ]] && ! printf '%s\n' "$GMF" | grep -qxF -- "$d"; do
+    WRB_KEEP="$WRB_KEEP $d"
+    d="$(dirname "$d")"
+done
+# shellcheck disable=SC2086
+expect_eq "  the main checkout holds what it held before, plus the dropped file and its directories (CR-3002)" \
+    "$({ printf '%s\n' "$GMF"; printf '%s\n' $WRB_KEEP "$WRB_REL"; } | LC_ALL=C sort)" "$(wt_files "$GM")"
+WRB_AFTER="$(wt_sum "$GM" | grep -vF -e "$WRB_REL")"
+for d in $WRB_KEEP; do
+    WRB_AFTER="$(printf '%s\n' "$WRB_AFTER" | grep -vxF -- "$d")"
+done
+expect_eq "  no file that existed before changed in the main checkout (CR-3002)" "$GMS" "$WRB_AFTER"
+missing=""
+for d in $WRB_KEEP; do
+    grep -qxF "[WARNING] Source directory not removed (not empty): $GM_P/${d#./}/" "$TMP/wrb_out.txt" ||
+        missing="$missing $d"
+done
+expect_eq "  every directory left is named in a warning with the main checkout's path (CR-3002)" "" "$missing"
+expect_eq "  nothing below the worktree's own src/hdl/private/ (CR-3002)" "" "$(wt_no_private)"
+expect_eq "  the worktree is unchanged: no project and no drivers left (CR-3002)" "$GWS" "$(wt_sum "$GW")"
+
+# CR-3002: an existing v_src directory of the name stays unchanged
+# after the rollback; the vhd_src directory the run made is removed.
+mkdir -p "$GM/src/hdl/private/v_src/cpu/t_wrb2"
+echo "fake fixture text" >"$GM/src/hdl/private/v_src/cpu/t_wrb2/keep.sv"
+wt_rollback_shim t_wrb2 nodrop
+GMS="$(wt_sum "$GM")"
+GWS="$(wt_sum "$GW")"
+expect_fail "worktree: make ip KIND=private with an existing v_src directory of the name fails later (CR-3002)" \
+    "Cannot create source directory" env PATH="$TMP/shim_wrb_t_wrb2:$PATH" \
+    make -C "$GW" --no-print-directory ip NAME=t_wrb2 CATEGORY=cpu KIND=private
+expect_eq "fixture: the run made src/hdl/private/vhd_src/cpu/t_wrb2 in the main checkout" \
+    "$GM_P/src/hdl/private/vhd_src/cpu/t_wrb2" "$(sed -n 1p "$TMP/wrb_state_t_wrb2" 2>/dev/null)"
+expect_eq "  the main checkout is unchanged: the existing directory untouched, the run's directory removed (CR-3002)" \
+    "$GMS" "$(wt_sum "$GM")"
+expect_eq "  nothing below the worktree's own src/hdl/private/ (CR-3002)" "" "$(wt_no_private)"
+expect_eq "  the worktree is unchanged (CR-3002)" "$GWS" "$(wt_sum "$GW")"
+
+# CR-3003: in a linked worktree make ip KIND=private refuses, before
+# anything is created, when an existing path component from the main
+# checkout's root down to an HDL directory to be made is a symbolic
+# link: nothing may be written outside the main checkout. A second
+# scratch pair (main checkout and worktree) keeps the first one
+# clean. In the main checkout and outside git the link is followed as
+# today (J2).
+GM3="$TMP/wt3_main"
+GW3="$TMP/wt3_work"
+m5_ws "$GM3" yes
+expect_ok "fixture: second scratch main checkout with a linked worktree (CR-3003)" \
+    eval 'tg -C "$GM3" init -q && tg -C "$GM3" add -A && tg -C "$GM3" commit -qm "chore: scratch workspace" &&
+        tg -C "$GM3" worktree add -q -b develop/develop_20260102 "$GW3"'
+mkdir -p "$GW3/local"
+write_env "$GW3"
+GM3_P="$(cd "$GM3" && pwd -P)"
+expect_eq "fixture: the second worktree belongs to the second scratch main checkout (CR-3003)" "$GM3_P/.git" \
+    "$(cd "$GW3" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+case "$GM3_P" in
+    "$TMP_PHYS"/*) ;;
+    *) echo "[FAIL] fixture guard: the second scratch checkout is not below the temporary directory; stopped"; exit 1 ;;
+esac
+# link_case <n> <component below the main checkout root> <setup>: the
+# component becomes a link to an empty directory outside the main
+# checkout ($TMP/wt3_tgt_<n>); make ip NAME=t_wlk<n> in the worktree
+# must be refused with nothing created anywhere.
+link_case() {
+    local n="$1" comp="$2" why="$3" tgt="$TMP/wt3_tgt_$1" gms gws
+    mkdir -p "$tgt" "$(dirname "$GM3/$comp")"
+    ln -s "$tgt" "$GM3/$comp"
+    gms="$(wt_sum "$GM3")"
+    gws="$(wt_sum "$GW3")"
+    expect_fail "worktree: make ip KIND=private with $why refused (CR-3003)" "$(wt_link_pat "$comp")" \
+        mk_in "$GW3" ip NAME="t_wlk$n" CATEGORY=cpu KIND=private
+    expect_eq "  nothing created at the link target outside the main checkout (CR-3003)" "" "$(ls -A "$tgt")"
+    expect_eq "  nothing changed in the main checkout (CR-3003)" "$gms" "$(wt_sum "$GM3")"
+    expect_eq "  nothing changed in the worktree, no project (CR-3003)" "$gws" "$(wt_sum "$GW3")"
+    expect_eq "  nothing below the worktree's own src/hdl/private/ (CR-3003)" "" \
+        "$( (cd "$GW3" && find src/hdl/private -mindepth 1 2>/dev/null) )"
+    rm -f "$GM3/$comp"
+}
+# wt_link_pat <component>: the refusal names the linked component.
+wt_link_pat() {
+    echo "^\\[ERROR\\] $GM3_P/$1/ of the main checkout is a symbolic link: in a linked worktree make ip creates no HDL directory through a symbolic link; nothing was created\\.\$"
+}
+link_case 1 src/hdl/private "src/hdl/private/ of the main checkout a symbolic link"
+link_case 2 src/hdl/private/v_src "src/hdl/private/v_src of the main checkout a symbolic link"
+mkdir -p "$GM3/src/hdl/private/v_src"
+link_case 3 src/hdl/private/vhd_src/cpu \
+    "src/hdl/private/vhd_src/cpu of the main checkout a symbolic link (the second HDL directory)"
+mkdir -p "$TMP/wt3_hdl_parent"
+mv "$GM3/src/hdl" "$TMP/wt3_hdl_parent/hdl"
+GM3_HDL_SUM="$(wt_sum "$TMP/wt3_hdl_parent/hdl")"
+ln -s "$TMP/wt3_hdl_parent/hdl" "$GM3/src/hdl"
+GMS="$(wt_sum "$GM3")"
+GWS="$(wt_sum "$GW3")"
+expect_fail "worktree: make ip KIND=private with src/hdl of the main checkout a symbolic link refused (CR-3003)" \
+    "$(wt_link_pat src/hdl)" mk_in "$GW3" ip NAME=t_wlk4 CATEGORY=cpu KIND=private
+expect_eq "  nothing created at the link target outside the main checkout (CR-3003)" "$GM3_HDL_SUM" \
+    "$(wt_sum "$TMP/wt3_hdl_parent/hdl")"
+expect_eq "  nothing changed in the main checkout (CR-3003)" "$GMS" "$(wt_sum "$GM3")"
+expect_eq "  nothing changed in the worktree, no project (CR-3003)" "$GWS" "$(wt_sum "$GW3")"
+rm -f "$GM3/src/hdl"
+mv "$TMP/wt3_hdl_parent/hdl" "$GM3/src/hdl"
+# A link that is the leaf entry itself keeps the corrected J3: it is
+# reported and left untouched.
+mkdir -p "$TMP/wt3_tgt_leaf" "$GM3/src/hdl/private/v_src/cpu"
+ln -s "$TMP/wt3_tgt_leaf" "$GM3/src/hdl/private/v_src/cpu/t_wlk5"
+expect_ok "worktree: make ip KIND=private with the leaf entry a symbolic link: left untouched (J3, CR-3003)" \
+    mk_in "$GW3" ip NAME=t_wlk5 CATEGORY=cpu KIND=private
+expect_eq "  nothing created at the leaf link's target (J3, CR-3003)" "" "$(ls -A "$TMP/wt3_tgt_leaf")"
+expect_eq "  the vhd_src directory is made in the main checkout (J3)" yes \
+    "$(is_dir "$GM3/src/hdl/private/vhd_src/cpu/t_wlk5")"
+# J2: the main checkout and a workspace outside git follow the link as
+# today.
+mkdir -p "$TMP/wt3_tgt_main"
+rm -rf "$GM3/src/hdl/private/v_src"
+ln -s "$TMP/wt3_tgt_main" "$GM3/src/hdl/private/v_src"
+expect_ok "main checkout: make ip KIND=private with src/hdl/private/v_src a symbolic link as today (J2, CR-3003)" \
+    mk_in "$GM3" ip NAME=t_wlm CATEGORY=cpu KIND=private
+expect_eq "  the HDL directory is made through the link, as today (J2)" yes "$(is_dir "$TMP/wt3_tgt_main/cpu/t_wlm/include")"
+rm -f "$GM3/src/hdl/private/v_src"
+GC3="$TMP/wt3_copy"
+m5_ws "$GC3" yes
+mkdir -p "$TMP/wt3_tgt_copy" "$GC3/src/hdl/private"
+ln -s "$TMP/wt3_tgt_copy" "$GC3/src/hdl/private/v_src"
+expect_ok "workspace outside git: make ip KIND=private with src/hdl/private/v_src a symbolic link as today (J2, CR-3003)" \
+    mk_in "$GC3" ip NAME=t_wlc CATEGORY=cpu KIND=private
+expect_eq "  the HDL directory is made through the link, as today (J2)" yes "$(is_dir "$TMP/wt3_tgt_copy/cpu/t_wlc/include")"
+
+# J3: KIND=ai and KIND=import in the worktree as in the main checkout:
+# everything in the worktree, nothing in the main checkout.
+for k in ai import; do
+    GMS="$(wt_sum "$GM")"
+    GWF="$(wt_files "$GW")"
+    NP0="$(wt_no_private)"
+    expect_ok "worktree: make ip NAME=t_w$k CATEGORY=peripheral KIND=$k (J3)" \
+        mk_in "$GW" ip NAME="t_w$k" CATEGORY=peripheral KIND="$k"
+    cp "$OUT" "$TMP/wt_out_$k.txt"
+    expect_eq "  KIND=$k: nothing changed in the main checkout (J3)" "$GMS" "$(wt_sum "$GM")"
+    expect_eq "  KIND=$k: the HDL directories, the project and the drivers in the worktree (J3)" "" \
+        "$(wt_added "$GWF" "$GW" | grep -vE "^\./(ip_projects/$k(/peripheral(/t_w$k(/.*)?)?)?|src/fw/$k(/peripheral(/t_w$k(/.*)?)?)?|src/hdl/$k/(v_src|vhd_src)(/peripheral(/t_w$k(/.*)?)?)?)\$")"
+    expect_eq "  KIND=$k: src/hdl/$k/{v_src,vhd_src}/peripheral/t_w$k are directories in the worktree (J3)" "yes yes" \
+        "$(is_dir "$GW/src/hdl/$k/v_src/peripheral/t_w$k/include") $(is_dir "$GW/src/hdl/$k/vhd_src/peripheral/t_w$k")"
+    check_notice "worktree KIND=$k" "$TMP/wt_out_$k.txt" "$k" peripheral "t_w$k"
+    expect_eq "  KIND=$k: nothing added below the worktree's own src/hdl/private/ (J3)" "$NP0" "$(wt_no_private)"
+done
+
+# P1 with git redirected through the environment. The workspace
+# Makefile never passes these variables to its recipes (Git
+# Environment Isolation), so make ip KIND=private still puts the HDL
+# directories into the real main checkout and nothing below the
+# worktree's own src/hdl/private/ (with GIT_CEILING_DIRECTORIES the
+# worktree must not be taken for a workspace outside git). Called
+# directly with such a variable, create_project.sh stops on the
+# refusal of private_root.sh and creates nothing anywhere.
+i=0
+for kv in "GIT_CEILING_DIRECTORIES=$GW_P" "GIT_CEILING_DIRECTORIES=$(dirname "$GW_P")" "GIT_DIR=$GM_P/.git" \
+    "GIT_WORK_TREE=$GW_P"; do
+    i=$((i + 1))
+    v="${kv%%=*}"
+    GMF="$(wt_files "$GM")"
+    expect_ok "worktree: make ip KIND=private with $v set (case $i): the variable does not reach the scripts (P1, J3)" \
+        env "$kv" make -C "$GW" --no-print-directory ip NAME="t_wenv$i" CATEGORY=cpu KIND=private
+    expect_eq "  the HDL directories are created below the real main checkout's private tree (P1, J3)" \
+        "$(lines "./src/hdl/private/v_src/cpu/t_wenv$i" "./src/hdl/private/v_src/cpu/t_wenv$i/include" \
+            "./src/hdl/private/v_src/cpu/t_wenv$i/include/.gitkeep" "./src/hdl/private/vhd_src/cpu/t_wenv$i" \
+            "./src/hdl/private/vhd_src/cpu/t_wenv$i/.gitkeep")" "$(wt_added "$GMF" "$GM")"
+    expect_eq "  nothing below the worktree's own src/hdl/private/ (P1, J3)" "" "$(wt_no_private)"
+    GMS="$(wt_sum "$GM")"
+    GWS="$(wt_sum "$GW")"
+    expect_fail "worktree: create_project.sh called directly with $v set refused (case $i; P1, J1, J3)" \
+        'Cannot tell the working tree that holds src/hdl/private/' \
+        env "$kv" "$GW/common/scripts/create_project.sh" ip "t_wdir$i" "" cpu private
+    cp "$OUT" "$TMP/wt_out_env.txt"
+    expect_grep "  the refusal of private_root.sh is shown (P1, J1)" "^\[ERROR\] $v is set" "$TMP/wt_out_env.txt"
+    expect_eq "  nothing changed in the main checkout (P1, J3)" "$GMS" "$(wt_sum "$GM")"
+    expect_eq "  nothing changed in the worktree (P1, J3)" "$GWS" "$(wt_sum "$GW")"
+done
+
+# J2: in the main checkout (a git repository) make ip keeps today's
+# behaviour: the HDL directories in its own src/hdl/private/, an
+# existing one left untouched and reported.
+GMF="$(wt_files "$GM")"
+GWS="$(wt_sum "$GW")"
+expect_ok "main checkout: make ip NAME=t_wm CATEGORY=bus KIND=private (J2)" mk_in "$GM" ip NAME=t_wm CATEGORY=bus KIND=private
+expect_eq "  the HDL directories, the project and the drivers in the main checkout (J2)" "" \
+    "$(wt_added "$GMF" "$GM" | grep -vE '^\./(ip_projects/private(/bus(/t_wm(/.*)?)?)?|src/fw/private(/bus(/t_wm(/.*)?)?)?|src/hdl/private(/(v_src|vhd_src)(/bus(/t_wm(/.*)?)?)?)?)$')"
+expect_eq "  the HDL directories are created (J2)" "yes yes" \
+    "$(is_dir "$GM/src/hdl/private/v_src/bus/t_wm/include") $(is_dir "$GM/src/hdl/private/vhd_src/bus/t_wm")"
+expect_eq "  nothing changed in the worktree (J2)" "$GWS" "$(wt_sum "$GW")"
+VXB="$(wt_sum "$GM/src/hdl/private/v_src/mem/t_wx3")"
+expect_ok "main checkout: make ip NAME=t_wx3 CATEGORY=mem with an existing v_src/mem/t_wx3 (J2, A2)" \
+    mk_in "$GM" ip NAME=t_wx3 CATEGORY=mem
+cp "$OUT" "$TMP/wt_out_main_exist.txt"
+expect_eq "  the existing directory is untouched (J2, A2)" "$VXB" "$(wt_sum "$GM/src/hdl/private/v_src/mem/t_wx3")"
+expect_grep "  and reported as today (J2, D1)" \
+    '^\[INFO\] Source directory exists, left untouched: (.*/)?src/hdl/private/v_src/mem/t_wx3/$' \
+    "$TMP/wt_out_main_exist.txt"
 
 # ============================================================
 # Summary

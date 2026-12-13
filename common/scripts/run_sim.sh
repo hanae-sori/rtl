@@ -25,7 +25,8 @@ set -euo pipefail
 #   SIM_ARG_KIND       HDL_KIND of the project Makefile (private,
 #                      import or ai). With ai, or in a project below
 #                      ip_projects/ai/, no design file and no include
-#                      directory in src/hdl/private/ is accepted.
+#                      directory in src/hdl/private/ (of the workspace
+#                      or of the main checkout) is accepted.
 #   SIM_ARG_TOP        Top module of the design (HDL_TOP).
 #   SIM_ARG_FILES      .sv and .v design files (HDL_FILES).
 #   SIM_ARG_TB_TOP     Top module of the testbench (SIM_TOP).
@@ -51,6 +52,12 @@ set -euo pipefail
 # Design files must be inside the workspace, testbench files in
 # the project's src/tb/ or the workspace src/tb/common/; none may
 # be a symbolic link.
+# In a linked worktree (git worktree add) a design file or an
+# include directory below src/hdl/private/ of the worktree is read
+# in place from the same relative path below src/hdl/private/ of the
+# main checkout (common/scripts/private_paths.sh, private_root.sh),
+# and the run is refused when src/hdl/private/ of the worktree holds
+# a file.
 # Result of a way: PASS when the build and the run end with exit
 # code 0 and the output of the run holds a line that starts with
 # "SIM_RESULT: PASS" and none that starts with "SIM_RESULT: FAIL";
@@ -123,34 +130,10 @@ abs_path() {
     fi
 }
 
-# ai code builds from the repository alone: a project counts as ai by
-# its kind value or by its place (ip_projects/ai/), and then no design
-# file and no include directory may lie in src/hdl/private/ (physical
-# paths, compared also with the physical path of that directory).
-AI=""
-AI_WHY="of the kind ai"
-if [[ "$KIND" == ai ]]; then
-    AI=1
-elif [[ "${IP_REL%%/*}" == ai ]]; then
-    AI=1
-    AI_WHY="below ip_projects/ai/ (HDL_KIND $KIND)"
-fi
-PRIVATE_ROOTS=("$RTL_ROOT/src/hdl/private")
-if [[ -n "$AI" && -d "$RTL_ROOT/src/hdl/private" ]]; then
-    private_phys="$(cd -P -- "$RTL_ROOT/src/hdl/private" && pwd -P)" ||
-        die "Cannot resolve src/hdl/private/ of the workspace."
-    PRIVATE_ROOTS+=("$private_phys")
-fi
-# True for a physical path that is src/hdl/private or lies below it.
-in_private() {
-    local r
-    for r in "${PRIVATE_ROOTS[@]}"; do
-        if [[ "$1" == "$r" || "$1" == "$r"/* ]]; then
-            return 0
-        fi
-    done
-    return 1
-}
+# src/hdl/private/: the root that holds it, the ai rule (AI, AI_WHY,
+# in_private) and, in a linked worktree, the redirection to the main
+# checkout (private_redirect).
+source "$SCRIPT_DIR/private_paths.sh"
 
 # ============================================================
 # Select Ways
@@ -215,6 +198,10 @@ check_file() {
 
 HDL=()
 for f in ${SIM_ARG_FILES:-}; do
+    if [[ "$f" == *.sv || "$f" == *.v ]] && private_redirect file "$f"; then
+        HDL+=("$PRIVATE_ABS")
+        continue
+    fi
     check_file HDL_FILES "$f" ".sv .v" "$RTL_ROOT"
     if [[ -n "$AI" ]] && in_private "$CHECKED"; then
         die "HDL_FILES of a project $AI_WHY must not name a file below src/hdl/private/: $f"
@@ -255,6 +242,10 @@ done
 
 INCDIR_LIST=()
 for i in $INCDIRS; do
+    if private_redirect dir "$i"; then
+        INCDIR_LIST+=("$PRIVATE_ABS")
+        continue
+    fi
     [[ -d "$i" ]] || die "Include directory not found: $i"
     abs="$(abs_path "$i")"
     if [[ "$abs" != "$RTL_ROOT"/* ]]; then
@@ -517,7 +508,8 @@ done
 # ============================================================
 # Ways, tools and results only. Written to a temporary file and
 # moved into place only when it holds no absolute path of this
-# machine and no user name (fail closed).
+# machine (the workspace, the main checkout, the home directory) and
+# no user name (fail closed).
 
 mkdir -p "$REPORT_DIR"
 USER_NAME="$(id -un 2>/dev/null || true)"
@@ -547,7 +539,7 @@ if [[ ${#HOME_DIR} -lt 2 ]]; then
     HOME_DIR="$RTL_ROOT"
 fi
 st=0
-grep -qF -e "$RTL_ROOT" -e "$HOME_DIR" "$SUMMARY_TMP" || st=$?
+grep -qF -e "$RTL_ROOT" -e "$HOME_DIR" -e "$PRIVATE_ROOT" "$SUMMARY_TMP" || st=$?
 [[ $st -eq 1 ]] || die "$SUMMARY_NAME not written: it would contain an absolute path. $SUMMARY is unchanged."
 st=0
 grep -qiwF -- "$USER_NAME" "$SUMMARY_TMP" || st=$?

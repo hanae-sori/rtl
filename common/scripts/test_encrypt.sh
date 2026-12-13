@@ -33,6 +33,13 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+# make ip refuses a workspace inside another git working tree
+# (private_root.sh): stop before any row.
+if (unset GIT_DIR GIT_WORK_TREE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM
+    git -C "$TMP" rev-parse --git-dir) >/dev/null 2>&1; then
+    echo "[ERROR] The temporary directory lies inside a git working tree or repository: set TMPDIR outside any."
+    exit 1
+fi
 
 unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 unset CATEGORY KIND NAME PART LOCAL FILE ENC_ARG_FILE RTL_VIVADO_LOG_DIR

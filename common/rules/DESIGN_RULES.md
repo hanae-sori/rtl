@@ -211,6 +211,22 @@ Upload lists below).
   and `*.gen/` are ignored there). The limits are listed in
   `README.md`, Source Tree; the lint summaries of IP projects
   stay local (`README.md`, IP Lint).
+- One place for private code: `src/hdl/private/` exists only
+  in the main checkout of the repository (its main working
+  tree); `common/scripts/private_root.sh` is the only place
+  that tells which workspace root that is, and every caller
+  stops when it cannot. In a linked worktree
+  (`git worktree add`) `make ip` with `KIND=private` creates
+  the HDL directories in the main checkout (an existing one is
+  left untouched) and the project and the drivers in
+  the worktree, and `make lint` and `make sim` read every
+  design file and include directory below the worktree's
+  `src/hdl/private/` from the same relative path below that
+  of the main checkout, in place. Never copy or link private
+  code into a worktree: `make lint` and `make sim` refuse to
+  run when the worktree's own `src/hdl/private/` holds a file
+  or a symbolic link. `make encryption` runs in the main
+  checkout. Details and limits: `README.md`, Source Tree.
 - Upload lists: below `ip_projects/` and `src/fw/` only the
   kind directories `private/`, `import/`, and `ai/` are
   used, and in them only `<category>/<ip_name>/`. The IPs of
@@ -463,13 +479,19 @@ Code shared by several IPs has the reserved name `common`:
   `run_lint.sh` and `run_sim.sh` refuse, in a project whose
   `HDL_KIND` is `ai` or that lies below `ip_projects/ai/`, an
   `HDL_FILES` (or `HDL_FILES_<module>`) entry and an include
-  directory in `src/hdl/private/` (limits: `README.md`, IP
-  Lint). Nothing else is checked: an `ai` project can still
-  name other places that are never uploaded (the `common` of
-  `import`, an imported IP that is not in the import list, a
-  project's `src/hdl/enc/`); such code builds here and fails in
-  a clone. No check reads the code, so an `include` whose text
-  names a path into `src/hdl/private/` is not detected either.
+  directory in `src/hdl/private/` (in a linked worktree that
+  of the worktree and that of the main checkout; limits:
+  `README.md`, IP Lint). Nothing else is checked: an `ai`
+  project can still name other places that are never uploaded
+  (the `common` of `import`, an imported IP that is not in the
+  import list, a project's `src/hdl/enc/`); such code builds
+  here and fails in a clone. No check reads the code, so an
+  `include` whose text names a path into `src/hdl/private/` is
+  not detected either, and neither is a symbolic link inside
+  an accepted directory (an include directory, the project's
+  `src/tb`, or the project directory) that points into
+  `src/hdl/private/`: the tools follow it, and `make git-commit`
+  would commit such a link with its target path.
 
 ## File Layout
 

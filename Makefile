@@ -42,7 +42,7 @@ GIT_WORKFLOW := "$(SCRIPT_DIR)/git_workflow.sh"
 .PHONY: help
 .PHONY: project ip tree test-generator rtl-header test-rtl-header test-lint
 .PHONY: test-package test-project-flow test-sim
-.PHONY: check-hdl-tree test-hdl-tree
+.PHONY: check-hdl-tree test-hdl-tree test-private-root
 .PHONY: encryption test-encryption
 .PHONY: env-init env env-show
 .PHONY: env-cpu env-vivado env-verilator clean-local
@@ -94,6 +94,7 @@ help:
 	@echo " make test-encryption     : Run HDL encryption regression test"
 	@echo " make check-hdl-tree      : List HDL files outside the src/hdl source tree"
 	@echo " make test-hdl-tree       : Run HDL tree check regression test"
+	@echo " make test-private-root   : Run private root regression test"
 	@echo " make tree                : Update TREE.md"
 	@echo ""
 	@echo "[Environment Management]"
@@ -192,6 +193,11 @@ check-hdl-tree:
 
 test-hdl-tree:
 	@"$(SCRIPT_DIR)/test_check_hdl_tree.sh"
+
+# Regression test of common/scripts/private_root.sh, which tells the
+# working tree that holds src/hdl/private/ (scratch repositories only).
+test-private-root:
+	@"$(SCRIPT_DIR)/test_private_root.sh"
 
 # ============================================================
 # Directory Tree
