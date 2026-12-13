@@ -10,6 +10,22 @@ set -euo pipefail
 # text:
 #   SIM_ARG_PROJECT    Project directory
 #                      (ip_projects/<kind>/<category>/<ip_name>).
+#   SIM_ARG_SHARED     1 in the shared project of a category
+#                      (PROJECT_NAME common), else empty; the
+#                      project directory must be named common
+#                      exactly when it is 1. There HDL_TOP is the
+#                      module from the make command line, the files
+#                      come from HDL_FILES_<module>,
+#                      SIM_TOP_<module>, SIM_FILES_<module> and
+#                      SIM_CPP_FILES_<module>, the testbench files
+#                      lie in the project's src/tb/<module>/ or the
+#                      workspace src/tb/common/, and the summary is
+#                      reports/sim/<module>.md (a module named
+#                      SUMMARY, in any letter case, is refused).
+#   SIM_ARG_KIND       HDL_KIND of the project Makefile (private,
+#                      import or ai). With ai, or in a project below
+#                      ip_projects/ai/, no design file and no include
+#                      directory in src/hdl/private/ is accepted.
 #   SIM_ARG_TOP        Top module of the design (HDL_TOP).
 #   SIM_ARG_FILES      .sv and .v design files (HDL_FILES).
 #   SIM_ARG_TB_TOP     Top module of the testbench (SIM_TOP).
@@ -67,6 +83,8 @@ if [[ -z "${SIM_ARG_PROJECT:-}" ]]; then
 fi
 
 PROJECT_ARG="$SIM_ARG_PROJECT"
+SHARED="${SIM_ARG_SHARED:-}"
+KIND="${SIM_ARG_KIND:-}"
 TOP="${SIM_ARG_TOP:-}"
 TB_TOP="${SIM_ARG_TB_TOP:-}"
 DEFINES="${SIM_ARG_DEFINES:-}"
@@ -84,6 +102,16 @@ if [[ "$IP_REL" == "$PROJECT_DIR" || ! "$IP_REL" =~ $IP_DIR_PATTERN ||
     ! -f "$PROJECT_DIR/Makefile" ]]; then
     die "Not an IP project directory (ip_projects/<kind>/<category>/<ip_name>): $PROJECT_ARG"
 fi
+# The shared project of a category: PROJECT_NAME common and the
+# place ip_projects/<kind>/<category>/common, both or neither.
+if [[ "$SHARED" != "" && "$SHARED" != 1 ]]; then
+    die "Invalid SIM_ARG_SHARED: '$SHARED'"
+fi
+if [[ "${IP_REL##*/}" == common && "$SHARED" != 1 ||
+      "${IP_REL##*/}" != common && "$SHARED" == 1 ]]; then
+    die "PROJECT_NAME of the project Makefile is common exactly in the shared project ip_projects/<kind>/<category>/common: $PROJECT_ARG"
+fi
+case "$KIND" in private|import|ai) ;; *) die "Invalid SIM_ARG_KIND: '$KIND'" ;; esac
 cd "$PROJECT_DIR"
 
 # Physical absolute path of an existing file or directory.
@@ -93,6 +121,35 @@ abs_path() {
     else
         printf '%s/%s' "$(cd -P -- "$(dirname -- "$1")" && pwd -P)" "$(basename -- "$1")"
     fi
+}
+
+# ai code builds from the repository alone: a project counts as ai by
+# its kind value or by its place (ip_projects/ai/), and then no design
+# file and no include directory may lie in src/hdl/private/ (physical
+# paths, compared also with the physical path of that directory).
+AI=""
+AI_WHY="of the kind ai"
+if [[ "$KIND" == ai ]]; then
+    AI=1
+elif [[ "${IP_REL%%/*}" == ai ]]; then
+    AI=1
+    AI_WHY="below ip_projects/ai/ (HDL_KIND $KIND)"
+fi
+PRIVATE_ROOTS=("$RTL_ROOT/src/hdl/private")
+if [[ -n "$AI" && -d "$RTL_ROOT/src/hdl/private" ]]; then
+    private_phys="$(cd -P -- "$RTL_ROOT/src/hdl/private" && pwd -P)" ||
+        die "Cannot resolve src/hdl/private/ of the workspace."
+    PRIVATE_ROOTS+=("$private_phys")
+fi
+# True for a physical path that is src/hdl/private or lies below it.
+in_private() {
+    local r
+    for r in "${PRIVATE_ROOTS[@]}"; do
+        if [[ "$1" == "$r" || "$1" == "$r"/* ]]; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 # ============================================================
@@ -126,6 +183,9 @@ fi
 NAME_PATTERN='^[A-Za-z_][A-Za-z0-9_]*$'
 [[ -n "$TOP" ]] || die "HDL_TOP is not set in the project Makefile."
 [[ "$TOP" =~ $NAME_PATTERN ]] || die "Invalid HDL_TOP: '$TOP'"
+if [[ "$SHARED" == 1 && "$(printf '%s' "$TOP" | LC_ALL=C tr 'A-Z' 'a-z')" == summary ]]; then
+    die "HDL_TOP '$TOP' is not allowed in a shared project: its summary would be reports/sim/SUMMARY.md."
+fi
 if [[ -n "$TB_TOP" && ! "$TB_TOP" =~ $NAME_PATTERN ]]; then
     die "Invalid SIM_TOP: '$TB_TOP'"
 fi
@@ -156,11 +216,22 @@ check_file() {
 HDL=()
 for f in ${SIM_ARG_FILES:-}; do
     check_file HDL_FILES "$f" ".sv .v" "$RTL_ROOT"
+    if [[ -n "$AI" ]] && in_private "$CHECKED"; then
+        die "HDL_FILES of a project $AI_WHY must not name a file below src/hdl/private/: $f"
+    fi
     HDL+=("$CHECKED")
 done
-[[ ${#HDL[@]} -gt 0 ]] || die "HDL_FILES is empty in the project Makefile."
+if [[ ${#HDL[@]} -eq 0 ]]; then
+    if [[ "$SHARED" == 1 ]]; then
+        die "HDL_FILES_$TOP is empty or not set in the project Makefile."
+    fi
+    die "HDL_FILES is empty in the project Makefile."
+fi
 
 TB_PLACES=("$PROJECT_DIR/src/tb" "$RTL_ROOT/src/tb/common")
+if [[ "$SHARED" == 1 ]]; then
+    TB_PLACES=("$PROJECT_DIR/src/tb/$TOP" "$RTL_ROOT/src/tb/common")
+fi
 TB_FILES=()
 for f in ${SIM_ARG_TB_FILES:-}; do
     check_file SIM_FILES "$f" ".sv .v" "${TB_PLACES[@]}"
@@ -189,6 +260,9 @@ for i in $INCDIRS; do
     if [[ "$abs" != "$RTL_ROOT"/* ]]; then
         die "Include directory outside the workspace: $i"
     fi
+    if [[ -n "$AI" ]] && in_private "$abs"; then
+        die "Include directory of a project $AI_WHY must not be in src/hdl/private/: $i"
+    fi
     INCDIR_LIST+=("$abs")
 done
 
@@ -207,6 +281,10 @@ fi
 
 REPORT_DIR="reports/sim"
 SUMMARY="$REPORT_DIR/SUMMARY.md"
+if [[ "$SHARED" == 1 ]]; then
+    SUMMARY="$REPORT_DIR/$TOP.md"
+fi
+SUMMARY_NAME="${SUMMARY##*/}"
 for p in reports "$REPORT_DIR" "$SUMMARY" obj_dir; do
     [[ ! -L "$p" ]] || die "Simulation output must not be a symbolic link: $p"
 done
@@ -443,11 +521,11 @@ done
 
 mkdir -p "$REPORT_DIR"
 USER_NAME="$(id -un 2>/dev/null || true)"
-[[ -n "$USER_NAME" ]] || die "Cannot get the user name (id -un) for the SUMMARY.md check. $SUMMARY is unchanged."
+[[ -n "$USER_NAME" ]] || die "Cannot get the user name (id -un) for the $SUMMARY_NAME check. $SUMMARY is unchanged."
 set +f
-rm -f -- "$REPORT_DIR"/.SUMMARY.md.??????
+rm -f -- "$REPORT_DIR/.$SUMMARY_NAME".??????
 set -f
-SUMMARY_TMP="$(mktemp "$REPORT_DIR/.SUMMARY.md.XXXXXX")"
+SUMMARY_TMP="$(mktemp "$REPORT_DIR/.$SUMMARY_NAME.XXXXXX")"
 {
     echo "# Simulation Summary: $(basename -- "$PROJECT_DIR")"
     echo ""
@@ -470,10 +548,10 @@ if [[ ${#HOME_DIR} -lt 2 ]]; then
 fi
 st=0
 grep -qF -e "$RTL_ROOT" -e "$HOME_DIR" "$SUMMARY_TMP" || st=$?
-[[ $st -eq 1 ]] || die "SUMMARY.md not written: it would contain an absolute path. $SUMMARY is unchanged."
+[[ $st -eq 1 ]] || die "$SUMMARY_NAME not written: it would contain an absolute path. $SUMMARY is unchanged."
 st=0
 grep -qiwF -- "$USER_NAME" "$SUMMARY_TMP" || st=$?
-[[ $st -eq 1 ]] || die "SUMMARY.md not written: it would contain the user name. $SUMMARY is unchanged."
+[[ $st -eq 1 ]] || die "$SUMMARY_NAME not written: it would contain the user name. $SUMMARY is unchanged."
 chmod 644 "$SUMMARY_TMP"
 mv -f "$SUMMARY_TMP" "$SUMMARY"
 SUMMARY_TMP=""

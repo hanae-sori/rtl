@@ -246,6 +246,9 @@ module t_top (
 endmodule
 `default_nettype wire
 EOF
+# Copies for the Makefile of the kind ai (write_mk; part C, I13).
+mkdir -p "$WS/src/hdl/ai/v_src/peripheral/t_lint_ai"
+cp "$SRC/t_top.sv" "$CMN/c_sub.sv" "$WS/src/hdl/ai/v_src/peripheral/t_lint_ai/"
 
 # Known warnings: UNUSEDSIGNAL in the top, WIDTHTRUNC and two
 # WIDTHEXPAND in the submodule.
@@ -501,6 +504,13 @@ chmod +x "$TMP/bin/vl_nover" "$TMP/bin/vl_cr"
 # and HDL_CATEGORY as the generator writes them (A3); "-" leaves
 # the line out (D3).
 write_mk() {
+    # Part C (I13): a project of the kind ai lists no file below
+    # src/hdl/private/, so its Makefile names the copies of the same
+    # two files below src/hdl/ai/v_src/peripheral/t_lint_ai/.
+    local src='$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_lint' cmn='$(RTL_SRC_DIR)/hdl/private/v_src/common'
+    if [[ "$1" == ai* ]]; then
+        src='$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/t_lint_ai'; cmn="$src"
+    fi
     {
         echo "PROJECT_NAME := t_lint"
         [[ "$1" == - ]] || printf 'HDL_KIND     := %s\n' "$1"
@@ -508,8 +518,8 @@ write_mk() {
         cat <<EOF
 
 HDL_TOP   := t_top
-HDL_FILES  = \$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_lint/t_top.sv \\
-             \$(RTL_SRC_DIR)/hdl/private/v_src/common/c_sub.sv
+HDL_FILES  = $src/t_top.sv \\
+             $cmn/c_sub.sv
 
 include \$(dir \$(abspath \$(lastword \$(MAKEFILE_LIST))))../../../../common/make/ip.mk
 EOF
@@ -616,15 +626,24 @@ cp "$IP/Makefile" "$WS/ip_projects/private/peripheral/t_lint/sub/"
 cp "$IP/Makefile" "$PD/"
 cp "$IP/Makefile" "$WS/ip_projects/private/"
 cp "$IP/Makefile" "$SRC/"
+# Part C (I14) changed these rows: make lint refuses LINT_ARG_* on its
+# command line, so the check of run_lint.sh is reached by calling the
+# script with the environment that ip.mk exports.
+# lint_direct <project dir>
+lint_direct() {
+    env LINT_ARG_PROJECT="$1" LINT_ARG_SHARED= LINT_ARG_KIND=private LINT_ARG_TOP=t_top \
+        LINT_ARG_FILES="$SRC/t_top.sv" LINT_ARG_DEFINES= LINT_ARG_INCDIRS= "$WS/common/scripts/run_lint.sh"
+}
 for p in "$TMP/outside" "$IP/src" "$PD/.t_hid" "$PD/t_nomk" "$WS/src" "$SRC" "$WS/ip_projects/t_flat" \
     "$WS/ip_projects/private/t_cat" "$WS/ip_projects/private/peripheral/t_lint/sub" "$PD" \
     "$WS/ip_projects/private" "$WS/ip_projects"; do
-    expect_fail "project directory ${p#"$TMP"/} rejected" "Not an IP project directory" \
-        lint "LINT_ARG_PROJECT=$p"
+    expect_fail "project directory ${p#"$TMP"/} rejected" "Not an IP project directory" lint_direct "$p"
 done
 expect_fail "project directory at the old flat place rejected with the expected shape named (upload rules I6)" \
     "Not an IP project directory \(ip_projects/<kind>/<category>/<ip_name>\)" \
-    lint "LINT_ARG_PROJECT=$WS/ip_projects/t_flat"
+    lint_direct "$WS/ip_projects/t_flat"
+expect_fail "project directory as LINT_ARG_PROJECT on the make command line refused by ip.mk (I14)" \
+    'LINT_ARG_PROJECT cannot be given on the make command line' lint "LINT_ARG_PROJECT=$WS/ip_projects/t_flat"
 expect_eq "nothing written outside the workspace" "" "$(ls "$TMP/outside" | grep -v '^o_')"
 expect_eq "no reports in rejected project directories" "" \
     "$(cd "$WS/ip_projects" && ls -d private/peripheral/.t_hid/reports private/peripheral/t_nomk/reports \
@@ -1023,6 +1042,16 @@ CMN_INC="../../../../src/hdl/private/v_src/common/include"
 # ip_inc <kind> <category>: the include directory of t_lint as listed.
 ip_inc() { printf '../../../../src/hdl/%s/v_src/%s/t_lint/include' "$1" "$2"; }
 PRIV_INC="$(ip_inc private peripheral)"
+# exp_incs <kind> <dir>...: the expected include list: the private
+# shared include first, except for the kind ai, which never gets it
+# (I12, changes I4 and A3 for ai), then the given directories.
+exp_incs() {
+    local k="$1"; shift
+    [[ "$k" == ai ]] || printf '%s\n' "$CMN_INC"
+    printf '%s\n' "$@"
+}
+# inc_what <kind>: the words of a row name for that list.
+inc_what() { if [[ "$1" == ai ]]; then echo "no private shared include (I12), only"; else echo "common, then"; fi; }
 
 # rm_empty <dir>...: remove each empty fixture directory and its
 # empty parents inside the temporary workspace (rmdir only).
@@ -1085,15 +1114,20 @@ expect_eq "incdir: the project's src/hdl/include not listed" "" \
 
 # Every kind and every category (A3): the Makefile values choose the
 # IP include directory; the decoys stay in place.
-for kc in import:bus ai:cpu import:mem private:mem ai:peripheral; do
+# private:cpu and import:peripheral (part C, I12) keep the order
+# "common, then the IP include" checked in the categories whose ai
+# rows changed.
+for kc in import:bus ai:cpu import:mem private:mem ai:peripheral private:cpu import:peripheral; do
     k="${kc%%:*}"; c="${kc#*:}"
     mkdir -p "$W/$k/v_src/$c/t_lint/include"
     write_mk "$k" "$c"
     expect_ok "incdir: HDL_KIND=$k HDL_CATEGORY=$c PASS" lint
-    expect_eq "incdir: HDL_KIND=$k HDL_CATEGORY=$c lists common, then src/hdl/$k/v_src/$c/t_lint/include (A3)" \
-        "$(printf '%s\n' "$CMN_INC" "$(ip_inc "$k" "$c")")" "$(summary_incdirs)"
-    expect_eq "incdir: HDL_KIND=$k HDL_CATEGORY=$c command line in order (A3)" \
-        "$(printf '%s\n' "$CMN_INC" "$(ip_inc "$k" "$c")")" "$(cmd_incdirs)"
+    # Part C (I12) changed the expected list of the kind ai: no
+    # private shared include, although it exists here.
+    expect_eq "incdir: HDL_KIND=$k HDL_CATEGORY=$c lists $(inc_what "$k") src/hdl/$k/v_src/$c/t_lint/include (A3)" \
+        "$(exp_incs "$k" "$(ip_inc "$k" "$c")")" "$(summary_incdirs)"
+    expect_eq "incdir: HDL_KIND=$k HDL_CATEGORY=$c command line in order (A3$([[ "$k" == ai ]] && echo ', I12'))" \
+        "$(exp_incs "$k" "$(ip_inc "$k" "$c")")" "$(cmd_incdirs)"
 done
 write_mk private peripheral
 
@@ -1108,12 +1142,17 @@ expect_eq "incdir: the Makefile values choose the include directory, not the env
 # checked and used for the include directories.
 # write_mk_after <kind> <category>: the assignments after the include.
 write_mk_after() {
+    # Part C (I13): the kind ai lists the copies below src/hdl/ai/.
+    local src='$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_lint' cmn='$(RTL_SRC_DIR)/hdl/private/v_src/common'
+    if [[ "$1" == ai ]]; then
+        src='$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/t_lint_ai'; cmn="$src"
+    fi
     cat > "$IP/Makefile" <<EOF
 PROJECT_NAME := t_lint
 
 HDL_TOP   := t_top
-HDL_FILES  = \$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_lint/t_top.sv \\
-             \$(RTL_SRC_DIR)/hdl/private/v_src/common/c_sub.sv
+HDL_FILES  = $src/t_top.sv \\
+             $cmn/c_sub.sv
 
 include \$(dir \$(abspath \$(lastword \$(MAKEFILE_LIST))))../../../../common/make/ip.mk
 
@@ -1121,16 +1160,21 @@ HDL_KIND     := $1
 HDL_CATEGORY := $2
 EOF
 }
-for kc in private:peripheral ai:cpu; do
+# import:cpu (part C, I12) keeps the order "common, then the IP
+# include" checked for values assigned after the include line.
+mkdir -p "$W/import/v_src/cpu/t_lint/include"
+for kc in private:peripheral ai:cpu import:cpu; do
     k="${kc%%:*}"; c="${kc#*:}"
     write_mk_after "$k" "$c"
     expect_ok "incdir: HDL_KIND=$k HDL_CATEGORY=$c assigned after the include line PASS (D11)" lint
-    expect_eq "incdir: assigned after the include line, include directory of $k/$c used (D11)" \
-        "$(printf '%s\n' "$CMN_INC" "$(ip_inc "$k" "$c")")" "$(summary_incdirs)"
-    expect_eq "incdir: assigned after the include line, command line of $k/$c (D11)" \
-        "$(printf '%s\n' "$CMN_INC" "$(ip_inc "$k" "$c")")" "$(cmd_incdirs)"
+    # Part C (I12) changed the expected list of ai/cpu (no private
+    # shared include); the kind after the include line decides it.
+    expect_eq "incdir: assigned after the include line, include directory of $k/$c used (D11$([[ "$k" == ai ]] && echo ', I12'))" \
+        "$(exp_incs "$k" "$(ip_inc "$k" "$c")")" "$(summary_incdirs)"
+    expect_eq "incdir: assigned after the include line, command line of $k/$c (D11$([[ "$k" == ai ]] && echo ', I12'))" \
+        "$(exp_incs "$k" "$(ip_inc "$k" "$c")")" "$(cmd_incdirs)"
 done
-rmdir "$W/ai/v_src/cpu/t_lint/include"
+rmdir "$W/ai/v_src/cpu/t_lint/include" "$W/import/v_src/cpu/t_lint/include"
 # CR-B-101 (D11): make keeps trailing blanks of a value (for example
 # before a comment); the include directories are built from the value
 # the check accepted: exactly common and the IP include, never the
@@ -1220,9 +1264,26 @@ mkdir -p "$W/ai/v_src/mem/t_gen"
 printf '%s\n' 'module t_gen; endmodule' > "$W/ai/v_src/mem/t_gen/t_gen.sv"
 expect_ok "generated: make lint with the generated Makefile PASS" \
     make -C "$GEN" --no-print-directory lint HDL_TOP=t_gen "HDL_FILES=../../../../src/hdl/ai/v_src/mem/t_gen/t_gen.sv"
-expect_eq "generated: include directories from the generated HDL_KIND and HDL_CATEGORY (A3)" \
-    "$(printf '%s\n' "$CMN_INC" ../../../../src/hdl/ai/v_src/mem/t_gen/include)" \
+# Part C (I12) changed the expected list: the generated kind ai gets
+# no private shared include.
+expect_eq "generated: include directories from the generated HDL_KIND and HDL_CATEGORY, no private shared include for ai (A3, I12)" \
+    "$(exp_incs ai ../../../../src/hdl/ai/v_src/mem/t_gen/include)" \
     "$(summary_incdirs "$GEN/reports/lint/SUMMARY.md")"
+expect_eq "generated: command line the same (A3, I12)" \
+    "$(exp_incs ai ../../../../src/hdl/ai/v_src/mem/t_gen/include)" "$(cmd_incdirs "$GEN/reports/lint/lint.log")"
+# The order "common, then the IP include" from a generated Makefile,
+# with a project of the kind import (part C, I12 moved it off ai).
+GENI="$WS/ip_projects/import/bus/t_geni"
+expect_ok "generated: make ip NAME=t_geni CATEGORY=bus KIND=import" \
+    make -C "$WS" --no-print-directory ip NAME=t_geni CATEGORY=bus KIND=import
+printf '%s\n' 'module t_geni; endmodule' > "$W/import/v_src/bus/t_geni/t_geni.sv"
+expect_ok "generated: make lint with the generated import Makefile PASS" \
+    make -C "$GENI" --no-print-directory lint HDL_TOP=t_geni "HDL_FILES=../../../../src/hdl/import/v_src/bus/t_geni/t_geni.sv"
+expect_eq "generated: import/bus lists common, then its own include (A3, I4)" \
+    "$(exp_incs import ../../../../src/hdl/import/v_src/bus/t_geni/include)" \
+    "$(summary_incdirs "$GENI/reports/lint/SUMMARY.md")"
+expect_eq "generated: import/bus command line the same (A3, I4)" \
+    "$(exp_incs import ../../../../src/hdl/import/v_src/bus/t_geni/include)" "$(cmd_incdirs "$GENI/reports/lint/lint.log")"
 
 write_env "$HAVE_VL"
 rm -f "$SUMMARY"
@@ -1517,6 +1578,660 @@ EOF
     mv "$TMP/private_inc.off" "$SRC/include"
     mv "$TMP/cmn_inc.off" "$CMN/include"
 fi
+
+# ============================================================
+# Shared Project of a Category (part C: C4, C5, C6, I2, I3, I4)
+# ============================================================
+# The shared project ip_projects/<kind>/<category>/common/ (make ip
+# NAME=common) lints one module per run: make lint HDL_TOP=<module>
+# takes HDL_FILES_<module> and writes reports/lint/<module>.md; the
+# full log keeps its name reports/lint/lint.log; no SUMMARY.md is
+# written or changed there; one module's run never changes another
+# module's summary. HDL_TOP is taken from the make command line only
+# there. Every IP project lists, each only where it exists and in
+# this order: src/hdl/private/v_src/common/include, the common/include
+# of its kind and category, its own include (in a shared project the
+# last two are one directory, given once).
+
+SHW="$WS/ip_projects/ai/peripheral/common"
+SHS="$WS/src/hdl/ai/v_src/peripheral/common"
+SHS_R='$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/common'
+SH_INC="../../../../src/hdl/ai/v_src/peripheral/common/include"
+expect_ok "shared: make ip NAME=common CATEGORY=peripheral KIND=ai (C3)" \
+    make -C "$WS" --no-print-directory ip NAME=common CATEGORY=peripheral KIND=ai
+cp "$SHW/Makefile" "$TMP/sh_mk.orig"
+# sh_mk [<line>...]: the generated Makefile with the lines before its
+# include line; without lines the modules m_one, m_two, m_bad (a
+# VHDL file), m_out (a file outside the workspace), m_empty (empty).
+sh_mk() {
+    {
+        grep -v '^include ' "$TMP/sh_mk.orig"
+        if [[ $# -eq 0 ]]; then
+            echo "HDL_FILES_m_one   = $SHS_R/m_one.sv"
+            echo "HDL_FILES_m_two   = $SHS_R/m_two.sv $SHS_R/m_sub.sv"
+            echo "HDL_FILES_m_bad   = $SHS_R/m_bad.vhd"
+            echo "HDL_FILES_m_out   = $TMP/outside/o_top.sv"
+            echo "HDL_FILES_m_empty ="
+        else
+            printf '%s\n' "$@"
+        fi
+        grep '^include ' "$TMP/sh_mk.orig"
+    } > "$SHW/Makefile"
+}
+sh_mk
+# Review CR-2002: make help of the shared project names the module
+# argument and offers no package or release.
+make -C "$SHW" --no-print-directory help > "$TMP/sh_help.txt" 2>&1
+expect_grep "shared: make help names make lint HDL_TOP=<module> (I2, CR-2002)" 'make lint HDL_TOP=<module>' \
+    "$TMP/sh_help.txt"
+expect_eq "shared: make help offers no make package or make release (I6, CR-2002)" "" \
+    "$(grep -E 'make (package|release)' "$TMP/sh_help.txt")"
+mkdir -p "$SHS/include"
+cat > "$SHS/include/c_defs.svh" <<'EOF'
+`ifndef C_DEFS_SVH
+`define C_DEFS_SVH
+`define C_W 4
+`endif
+EOF
+cat > "$SHS/m_one.sv" <<'EOF'
+`include "c_defs.svh"
+`default_nettype none
+module m_one (
+    input  wire logic             clk,
+    input  wire logic [`C_W-1:0]  d_i,
+    output logic      [`C_W-1:0]  q_o
+);
+    always_ff @(posedge clk) q_o <= d_i;
+endmodule
+`default_nettype wire
+EOF
+cat > "$SHS/m_sub.sv" <<'EOF'
+`default_nettype none
+module m_sub (
+    input  wire logic       clk,
+    input  wire logic [3:0] d_i,
+    output logic      [3:0] q_o
+);
+    always_ff @(posedge clk) q_o <= d_i + 5'd1;
+endmodule
+`default_nettype wire
+EOF
+cat > "$SHS/m_two.sv" <<'EOF'
+`default_nettype none
+module m_two (
+    input  wire logic       clk,
+    input  wire logic [3:0] d_i,
+    output logic      [3:0] q_o
+);
+    m_sub u_m_sub (.clk(clk), .d_i(d_i), .q_o(q_o));
+endmodule
+`default_nettype wire
+EOF
+echo 'entity m_bad is end entity;' > "$SHS/m_bad.vhd"
+
+shlint() { make -C "$SHW" --no-print-directory lint "$@"; }
+sh_reports() {
+    (cd "$SHW/reports/lint" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)
+}
+sh_field() { sed -n "s/^- $2 *: //p" "$SHW/reports/lint/$1.md" | head -n 1; }
+# sh_files <module>: the design files listed in its summary.
+sh_files() { sed -n '/^## Files$/,/^Include directories:$/p' "$SHW/reports/lint/$1.md" | sed -n 's/^- //p'; }
+called() { [[ -s "$TMP/vl_called" ]] && echo yes || echo no; }
+# kept <name> <file> <checksum before>: the file existed before the run
+# and still has that checksum (a missing file never passes).
+kept() {
+    if [[ -z "$3" || ! -f "$2" ]]; then
+        printf 'file missing before or after the run: %s\n' "$2" >"$OUT"
+        report fail "$1"
+    else
+        expect_eq "$1" "$3" "$(cksum < "$2")"
+    fi
+}
+
+write_env 1 "$TMP/bin/vl_mark"
+rm -f "$TMP/vl_called"
+expect_ok "shared (fake): make lint HDL_TOP=m_one (C5, I2)" shlint HDL_TOP=m_one
+expect_eq "shared (fake): Verilator called for m_one" yes "$(called)"
+expect_eq "shared (fake): reports/lint/m_one.md written, no SUMMARY.md (C4, C5, I3)" "yes no" \
+    "$([[ -f "$SHW/reports/lint/m_one.md" ]] && echo yes || echo no) $([[ -e "$SHW/reports/lint/SUMMARY.md" ]] && echo yes || echo no)"
+expect_eq "shared (fake): m_one.md names the top m_one (C5)" "m_one" "$(sh_field m_one Top)"
+expect_eq "shared (fake): m_one.md lists exactly the files of HDL_FILES_m_one (C5)" \
+    "../../../../src/hdl/ai/v_src/peripheral/common/m_one.sv" "$(sh_files m_one)"
+expect_grep "shared (fake): the full log keeps its name reports/lint/lint.log (C5, I3)" \
+    '--top-module m_one \.\./\.\./\.\./\.\./src/hdl/ai/v_src/peripheral/common/m_one\.sv$' \
+    <(head -n 1 "$SHW/reports/lint/lint.log")
+# I4, I12: the common/include of the category, once (it is the
+# project's own include as well); the kind ai gets no private shared
+# include, although it exists here (part C, I12, changed these rows).
+expect_eq "shared (fake): include directories: the category common include once, no private shared include for ai (C6, I4, I12)" \
+    "$(exp_incs ai "$SH_INC")" "$(summary_incdirs "$SHW/reports/lint/m_one.md")"
+expect_eq "shared (fake): command line the same, the category one once (C6, I4, I12)" \
+    "$(exp_incs ai "$SH_INC")" "$(cmd_incdirs "$SHW/reports/lint/lint.log")"
+expect_ok "fixture: the private shared include exists during the shared rows" test -d "$CMN/include"
+# The order "private shared, then the category common include once"
+# with a shared project of the kind private (part C, I12 moved it off
+# ai).
+SHP_P="$WS/ip_projects/private/bus/common"
+expect_ok "shared private: make ip NAME=common CATEGORY=bus KIND=private (C3)" \
+    make -C "$WS" --no-print-directory ip NAME=common CATEGORY=bus KIND=private
+printf '%s\n' 'module p_one; endmodule' > "$W/private/v_src/bus/common/p_one.sv"
+{
+    grep -v '^include ' "$SHP_P/Makefile"
+    echo 'HDL_FILES_p_one = $(RTL_SRC_DIR)/hdl/private/v_src/bus/common/p_one.sv'
+    grep '^include ' "$SHP_P/Makefile"
+} > "$TMP/mk.shp"
+cp "$TMP/mk.shp" "$SHP_P/Makefile"
+expect_ok "shared private (fake): make lint HDL_TOP=p_one" make -C "$SHP_P" --no-print-directory lint HDL_TOP=p_one
+expect_eq "shared private (fake): include directories: private shared, then the category common include once (C6, I4)" \
+    "$(exp_incs private ../../../../src/hdl/private/v_src/bus/common/include)" \
+    "$(summary_incdirs "$SHP_P/reports/lint/p_one.md")"
+expect_eq "shared private (fake): command line the same (C6, I4)" \
+    "$(exp_incs private ../../../../src/hdl/private/v_src/bus/common/include)" \
+    "$(cmd_incdirs "$SHP_P/reports/lint/lint.log")"
+rm -f "$W/private/v_src/bus/common/p_one.sv"
+M1="$(cksum < "$SHW/reports/lint/m_one.md" 2>/dev/null)"
+rm -f "$TMP/vl_called"
+expect_ok "shared (fake): make lint HDL_TOP=m_two (C5, I2)" shlint HDL_TOP=m_two
+expect_eq "shared (fake): reports/lint/m_two.md written (C4, C5)" "m_two" "$(sh_field m_two Top)"
+expect_eq "shared (fake): m_two.md lists the two files of HDL_FILES_m_two in order (C5)" \
+    "$(printf '%s\n' ../../../../src/hdl/ai/v_src/peripheral/common/m_two.sv \
+        ../../../../src/hdl/ai/v_src/peripheral/common/m_sub.sv)" "$(sh_files m_two)"
+kept "shared (fake): the m_two run left m_one.md unchanged (I3)" "$SHW/reports/lint/m_one.md" "$M1"
+expect_grep "shared (fake): lint.log now holds the m_two run (C5, I3)" '--top-module m_two ' \
+    <(head -n 1 "$SHW/reports/lint/lint.log")
+M2="$(cksum < "$SHW/reports/lint/m_two.md" 2>/dev/null)"
+expect_ok "shared (fake): make lint HDL_TOP=m_one again" shlint HDL_TOP=m_one
+kept "shared (fake): the m_one run left m_two.md unchanged (I3)" "$SHW/reports/lint/m_two.md" "$M2"
+# Fail closed per module (I3): a summary that would hold an absolute
+# path is not written; the module's earlier summary and the other
+# module's summary stay; no SUMMARY.md, no temporary file.
+M1="$(cksum < "$SHW/reports/lint/m_one.md" 2>/dev/null)"
+fake_vl vl_form 0 "%Warning-FORM: src/hdl/x.sv:1:1: see [/opt/v]"
+write_env 1 "$TMP/bin/vl_form"
+expect_fail "shared (fake): m_one summary with an absolute path fails closed (I3)" \
+    'm_one\.md not written: it would contain an absolute path' shlint HDL_TOP=m_one
+kept "  m_one.md kept (I3)" "$SHW/reports/lint/m_one.md" "$M1"
+kept "  m_two.md kept (I3)" "$SHW/reports/lint/m_two.md" "$M2"
+expect_eq "  reports/lint/ holds lint.log, m_one.md, m_two.md only, no SUMMARY.md (I3)" \
+    "$(printf '%s\n' lint.log m_one.md m_two.md)" "$(ls -A "$SHW/reports/lint" | grep -vx '\.gitkeep' | LC_ALL=C sort)"
+# CR-2007: the user name and a path outside the workspace fail closed
+# for <module>.md as for SUMMARY.md.
+write_env 1 "$TMP/bin/vl_user"
+expect_fail "shared (fake): m_one summary with the user name fails closed (I3, CR-2007)" \
+    'm_one\.md not written: it would contain the user name' shlint HDL_TOP=m_one
+kept "  m_one.md kept (I3)" "$SHW/reports/lint/m_one.md" "$M1"
+kept "  m_two.md kept (I3)" "$SHW/reports/lint/m_two.md" "$M2"
+expect_eq "  reports/lint/ holds lint.log, m_one.md, m_two.md only, no SUMMARY.md, no temporary file (I3)" \
+    "$(printf '%s\n' lint.log m_one.md m_two.md)" "$(ls -A "$SHW/reports/lint" | grep -vx '\.gitkeep' | LC_ALL=C sort)"
+write_env 1 "$TMP/bin/vl_climb"
+expect_fail "shared (fake): m_one summary with a path outside the workspace fails closed (I3, CR-2007)" \
+    'm_one\.md not written: it would contain a path outside the workspace' shlint HDL_TOP=m_one
+kept "  m_one.md kept (I3)" "$SHW/reports/lint/m_one.md" "$M1"
+kept "  m_two.md kept (I3)" "$SHW/reports/lint/m_two.md" "$M2"
+expect_eq "  reports/lint/ holds lint.log, m_one.md, m_two.md only, no SUMMARY.md, no temporary file (I3)" \
+    "$(printf '%s\n' lint.log m_one.md m_two.md)" "$(ls -A "$SHW/reports/lint" | grep -vx '\.gitkeep' | LC_ALL=C sort)"
+write_env 1 "$TMP/bin/vl_mark"
+# CR-2007: <module>.md that is a symbolic link is refused; nothing is
+# written through the link; the other summary stays.
+echo "victim" > "$TMP/sh_victim"
+mv "$SHW/reports/lint/m_two.md" "$TMP/sh_m_two.keep"
+ln -s "$TMP/sh_victim" "$SHW/reports/lint/m_two.md"
+expect_fail "shared (fake): reports/lint/m_two.md that is a symbolic link refused (I3, CR-2007)" \
+    'must not be a symbolic link: reports/lint/m_two\.md' shlint HDL_TOP=m_two
+expect_eq "  nothing written through the link" "victim" "$(cat "$TMP/sh_victim")"
+kept "  m_one.md kept (I3)" "$SHW/reports/lint/m_one.md" "$M1"
+expect_eq "  no SUMMARY.md (I3)" no "$([[ -e "$SHW/reports/lint/SUMMARY.md" ]] && echo yes || echo no)"
+rm -f "$SHW/reports/lint/m_two.md"
+mv "$TMP/sh_m_two.keep" "$SHW/reports/lint/m_two.md"
+expect_eq "shared (fake): reports/lint/ holds lint.log, m_one.md, m_two.md only (C4, I3)" \
+    "$(printf '%s\n' lint.log m_one.md m_two.md)" "$(ls -A "$SHW/reports/lint" | grep -vx '\.gitkeep' | LC_ALL=C sort)"
+# A SUMMARY.md that is there is not changed by a module run (I3).
+echo "previous summary" > "$SHW/reports/lint/SUMMARY.md"
+expect_ok "shared (fake): make lint HDL_TOP=m_one with a SUMMARY.md present" shlint HDL_TOP=m_one
+expect_eq "shared (fake): SUMMARY.md unchanged (I3)" "previous summary" "$(cat "$SHW/reports/lint/SUMMARY.md")"
+rm -f "$SHW/reports/lint/SUMMARY.md"
+
+# I2: refused before Verilator runs; the reports stay as they are.
+# sh_refused <name> <pattern> <command...>
+sh_refused() {
+    local name="$1" pat="$2" rb
+    shift 2
+    rm -f "$TMP/vl_called"
+    rb="$(sh_reports)"
+    expect_fail "$name" "$pat" "$@"
+    expect_eq "  Verilator not run" no "$([[ -e "$TMP/vl_called" ]] && echo yes || echo no)"
+    expect_eq "  reports unchanged" "$rb" "$(sh_reports)"
+}
+sh_refused "shared: make lint without HDL_TOP refused, the message shows the call (I2)" \
+    'make lint HDL_TOP=<module>' shlint
+sh_refused "shared: make lint HDL_TOP= (empty) refused (I2)" 'make lint HDL_TOP=<module>' shlint HDL_TOP=
+sh_refused "shared: HDL_TOP from the environment refused (I2)" 'HDL_TOP.*command line' \
+    env "${MK_ENV_UNSET[@]}" HDL_TOP=m_one make -C "$SHW" --no-print-directory lint
+sh_refused "shared: HDL_TOP from the environment under make -e refused (I2)" 'HDL_TOP.*command line' \
+    env "${MK_ENV_UNSET[@]}" HDL_TOP=m_one make -C "$SHW" --no-print-directory -e lint
+sh_mk "HDL_TOP := m_one" "HDL_FILES_m_one = $SHS_R/m_one.sv"
+sh_refused "shared: HDL_TOP set in the project Makefile refused (I2)" 'HDL_TOP.*command line' shlint
+sh_mk "HDL_TOP ?= m_one" "HDL_FILES_m_one = $SHS_R/m_one.sv"
+sh_refused "shared: HDL_TOP set with ?= in the project Makefile refused (I2)" 'HDL_TOP.*command line' shlint
+sh_mk "override HDL_TOP := m_one" "HDL_FILES_m_one = $SHS_R/m_one.sv"
+sh_refused "shared: override HDL_TOP in the project Makefile refused, also with HDL_TOP on the command line (I2)" \
+    'HDL_TOP.*command line' shlint HDL_TOP=m_one
+sh_mk
+sh_refused "shared: a module without HDL_FILES_<module> refused (I2)" 'HDL_FILES_m_none' shlint HDL_TOP=m_none
+sh_refused "shared: a module whose HDL_FILES_<module> is empty refused (I2)" 'HDL_FILES_m_empty' \
+    shlint HDL_TOP=m_empty
+for t in 1m 'm-one' 'm.one' 'm$$x' 'm one' 'm/one' '../m_one'; do
+    sh_refused "shared: malformed module name '$t' refused (I2)" 'HDL_TOP' shlint "HDL_TOP=$t"
+done
+sh_refused "shared: HDL_FILES_<module> with a VHDL file refused like HDL_FILES (I2)" \
+    'only \.sv and \.v files' shlint HDL_TOP=m_bad
+sh_refused "shared: HDL_FILES_<module> with a file outside the workspace refused like HDL_FILES (I2)" \
+    'HDL file outside the workspace' shlint HDL_TOP=m_out
+expect_eq "shared: no SUMMARY.md after the refused runs (I3)" no \
+    "$([[ -e "$SHW/reports/lint/SUMMARY.md" ]] && echo yes || echo no)"
+# Boundary: module names of the allowed form, a leading _ and capitals.
+sh_mk "HDL_FILES__m_u = $SHS_R/m_one.sv" "HDL_FILES_M_Cap2 = $SHS_R/m_one.sv"
+expect_ok "shared (fake): module name with a leading _ accepted (I2)" shlint HDL_TOP=_m_u
+expect_ok "shared (fake): module name with capitals and digits accepted (I2)" shlint HDL_TOP=M_Cap2
+expect_eq "shared (fake): their summaries _m_u.md and M_Cap2.md (C5)" "yes yes" \
+    "$([[ -f "$SHW/reports/lint/_m_u.md" ]] && echo yes || echo no) $([[ -f "$SHW/reports/lint/M_Cap2.md" ]] && echo yes || echo no)"
+rm -f "$SHW/reports/lint/_m_u.md" "$SHW/reports/lint/M_Cap2.md"
+# D-3 (decision accepted by the Lead): a module named SUMMARY, in any
+# letter case, is refused in a shared project (its summary would be
+# SUMMARY.md, I3).
+sh_mk "HDL_FILES_SUMMARY = $SHS_R/m_one.sv" "HDL_FILES_Summary = $SHS_R/m_one.sv" \
+    "HDL_FILES_summary = $SHS_R/m_one.sv"
+for t in SUMMARY Summary summary; do
+    sh_refused "shared: module name '$t' refused (D-3, I3)" 'HDL_TOP.*SUMMARY' shlint "HDL_TOP=$t"
+done
+expect_eq "shared: no summary file of a SUMMARY module (D-3, I3)" "" \
+    "$(ls -A "$SHW/reports/lint" | grep -ix 'summary\.md')"
+# D-3: the scripts stop when PROJECT_NAME is common and the directory
+# is not, or the other way round.
+{
+    grep -v '^include ' "$TMP/sh_mk.orig" | sed 's/^PROJECT_NAME[[:space:]]*:=.*/PROJECT_NAME := m_one/'
+    echo "HDL_TOP   := m_one"
+    echo "HDL_FILES  = $SHS_R/m_one.sv"
+    grep '^include ' "$TMP/sh_mk.orig"
+} > "$SHW/Makefile"
+expect_eq "fixture: the shared project directory with PROJECT_NAME m_one" 1 \
+    "$(grep -c '^PROJECT_NAME := m_one$' "$SHW/Makefile")"
+sh_refused "shared: the directory common with another PROJECT_NAME refused (D-3)" 'PROJECT_NAME.*common' shlint
+sh_refused "  also with HDL_TOP on the command line (D-3)" 'PROJECT_NAME.*common' shlint HDL_TOP=m_one
+sh_mk
+{
+    echo "PROJECT_NAME := common"
+    echo "HDL_KIND     := private"
+    echo "HDL_CATEGORY := peripheral"
+    echo "HDL_FILES_t_top = \$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_lint/t_top.sv"
+    echo "include \$(dir \$(abspath \$(lastword \$(MAKEFILE_LIST))))../../../../common/make/ip.mk"
+} > "$IP/Makefile"
+rm -f "$TMP/vl_called"
+LB="$(cd "$IP/reports/lint" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)"
+expect_fail "ordinary: PROJECT_NAME common in the directory t_lint refused (D-3)" 'PROJECT_NAME.*common' \
+    lint HDL_TOP=t_top
+expect_eq "  Verilator not run" no "$([[ -e "$TMP/vl_called" ]] && echo yes || echo no)"
+expect_eq "  reports unchanged, no t_top.md" "$LB" \
+    "$(cd "$IP/reports/lint" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)"
+write_mk private peripheral
+
+# C5, C6, I4 in an ordinary IP project (t_lint): the summary stays
+# reports/lint/SUMMARY.md; the common/include of its kind and category
+# comes between the private shared include and its own include; the
+# common/include of another kind or category, and common/include
+# below vhd_src/, are not listed.
+mkdir -p "$W/private/v_src/peripheral/common/include" "$W/ai/v_src/bus/common/include" \
+    "$W/import/v_src/peripheral/common/include" "$W/private/v_src/bus/common/include" \
+    "$W/private/vhd_src/peripheral/common/include"
+CAT_INC="../../../../src/hdl/private/v_src/peripheral/common/include"
+write_mk private peripheral
+rm -f "$SUMMARY"
+expect_ok "ordinary (fake): make lint with a category common include" lint
+expect_eq "ordinary (fake): include directories in the order private shared, category common, own (C6, I4)" \
+    "$(printf '%s\n' "$CMN_INC" "$CAT_INC" "$PRIV_INC")" "$(summary_incdirs)"
+expect_eq "ordinary (fake): command line in the same order (C6, I4)" \
+    "$(printf '%s\n' "$CMN_INC" "$CAT_INC" "$PRIV_INC")" "$(cmd_incdirs)"
+expect_eq "ordinary (fake): summary is still reports/lint/SUMMARY.md, no <top>.md (C5)" "yes no" \
+    "$([[ -f "$SUMMARY" ]] && echo yes || echo no) $([[ -e "$IP/reports/lint/t_top.md" ]] && echo yes || echo no)"
+mkdir -p "$W/ai/v_src/bus/t_lint/include"
+write_mk ai bus
+expect_ok "ordinary (fake): HDL_KIND=ai HDL_CATEGORY=bus with a category common include" lint
+# Part C (I12) changed this row: no private shared include for ai.
+expect_eq "ordinary (fake): ai/bus lists its own category common include only, no private shared include (C6, I4, I12)" \
+    "$(exp_incs ai ../../../../src/hdl/ai/v_src/bus/common/include "$(ip_inc ai bus)")" \
+    "$(summary_incdirs)"
+expect_eq "ordinary (fake): ai/bus command line the same (C6, I12)" \
+    "$(exp_incs ai ../../../../src/hdl/ai/v_src/bus/common/include "$(ip_inc ai bus)")" "$(cmd_incdirs)"
+rm_empty "$W/ai/v_src/bus/t_lint/include"
+write_mk private peripheral
+mv "$W/private/v_src/peripheral/common/include" "$TMP/cat_inc.off"
+expect_ok "ordinary (fake): category common include missing, skipped" lint
+expect_eq "ordinary (fake): without the category common include the list is as before (C6)" \
+    "$(printf '%s\n' "$CMN_INC" "$PRIV_INC")" "$(summary_incdirs)"
+mv "$TMP/cat_inc.off" "$W/private/v_src/peripheral/common/include"
+: > "$TMP/cat_inc_file"
+rmdir "$W/private/v_src/peripheral/common/include"
+cp "$TMP/cat_inc_file" "$W/private/v_src/peripheral/common/include"
+expect_ok "ordinary (fake): a regular file named include below the category common" lint
+expect_eq "ordinary (fake): a regular file named include is not listed (C6)" \
+    "$(printf '%s\n' "$CMN_INC" "$PRIV_INC")" "$(summary_incdirs)"
+rm -f "$W/private/v_src/peripheral/common/include"
+mkdir -p "$W/private/v_src/peripheral/common/include"
+
+# I13 (review CR-2001 c): in a project of the kind ai, make lint refuses
+# an HDL_FILES entry (also HDL_FILES_<module>) below src/hdl/private/
+# before Verilator runs; nothing is written. The same entry is accepted
+# in a private and an import project.
+I13_PAT='of the kind ai must not name a file below src/hdl/private/'
+write_env 1 "$TMP/bin/vl_mark"
+# i13_refused <name> <project dir> <make args...>: refused, Verilator
+# not run, reports/lint of that project unchanged.
+i13_refused() {
+    local name="$1" d="$2" rb
+    shift 2
+    rm -f "$TMP/vl_called"
+    rb="$(cd "$d/reports/lint" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)"
+    expect_fail "$name" "$I13_PAT" make -C "$d" --no-print-directory "$@"
+    expect_eq "  Verilator not run" no "$([[ -e "$TMP/vl_called" ]] && echo yes || echo no)"
+    expect_eq "  reports/lint unchanged" "$rb" \
+        "$(cd "$d/reports/lint" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)"
+}
+PRV_REL="../../../../src/hdl/private/v_src/common/c_sub.sv"
+i13_refused "I13 ordinary ai: HDL_FILES with a file of src/hdl/private/ refused (A7, I13)" "$GEN" \
+    lint HDL_TOP=t_gen "HDL_FILES=../../../../src/hdl/ai/v_src/mem/t_gen/t_gen.sv $PRV_REL"
+i13_refused "I13 ordinary ai: the same file given through \$(RTL_SRC_DIR) refused (A7, I13)" "$GEN" \
+    lint HDL_TOP=t_gen 'HDL_FILES=$(RTL_SRC_DIR)/hdl/ai/v_src/mem/t_gen/t_gen.sv $(RTL_SRC_DIR)/hdl/private/v_src/common/c_sub.sv'
+i13_refused "I13 ordinary ai: a path that climbs from src/hdl/ai/ into src/hdl/private/ refused (A7, I13)" "$GEN" \
+    lint HDL_TOP=t_gen "HDL_FILES=../../../../src/hdl/ai/../private/v_src/common/c_sub.sv"
+# Boundary: a directory link below src/hdl/ai/ into src/hdl/private/;
+# the check uses the physical path.
+ln -s ../../../private/v_src/common "$W/ai/v_src/peripheral/i13_lnk"
+i13_refused "I13 ordinary ai: a file reached through a directory link from src/hdl/ai/ into src/hdl/private/ refused (A7, I13)" \
+    "$GEN" lint HDL_TOP=t_gen \
+    "HDL_FILES=../../../../src/hdl/ai/v_src/mem/t_gen/t_gen.sv ../../../../src/hdl/ai/v_src/peripheral/i13_lnk/c_sub.sv"
+rm -f "$W/ai/v_src/peripheral/i13_lnk"
+sh_mk "HDL_FILES_m_prv = $SHS_R/m_one.sv \$(RTL_SRC_DIR)/hdl/private/v_src/common/c_sub.sv"
+i13_refused "I13 shared ai: HDL_FILES_<module> with a file of src/hdl/private/ refused (A7, I13)" "$SHW" \
+    lint HDL_TOP=m_prv
+sh_mk
+rm -f "$TMP/vl_called"
+expect_ok "I13 ordinary private: the same file accepted (I4, I13)" lint
+expect_eq "  Verilator run" yes "$(called)"
+expect_grep "  SUMMARY.md lists the file of src/hdl/private/" "^- \\.\\./\\.\\./\\.\\./\\.\\./src/hdl/private/v_src/common/c_sub\\.sv\$" \
+    "$SUMMARY"
+rm -f "$TMP/vl_called"
+expect_ok "I13 ordinary import: the same file accepted (I4, I13)" \
+    make -C "$GENI" --no-print-directory lint HDL_TOP=t_geni \
+    "HDL_FILES=../../../../src/hdl/import/v_src/bus/t_geni/t_geni.sv $PRV_REL"
+expect_eq "  Verilator run" yes "$(called)"
+
+# I14 (review CR-2003): a LINT_ARG_* value on the make command line
+# stops make lint; Verilator is not run; no summary changes. The same
+# names in the environment keep today's behaviour: the value of ip.mk
+# wins.
+# i14_pat <name>: the refusal of ip.mk for that variable.
+i14_pat() { printf '%s cannot be given on the make command line' "$1"; }
+for v in LINT_ARG_PROJECT LINT_ARG_SHARED LINT_ARG_TOP LINT_ARG_FILES LINT_ARG_DEFINES LINT_ARG_INCDIRS \
+    LINT_ARG_KIND; do
+    sh_refused "I14 shared: $v on the make command line refused (I14)" "$(i14_pat "$v")" shlint HDL_TOP=m_one "$v=m_two"
+done
+sh_refused "I14 shared: HDL_TOP=m_one LINT_ARG_TOP=m_two does not write m_two.md (I3, I14)" "$(i14_pat LINT_ARG_TOP)" \
+    shlint HDL_TOP=m_one LINT_ARG_TOP=m_two
+I13_PAT="$(i14_pat LINT_ARG_INCDIRS)" i13_refused \
+    "I14 ordinary ai: LINT_ARG_INCDIRS with the private shared include refused (I12, I14)" "$GEN" \
+    lint HDL_TOP=t_gen "HDL_FILES=../../../../src/hdl/ai/v_src/mem/t_gen/t_gen.sv" \
+    "LINT_ARG_INCDIRS=../../../../src/hdl/private/v_src/common/include"
+I13_PAT="$(i14_pat LINT_ARG_TOP)" i13_refused \
+    "I14 ordinary private: LINT_ARG_TOP on the make command line refused (I14)" "$IP" lint LINT_ARG_TOP=c_sub
+M1="$(cksum < "$SHW/reports/lint/m_one.md" 2>/dev/null)"
+M2="$(cksum < "$SHW/reports/lint/m_two.md" 2>/dev/null)"
+rm -f "$TMP/vl_called"
+expect_ok "I14 shared: LINT_ARG_TOP=m_two in the environment, the value of ip.mk wins (I14)" \
+    env "${MK_ENV_UNSET[@]}" LINT_ARG_TOP=m_two make -C "$SHW" --no-print-directory lint HDL_TOP=m_one
+expect_eq "  m_one.md names m_one; m_two.md unchanged (I3)" "m_one $M2" \
+    "$(sh_field m_one Top) $(cksum < "$SHW/reports/lint/m_two.md" 2>/dev/null)"
+expect_ok "I14 shared: the same under make -e (I14)" \
+    env "${MK_ENV_UNSET[@]}" LINT_ARG_TOP=m_two make -C "$SHW" --no-print-directory -e lint HDL_TOP=m_one
+expect_eq "  m_one.md names m_one; m_two.md unchanged (I3)" "m_one $M2" \
+    "$(sh_field m_one Top) $(cksum < "$SHW/reports/lint/m_two.md" 2>/dev/null)"
+
+# I15 (review CR-2101): a project below ip_projects/ai/ is a project of
+# the kind ai whatever kind value it gets; run_lint.sh refuses, before
+# Verilator runs, a design file and an include directory whose physical
+# path is below src/hdl/private/. So no make variable (HDL_KIND,
+# LINT_INCDIRS, LINT_INCDIR_CANDIDATES; command line, or the
+# environment with make -e) brings private code or headers into an ai
+# project. Projects below ip_projects/private/ and ip_projects/import/
+# are unaffected.
+# The refusals of run_lint.sh for a project below ip_projects/ai/ with
+# the kind value <k> (ai: I13 wording; private or import: I15 wording).
+i15_why() { if [[ "$1" == ai ]]; then echo 'of the kind ai'; else echo "below ip_projects/ai/ \\(HDL_KIND $1\\)"; fi; }
+i15_file_pat() { echo "HDL_FILES of a project $(i15_why "$1") must not name a file below src/hdl/private/"; }
+i15_inc_pat() { echo "Include directory of a project $(i15_why "$1") must not be in src/hdl/private/"; }
+# Both a file and an include directory are private: either refusal.
+i15_any_pat() { echo "($(i15_file_pat "$1")|$(i15_inc_pat "$1"))"; }
+PINC_ABS="$WS/src/hdl/private/v_src/common/include"
+GEN_FILE="../../../../src/hdl/ai/v_src/mem/t_gen/t_gen.sv"
+# A module of the ai project that includes p_only.svh, a header that
+# exists only in the private shared include.
+printf '`define P_ONLY_W 4\n' > "$CMN/include/p_only.svh"
+printf '`include "p_only.svh"\nmodule t_p15 (output logic [`P_ONLY_W-1:0] q_o);\n    assign q_o = '"'"'0;\nendmodule\n' \
+    > "$W/ai/v_src/mem/t_gen/t_p15.sv"
+P15_FILE="../../../../src/hdl/ai/v_src/mem/t_gen/t_p15.sv"
+# lint_reports <project dir>: checksums of its reports/lint files.
+lint_reports() {
+    (cd "$1/reports/lint" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)
+}
+# i15_refused <name> <pattern> <project dir> <command...>: refused,
+# Verilator not run, reports/lint of that project unchanged.
+i15_refused() {
+    local name="$1" pat="$2" d="$3" rb
+    shift 3
+    rm -f "$TMP/vl_called"
+    rb="$(lint_reports "$d")"
+    expect_fail "$name" "$pat" "$@"
+    expect_eq "  Verilator not run" no "$([[ -e "$TMP/vl_called" ]] && echo yes || echo no)"
+    expect_eq "  reports/lint unchanged" "$rb" "$(lint_reports "$d")"
+}
+mkg() { make -C "$GEN" --no-print-directory "$@"; }
+expect_ok "fixture: the ai project t_gen has a summary before the I15 rows" test -f "$GEN/reports/lint/SUMMARY.md"
+for k in private import; do
+    i15_refused "I15 ordinary ai: make lint HDL_KIND=$k with a file of src/hdl/private/ refused (A7, I15)" \
+        "$(i15_any_pat "$k")" "$GEN" mkg lint "HDL_KIND=$k" HDL_TOP=t_gen "HDL_FILES=$GEN_FILE $PRV_REL"
+    i15_refused "I15 ordinary ai: make lint HDL_KIND=$k with a module that includes p_only.svh refused (A7, I12, I15)" \
+        "$(i15_inc_pat "$k")" "$GEN" mkg lint "HDL_KIND=$k" HDL_TOP=t_p15 "HDL_FILES=$P15_FILE"
+done
+for v in LINT_INCDIRS LINT_INCDIR_CANDIDATES; do
+    i15_refused "I15 ordinary ai: $v=<private shared include> on the command line refused (A7, I12, I15)" \
+        "$(i15_inc_pat ai)" "$GEN" mkg lint HDL_TOP=t_p15 "HDL_FILES=$P15_FILE" "$v=$PINC_ABS"
+    i15_refused "I15 ordinary ai: $v=<private shared include> from the environment with make -e refused (A7, I12, I15)" \
+        "$(i15_inc_pat ai)" "$GEN" env "${MK_ENV_UNSET[@]}" "$v=$PINC_ABS" \
+        make -C "$GEN" --no-print-directory -e lint HDL_TOP=t_p15 "HDL_FILES=$P15_FILE"
+done
+# The shared project of ai/peripheral.
+expect_ok "fixture: the shared ai project has m_one.md before the I15 rows" test -f "$SHW/reports/lint/m_one.md"
+i15_refused "I15 shared ai: make lint HDL_KIND=private HDL_TOP=m_one refused (the private shared include) (A7, I15)" \
+    "$(i15_inc_pat private)" "$SHW" shlint HDL_KIND=private HDL_TOP=m_one
+sh_mk "HDL_FILES_m_prv = $SHS_R/m_one.sv \$(RTL_SRC_DIR)/hdl/private/v_src/common/c_sub.sv"
+i15_refused "I15 shared ai: make lint HDL_KIND=import with HDL_FILES_<module> naming a file of src/hdl/private/ refused (A7, I15)" \
+    "$(i15_any_pat import)" "$SHW" shlint HDL_KIND=import HDL_TOP=m_prv
+sh_mk
+i15_refused "I15 shared ai: LINT_INCDIRS=<private shared include> on the command line refused (A7, I15)" \
+    "$(i15_inc_pat ai)" "$SHW" shlint HDL_TOP=m_one "LINT_INCDIRS=$PINC_ABS"
+i15_refused "I15 shared ai: LINT_INCDIR_CANDIDATES=<private shared include> with make -e refused (A7, I15)" \
+    "$(i15_inc_pat ai)" "$SHW" env "${MK_ENV_UNSET[@]}" "LINT_INCDIR_CANDIDATES=$PINC_ABS" \
+    make -C "$SHW" --no-print-directory -e lint HDL_TOP=m_one
+# Direct calls of run_lint.sh: the place decides, also with the kind
+# value private.
+# lint_call <VAR=value>...: run_lint.sh with the variables that ip.mk
+# exports (defaults: the private project t_lint), then the given ones.
+lint_call() {
+    env LINT_ARG_PROJECT="$IP" LINT_ARG_SHARED= LINT_ARG_KIND=private LINT_ARG_TOP=t_top \
+        LINT_ARG_FILES="$SRC/t_top.sv" LINT_ARG_DEFINES= LINT_ARG_INCDIRS= "$@" "$WS/common/scripts/run_lint.sh"
+}
+i15_refused "I15 direct call: kind value private at the place ip_projects/ai/, a file of src/hdl/private/ refused (A7, I15)" \
+    "$(i15_file_pat private)" "$GEN" lint_call LINT_ARG_PROJECT="$GEN" LINT_ARG_KIND=private LINT_ARG_TOP=t_gen \
+    LINT_ARG_FILES="$W/ai/v_src/mem/t_gen/t_gen.sv $CMN/c_sub.sv"
+i15_refused "I15 direct call: kind value private at the place ip_projects/ai/, the private shared include refused (A7, I15)" \
+    "$(i15_inc_pat private)" "$GEN" lint_call LINT_ARG_PROJECT="$GEN" LINT_ARG_KIND=private LINT_ARG_TOP=t_p15 \
+    LINT_ARG_FILES="$W/ai/v_src/mem/t_gen/t_p15.sv" LINT_ARG_INCDIRS="$PINC_ABS"
+i15_refused "I15 direct call: kind value import at the place ip_projects/ai/, the private shared include refused (A7, I15)" \
+    "$(i15_inc_pat import)" "$GEN" lint_call LINT_ARG_PROJECT="$GEN" LINT_ARG_KIND=import LINT_ARG_TOP=t_p15 \
+    LINT_ARG_FILES="$W/ai/v_src/mem/t_gen/t_p15.sv" LINT_ARG_INCDIRS="$PINC_ABS"
+# Controls: private and import projects keep the private file and
+# include; an ai project with ai files and the ai category include
+# passes.
+rm -f "$TMP/vl_called"
+expect_ok "I15 control: private project with a file of src/hdl/private/ and the private shared include PASS (I4, I15)" lint
+expect_eq "  Verilator run" yes "$(called)"
+expect_eq "  the private shared include is listed first (I4)" "$CMN_INC" "$(summary_incdirs | head -n 1)"
+rm -f "$TMP/vl_called"
+expect_ok "I15 control: private project with LINT_INCDIRS=<private shared include> on the command line PASS (I15)" \
+    lint "LINT_INCDIRS=$PINC_ABS"
+expect_eq "  Verilator run" yes "$(called)"
+rm -f "$TMP/vl_called"
+expect_ok "I15 control: import project with a file of src/hdl/private/ and the private shared include PASS (I4, I15)" \
+    make -C "$GENI" --no-print-directory lint HDL_TOP=t_geni \
+    "HDL_FILES=../../../../src/hdl/import/v_src/bus/t_geni/t_geni.sv $PRV_REL"
+expect_eq "  Verilator run" yes "$(called)"
+expect_eq "  the private shared include is listed first (I4)" "$CMN_INC" "$(summary_incdirs "$GENI/reports/lint/SUMMARY.md" | head -n 1)"
+mkdir -p "$W/ai/v_src/mem/common/include"
+rm -f "$TMP/vl_called"
+expect_ok "I15 control: ai project with ai files only and the ai category include PASS (I12, I15)" \
+    mkg lint HDL_TOP=t_p15 "HDL_FILES=$P15_FILE"
+expect_eq "  Verilator run" yes "$(called)"
+expect_eq "  the ai category common include, then its own include; no private shared include (I12)" \
+    "$(printf '%s\n' ../../../../src/hdl/ai/v_src/mem/common/include ../../../../src/hdl/ai/v_src/mem/t_gen/include)" \
+    "$(summary_incdirs "$GEN/reports/lint/SUMMARY.md")"
+rm_empty "$W/ai/v_src/mem/common/include"
+rm -f "$TMP/vl_called"
+expect_ok "I15 control: direct call, kind value private at a private place with a private file PASS (I15)" \
+    lint_call LINT_ARG_FILES="$SRC/t_top.sv $CMN/c_sub.sv" LINT_ARG_INCDIRS="$PINC_ABS"
+expect_eq "  Verilator run" yes "$(called)"
+
+# CR-2105: src/hdl/private as a symbolic link to another directory of
+# the same workspace: a file named through the link and a file named
+# by its physical path are refused in an ai project. The fixture uses
+# absolute paths below the temporary workspace only.
+mv "$WS/src/hdl/private" "$WS/priv_real"
+ln -s "$WS/priv_real" "$WS/src/hdl/private"
+i15_refused "CR-2105 ordinary ai: src/hdl/private is a link; a file named through it refused (A7, I13, CR-2105)" \
+    "$I13_PAT" "$GEN" mkg lint HDL_TOP=t_gen \
+    'HDL_FILES=$(RTL_SRC_DIR)/hdl/ai/v_src/mem/t_gen/t_gen.sv $(RTL_SRC_DIR)/hdl/private/v_src/common/c_sub.sv'
+i15_refused "CR-2105 ordinary ai: src/hdl/private is a link; the file named by its physical path refused (A7, I13, CR-2105)" \
+    "$I13_PAT" "$GEN" mkg lint HDL_TOP=t_gen "HDL_FILES=$GEN_FILE $WS/priv_real/v_src/common/c_sub.sv"
+i15_refused "CR-2105 direct call: src/hdl/private is a link; its include by the physical path refused (A7, I15, CR-2105)" \
+    "$(i15_inc_pat ai)" "$GEN" lint_call LINT_ARG_PROJECT="$GEN" LINT_ARG_KIND=ai LINT_ARG_TOP=t_p15 \
+    LINT_ARG_FILES="$W/ai/v_src/mem/t_gen/t_p15.sv" LINT_ARG_INCDIRS="$WS/priv_real/v_src/common/include"
+rm -f "$WS/src/hdl/private"
+mv "$WS/priv_real" "$WS/src/hdl/private"
+expect_ok "fixture: src/hdl/private restored as a directory (CR-2105)" \
+    test -d "$WS/src/hdl/private/v_src/common" -a ! -L "$WS/src/hdl/private"
+rm -f "$CMN/include/p_only.svh" "$W/ai/v_src/mem/t_gen/t_p15.sv"
+
+# CR-2102: the fail-closed checks of the kind and shared values that
+# ip.mk passes; only a direct call reaches them. Verilator does not
+# run, the reports stay.
+for kv in '' AI 'ai ' Ai; do
+    i15_refused "CR-2102 direct call: LINT_ARG_KIND '$kv' refused" "Invalid LINT_ARG_KIND: '$kv'" "$IP" \
+        lint_call "LINT_ARG_KIND=$kv"
+done
+i15_refused "CR-2102 direct call: LINT_ARG_SHARED 2 refused" "Invalid LINT_ARG_SHARED: '2'" "$IP" \
+    lint_call LINT_ARG_SHARED=2
+
+if [[ "$HAVE_VL" != 1 ]]; then
+    for c in "shared: m_one with the category header" "shared: m_two warnings" \
+        "shared: m_one.md unchanged by m_two" "ordinary: header through the category common include" \
+        "I12: ai (ordinary, shared) does not find a private shared header; private and import do"; do
+        not_tested "$c"
+    done
+else
+    write_env 1
+    expect_ok "shared (Verilator): m_one with the header of the category common include PASS (C6)" \
+        shlint HDL_TOP=m_one
+    expect_grep "shared (Verilator): m_one.md Result PASS (C5)" '^- Result   : PASS$' "$SHW/reports/lint/m_one.md"
+    M1="$(cksum < "$SHW/reports/lint/m_one.md" 2>/dev/null)"
+    expect_ok "shared (Verilator): m_two with its submodule PASS (C5)" shlint HDL_TOP=m_two
+    expect_eq "shared (Verilator): m_two.md lists the WIDTHTRUNC of its submodule m_sub (C5)" 1 \
+        "$(grep -cE '^WIDTHTRUNC \| \.\./\.\./\.\./\.\./src/hdl/ai/v_src/peripheral/common/m_sub\.sv:' \
+            "$SHW/reports/lint/m_two.md")"
+    kept "shared (Verilator): m_one.md unchanged by the m_two run (I3)" "$SHW/reports/lint/m_one.md" "$M1"
+    mv "$SHS/include" "$TMP/sh_inc.off"
+    expect_fail "shared (Verilator): without the category common include the header is missing" "Lint FAIL" \
+        shlint HDL_TOP=m_one
+    mv "$TMP/sh_inc.off" "$SHS/include"
+    # An ordinary IP includes a header of its category common include.
+    printf '`define T_CAT_ONE 1'"'"'b1\n' > "$W/private/v_src/peripheral/common/include/t_cat_h.svh"
+    cat > "$SRC/t_cat_top.sv" <<'EOF'
+`include "t_cat_h.svh"
+`default_nettype none
+module t_cat_top (
+    output logic one_o
+);
+    assign one_o = `T_CAT_ONE;
+endmodule
+`default_nettype wire
+EOF
+    expect_ok "ordinary (Verilator): header through the category common include PASS (C6)" \
+        lint HDL_TOP=t_cat_top "HDL_FILES=$S/t_cat_top.sv"
+    expect_grep "ordinary (Verilator): SUMMARY.md Result PASS (C5)" '^- Result   : PASS$' "$SUMMARY"
+    write_mk ai peripheral
+    # Part C (I13): the ai project lints a copy below src/hdl/ai/ (it
+    # may not list a file below src/hdl/private/).
+    cp "$SRC/t_cat_top.sv" "$W/ai/v_src/peripheral/t_lint_ai/t_cat_top.sv"
+    expect_fail "ordinary (Verilator): the category common include of another kind is not used (C6)" "Lint FAIL" \
+        lint HDL_TOP=t_cat_top "HDL_FILES=../../../../src/hdl/ai/v_src/peripheral/t_lint_ai/t_cat_top.sv"
+    expect_grep "  the header t_cat_h.svh is listed as missing (C6)" "t_cat_h\\.svh" "$SUMMARY"
+    write_mk private peripheral
+    rm -f "$SRC/t_cat_top.sv" "$W/private/v_src/peripheral/common/include/t_cat_h.svh" \
+        "$W/ai/v_src/peripheral/t_lint_ai/t_cat_top.sv"
+
+    # I12: a header that exists only in the private shared include is
+    # not found from the kind ai (ordinary and shared project), as in a
+    # clone; the same module of the kind private or import finds it
+    # (I4); the category common include of ai still works.
+    printf '`define P_ONLY_W 4\n' > "$CMN/include/p_only.svh"
+    p_mod() {
+        printf '`include "p_only.svh"\n`default_nettype none\nmodule %s (\n' "$1"
+        printf '    input  wire logic [`P_ONLY_W-1:0] d_i,\n    output logic      [`P_ONLY_W-1:0] q_o\n);\n'
+        printf '    assign q_o = ~d_i;\nendmodule\n`default_nettype wire\n'
+    }
+    GEN_F="../../../../src/hdl/ai/v_src/mem/t_gen/t_pinc.sv"
+    p_mod t_pinc > "$W/ai/v_src/mem/t_gen/t_pinc.sv"
+    expect_fail "I12 ordinary ai (Verilator): a header only in the private shared include is not found (A7, I12)" \
+        "Lint FAIL" make -C "$GEN" --no-print-directory lint HDL_TOP=t_pinc "HDL_FILES=$GEN_F"
+    expect_grep "  the log names the missing p_only.svh (I12)" "Cannot find include file.*p_only\\.svh" \
+        "$GEN/reports/lint/lint.log"
+    mkdir -p "$W/ai/v_src/mem/common/include"
+    printf '`define P_ONLY_W 4\n' > "$W/ai/v_src/mem/common/include/p_only.svh"
+    expect_ok "I12 ordinary ai (Verilator): the header in the ai category common include is found (C6, I12)" \
+        make -C "$GEN" --no-print-directory lint HDL_TOP=t_pinc "HDL_FILES=$GEN_F"
+    expect_grep "  SUMMARY.md Result PASS (C6, I12)" '^- Result   : PASS$' "$GEN/reports/lint/SUMMARY.md"
+    rm -f "$W/ai/v_src/mem/common/include/p_only.svh"
+    rm_empty "$W/ai/v_src/mem/common/include"
+    p_mod t_pinc > "$SRC/t_pinc.sv"
+    expect_ok "I12 ordinary private (Verilator): the same module finds the private shared header (I4)" \
+        lint HDL_TOP=t_pinc "HDL_FILES=$S/t_pinc.sv"
+    expect_ok "fixture: make ip NAME=t_ilint CATEGORY=mem KIND=import" \
+        make -C "$WS" --no-print-directory ip NAME=t_ilint CATEGORY=mem KIND=import
+    p_mod t_pinc > "$W/import/v_src/mem/t_ilint/t_pinc.sv"
+    expect_ok "I12 ordinary import (Verilator): the same module finds the private shared header (I4)" \
+        make -C "$WS/ip_projects/import/mem/t_ilint" --no-print-directory lint HDL_TOP=t_pinc \
+        "HDL_FILES=../../../../src/hdl/import/v_src/mem/t_ilint/t_pinc.sv"
+    p_mod m_pinc > "$SHS/m_pinc.sv"
+    sh_mk "HDL_FILES_m_pinc = $SHS_R/m_pinc.sv"
+    expect_fail "I12 shared ai (Verilator): a header only in the private shared include is not found (A7, I12)" \
+        "Lint FAIL" shlint HDL_TOP=m_pinc
+    expect_grep "  the log names the missing p_only.svh (I12)" "Cannot find include file.*p_only\\.svh" \
+        "$SHW/reports/lint/lint.log"
+    sh_mk
+    rm -f "$CMN/include/p_only.svh" "$SRC/t_pinc.sv" "$W/ai/v_src/mem/t_gen/t_pinc.sv" \
+        "$W/import/v_src/mem/t_ilint/t_pinc.sv" "$SHS/m_pinc.sv"
+fi
+rm_empty "$W/private/v_src/peripheral/common/include" "$W/ai/v_src/bus/common/include" \
+    "$W/import/v_src/peripheral/common/include" "$W/private/v_src/bus/common/include" \
+    "$W/private/vhd_src/peripheral/common/include"
+write_env "$HAVE_VL"
 
 # ============================================================
 # Summary

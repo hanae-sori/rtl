@@ -32,23 +32,61 @@ include $(dir $(lastword $(MAKEFILE_LIST)))common.mk
 #   LINT_DEFINES Space-separated NAME or NAME=VALUE defines. An
 #                exported LINT_DEFINES is also used ('?='); the
 #                SUMMARY.md Defines line shows the value.
+# Shared project (PROJECT_NAME exactly common:
+# ip_projects/<kind>/<category>/common/, the modules shared by the
+# IPs of one category): it holds several modules, and make lint
+# and make sim take one of them, HDL_TOP=<module>, from the make
+# command line only (a value from the environment or a makefile is
+# refused; one given through MAKEFLAGS or GNUMAKEFLAGS in the
+# environment is a command-line value for make and is not
+# refused). The files of the module are HDL_FILES_<module> instead
+# of HDL_FILES (SIM_TOP_<module>, SIM_FILES_<module> and
+# SIM_CPP_FILES_<module> for make sim, below), and the summaries
+# are reports/lint/<module>.md and reports/sim/<module>.md instead
+# of SUMMARY.md. The scripts check that the project directory is
+# named common exactly when PROJECT_NAME is.
 # Include directories (LINT_INCDIRS), in this order, each only
 # where it exists (DESIGN_RULES.md Source Tree):
 #   $(RTL_SRC_DIR)/hdl/private/v_src/common/include
+#   $(RTL_SRC_DIR)/hdl/$(HDL_KIND)/v_src/$(HDL_CATEGORY)/common/include
 #   $(RTL_SRC_DIR)/hdl/$(HDL_KIND)/v_src/$(HDL_CATEGORY)/$(PROJECT_NAME)/include
-# Both are expanded when make lint runs ('='), from the values of
+# (in a shared project the last two are one directory, given once).
+# With HDL_KIND ai the first one is left out: ai code builds from the
+# repository alone (DESIGN_RULES.md Shared RTL Sources), so an ai
+# module that includes rtl_defs.svh or rtl_func.svh fails here as
+# in a clone.
+# They are expanded when make lint runs ('='), from the values of
 # HDL_KIND and HDL_CATEGORY that the checks of the lint recipe
 # accept (PROJECT_NAME and RTL_SRC_DIR are not checked), also when
 # the project Makefile assigns them after its include line; the
 # values are stripped as the checks see them (make keeps trailing
 # blanks, for example before a comment).
 # The values reach run_lint.sh as environment variables, never
-# as recipe shell text, so it validates them unchanged.
+# as recipe shell text, so it validates them unchanged. The
+# variables that pass them (LINT_ARG_*, SIM_ARG_*, PKG_ARG_*) are set
+# here only: lint, sim, package and release stop when one of them is
+# given on the make command line (args_check).
+# With HDL_KIND ai, or in a project below ip_projects/ai/, lint and
+# sim refuse a file of HDL_FILES (or HDL_FILES_<module>) and an
+# include directory in src/hdl/private/ (run_lint.sh, run_sim.sh).
+
+# args_check: stops a recipe when one of the variables named in $(1)
+# comes from the make command line (it would replace the value set
+# here); cmdline_args: those names.
+override cmdline_args = $(strip $(foreach v,$(1),$(if $(filter command,$(firstword $(origin $(v)))),$(v))))
+override args_check   = $(if $(call cmdline_args,$(1)),$(error $(call cmdline_args,$(1)) cannot be given on the make command line: ip.mk sets these values for the scripts))
+
+# IP_SHARED: 1 in a shared project, else empty. shared_top_check:
+# stops a lint or sim recipe of a shared project when HDL_TOP is
+# not given on the command line; $(1) is the call to show.
+override IP_SHARED        = $(if $(and $(filter common,$(PROJECT_NAME)),$(filter 1,$(words $(PROJECT_NAME)))),1)
+override shared_top_check = $(if $(IP_SHARED),$(if $(filter-out undefined command,$(firstword $(origin HDL_TOP))),$(error HDL_TOP is given on the make command line only in a shared project (from: $(origin HDL_TOP))),$(if $(strip $(HDL_TOP)),,$(error HDL_TOP is required in a shared project: $(1)))))
 
 RTL_SRC_DIR    := $(RTL_ROOT)/src
 LINT_INCDIR_CANDIDATES = \
-    $(RTL_SRC_DIR)/hdl/private/v_src/common/include \
-    $(RTL_SRC_DIR)/hdl/$(strip $(HDL_KIND))/v_src/$(strip $(HDL_CATEGORY))/$(strip $(PROJECT_NAME))/include
+    $(if $(filter ai,$(strip $(HDL_KIND))),,$(RTL_SRC_DIR)/hdl/private/v_src/common/include) \
+    $(RTL_SRC_DIR)/hdl/$(strip $(HDL_KIND))/v_src/$(strip $(HDL_CATEGORY))/common/include \
+    $(if $(IP_SHARED),,$(RTL_SRC_DIR)/hdl/$(strip $(HDL_KIND))/v_src/$(strip $(HDL_CATEGORY))/$(strip $(PROJECT_NAME))/include)
 LINT_INCDIRS   = $(foreach d,$(LINT_INCDIR_CANDIDATES), \
                     $(patsubst %/.,%,$(wildcard $(d)/.)))
 LINT_DEFINES   ?=
@@ -71,14 +109,18 @@ override lint_value_ok   = $(and $(if $(filter environment,$(firstword $(origin 
 .PHONY: lint
 
 lint: export LINT_ARG_PROJECT = $(PROJECT_DIR)
+lint: export LINT_ARG_SHARED  = $(IP_SHARED)
+lint: export LINT_ARG_KIND    = $(strip $(HDL_KIND))
 lint: export LINT_ARG_TOP     = $(HDL_TOP)
-lint: export LINT_ARG_FILES   = $(HDL_FILES)
+lint: export LINT_ARG_FILES   = $(if $(IP_SHARED),$(HDL_FILES_$(HDL_TOP)),$(HDL_FILES))
 lint: export LINT_ARG_DEFINES = $(LINT_DEFINES)
 lint: export LINT_ARG_INCDIRS = $(LINT_INCDIRS)
 lint:
+	@$(call args_check,LINT_ARG_PROJECT LINT_ARG_SHARED LINT_ARG_KIND LINT_ARG_TOP LINT_ARG_FILES LINT_ARG_DEFINES LINT_ARG_INCDIRS)
 	@$(if $(call lint_value_ok,HDL_KIND,$(HDL_KINDS)),,$(error HDL_KIND must be set in the project Makefile to one of: $(HDL_KINDS), as make ip writes it (value: '$(HDL_KIND)', from: $(origin HDL_KIND))))
 	@$(if $(filter ERROR,$(HDL_CATEGORIES)),$(error The category list is refused (see the [ERROR] line above): common/scripts/hdl_categories.txt))
 	@$(if $(call lint_value_ok,HDL_CATEGORY,$(filter-out ERROR,$(HDL_CATEGORIES))),,$(error HDL_CATEGORY must be set in the project Makefile to one of: $(filter-out ERROR,$(HDL_CATEGORIES)) (common/scripts/hdl_categories.txt), as make ip writes it (value: '$(HDL_CATEGORY)', from: $(origin HDL_CATEGORY))))
+	@$(call shared_top_check,make lint HDL_TOP=<module>)
 	@"$(SCRIPT_DIR)/run_lint.sh"
 
 # ============================================================
@@ -103,10 +145,14 @@ lint:
 #   SIM_CPP_FILES  .cpp and .cc files of the C++ testbench (it
 #                  drives the design top HDL_TOP), same places.
 #   SIM_DEFINES    Space-separated NAME or NAME=VALUE defines.
+# In a shared project (see Lint) make sim HDL_TOP=<module> takes
+# SIM_TOP_<module>, SIM_FILES_<module> and SIM_CPP_FILES_<module>,
+# whose files lie in the project's src/tb/<module>/ or the
+# workspace src/tb/common/; SIM_DEFINES stays one for the project.
 # Include directories: those of lint, then
-# $(RTL_SRC_DIR)/tb/common/include and the project's src/tb, each
-# only where it exists. Result rule, outputs and the ways:
-# common/scripts/run_sim.sh.
+# $(RTL_SRC_DIR)/tb/common/include and the project's src/tb (in a
+# shared project its src/tb/<module>), each only where it exists.
+# Result rule, outputs and the ways: common/scripts/run_sim.sh.
 
 SIM_TOP        ?=
 SIM_FILES      ?=
@@ -114,27 +160,31 @@ SIM_CPP_FILES  ?=
 SIM_DEFINES    ?=
 SIM_INCDIR_CANDIDATES = $(LINT_INCDIR_CANDIDATES) \
     $(RTL_SRC_DIR)/tb/common/include \
-    $(PROJECT_DIR)/src/tb
+    $(PROJECT_DIR)/src/tb$(if $(IP_SHARED),/$(HDL_TOP))
 SIM_INCDIRS    = $(foreach d,$(SIM_INCDIR_CANDIDATES), \
                     $(patsubst %/.,%,$(wildcard $(d)/.)))
 
 .PHONY: sim
 
 sim: export SIM_ARG_PROJECT   = $(PROJECT_DIR)
+sim: export SIM_ARG_SHARED    = $(IP_SHARED)
+sim: export SIM_ARG_KIND      = $(strip $(HDL_KIND))
 sim: export SIM_ARG_TOP       = $(HDL_TOP)
-sim: export SIM_ARG_FILES     = $(HDL_FILES)
-sim: export SIM_ARG_TB_TOP    = $(SIM_TOP)
-sim: export SIM_ARG_TB_FILES  = $(SIM_FILES)
-sim: export SIM_ARG_CPP_FILES = $(SIM_CPP_FILES)
+sim: export SIM_ARG_FILES     = $(if $(IP_SHARED),$(HDL_FILES_$(HDL_TOP)),$(HDL_FILES))
+sim: export SIM_ARG_TB_TOP    = $(if $(IP_SHARED),$(SIM_TOP_$(HDL_TOP)),$(SIM_TOP))
+sim: export SIM_ARG_TB_FILES  = $(if $(IP_SHARED),$(SIM_FILES_$(HDL_TOP)),$(SIM_FILES))
+sim: export SIM_ARG_CPP_FILES = $(if $(IP_SHARED),$(SIM_CPP_FILES_$(HDL_TOP)),$(SIM_CPP_FILES))
 sim: export SIM_ARG_DEFINES   = $(SIM_DEFINES)
 sim: export SIM_ARG_INCDIRS   = $(SIM_INCDIRS)
 sim: export SIM_ARG_SIMULATOR = $(SIMULATOR)
 sim: export SIM_ARG_TB        = $(TB)
 sim:
+	@$(call args_check,SIM_ARG_PROJECT SIM_ARG_SHARED SIM_ARG_KIND SIM_ARG_TOP SIM_ARG_FILES SIM_ARG_TB_TOP SIM_ARG_TB_FILES SIM_ARG_CPP_FILES SIM_ARG_DEFINES SIM_ARG_INCDIRS SIM_ARG_SIMULATOR SIM_ARG_TB)
 	@$(if $(filter-out undefined command,$(firstword $(origin SIMULATOR)) $(firstword $(origin TB))),$(error SIMULATOR and TB are given on the make command line only (from: $(origin SIMULATOR), $(origin TB))))
 	@$(if $(call lint_value_ok,HDL_KIND,$(HDL_KINDS)),,$(error HDL_KIND must be set in the project Makefile to one of: $(HDL_KINDS), as make ip writes it (value: '$(HDL_KIND)', from: $(origin HDL_KIND))))
 	@$(if $(filter ERROR,$(HDL_CATEGORIES)),$(error The category list is refused (see the [ERROR] line above): common/scripts/hdl_categories.txt))
 	@$(if $(call lint_value_ok,HDL_CATEGORY,$(filter-out ERROR,$(HDL_CATEGORIES))),,$(error HDL_CATEGORY must be set in the project Makefile to one of: $(filter-out ERROR,$(HDL_CATEGORIES)) (common/scripts/hdl_categories.txt), as make ip writes it (value: '$(HDL_CATEGORY)', from: $(origin HDL_CATEGORY))))
+	@$(call shared_top_check,make sim HDL_TOP=<module> [SIMULATOR=verilator|xsim] [TB=sv|cpp])
 	@"$(SCRIPT_DIR)/run_sim.sh"
 
 # ============================================================
@@ -149,17 +199,21 @@ sim:
 # ip/hanaesori/<ver>/<ip_name>_v<major>_<minor>/ (ALLOW_IP_RELEASE=1
 # in local/env.sh; never over an existing release; never for an IP
 # of the release list). Checks: common/scripts/run_package.sh.
+# Both are refused in a shared project (see Lint): it is not one IP.
 
 .PHONY: package release
 
 package release: export PKG_ARG_PROJECT  = $(PROJECT_DIR)
+package release: export PKG_ARG_SHARED   = $(IP_SHARED)
 package release: export PKG_ARG_KIND     = $(strip $(HDL_KIND))
 package release: export PKG_ARG_CATEGORY = $(strip $(HDL_CATEGORY))
 package release: export PKG_ARG_TOP      = $(HDL_TOP)
 package release: export PKG_ARG_FILES    = $(HDL_FILES)
 
 package:
+	@$(call args_check,PKG_ARG_PROJECT PKG_ARG_SHARED PKG_ARG_KIND PKG_ARG_CATEGORY PKG_ARG_TOP PKG_ARG_FILES)
 	@"$(SCRIPT_DIR)/run_package.sh" package
 
 release:
+	@$(call args_check,PKG_ARG_PROJECT PKG_ARG_SHARED PKG_ARG_KIND PKG_ARG_CATEGORY PKG_ARG_TOP PKG_ARG_FILES)
 	@"$(SCRIPT_DIR)/run_package.sh" release

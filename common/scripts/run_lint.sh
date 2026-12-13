@@ -11,8 +11,18 @@ set -euo pipefail
 # shell text:
 #   LINT_ARG_PROJECT  Project directory
 #                     (ip_projects/<kind>/<category>/<ip_name>).
-#   LINT_ARG_TOP      Top module (HDL_TOP).
-#   LINT_ARG_FILES    .sv and .v files (HDL_FILES).
+#   LINT_ARG_SHARED   1 in the shared project of a category
+#                     (PROJECT_NAME common), else empty; the
+#                     project directory must be named common
+#                     exactly when it is 1.
+#   LINT_ARG_KIND     HDL_KIND of the project Makefile (private,
+#                     import or ai). With ai, or in a project below
+#                     ip_projects/ai/, no file and no include
+#                     directory in src/hdl/private/ is accepted.
+#   LINT_ARG_TOP      Top module (HDL_TOP; in a shared project the
+#                     module, from the make command line).
+#   LINT_ARG_FILES    .sv and .v files (HDL_FILES; in a shared
+#                     project HDL_FILES_<module>).
 #   LINT_ARG_DEFINES  NAME or NAME=VALUE defines (LINT_DEFINES).
 #   LINT_ARG_INCDIRS  Include directories.
 # Files and include directories must be inside the workspace;
@@ -22,7 +32,11 @@ set -euo pipefail
 #   reports/lint/lint.log    Full log (local, not tracked).
 #   reports/lint/SUMMARY.md  Summary (local, not tracked: the
 #                            root .gitignore ignores the *.md of
-#                            an IP project's reports/lint/).
+#                            an IP project's reports/lint/). In a
+#                            shared project
+#                            reports/lint/<module>.md instead (a
+#                            module named SUMMARY, in any letter
+#                            case, is refused there).
 # PASS: exit code 0 and no %Error line. Warnings never fail.
 # Compatible with macOS Bash 3.2 and POSIX awk.
 
@@ -38,6 +52,8 @@ if [[ -z "${LINT_ARG_PROJECT:-}" ]]; then
 fi
 
 PROJECT_ARG="$LINT_ARG_PROJECT"
+SHARED="${LINT_ARG_SHARED:-}"
+KIND="${LINT_ARG_KIND:-}"
 TOP="${LINT_ARG_TOP:-}"
 DEFINES="${LINT_ARG_DEFINES:-}"
 INCDIRS="${LINT_ARG_INCDIRS:-}"
@@ -54,6 +70,21 @@ if [[ "$IP_REL" == "$PROJECT_DIR" || ! "$IP_REL" =~ $IP_DIR_PATTERN ||
     echo "[ERROR] Not an IP project directory (ip_projects/<kind>/<category>/<ip_name>): $PROJECT_ARG"
     exit 1
 fi
+# The shared project of a category: PROJECT_NAME common and the
+# place ip_projects/<kind>/<category>/common, both or neither.
+if [[ "$SHARED" != "" && "$SHARED" != 1 ]]; then
+    echo "[ERROR] Invalid LINT_ARG_SHARED: '$SHARED'"
+    exit 1
+fi
+if [[ "${IP_REL##*/}" == common && "$SHARED" != 1 ||
+      "${IP_REL##*/}" != common && "$SHARED" == 1 ]]; then
+    echo "[ERROR] PROJECT_NAME of the project Makefile is common exactly in the shared project ip_projects/<kind>/<category>/common: $PROJECT_ARG"
+    exit 1
+fi
+case "$KIND" in
+    private|import|ai) ;;
+    *) echo "[ERROR] Invalid LINT_ARG_KIND: '$KIND'"; exit 1 ;;
+esac
 cd "$PROJECT_DIR"
 
 # Relative path from PROJECT_DIR to an absolute path.
@@ -84,6 +115,35 @@ in_workspace() {
     [[ "$1" == "$RTL_ROOT" || "$1" == "$RTL_ROOT"/* ]]
 }
 
+# ai code builds from the repository alone: a project counts as ai by
+# its kind value or by its place (ip_projects/ai/), and then no design
+# file and no include directory may lie in src/hdl/private/ (physical
+# paths, compared also with the physical path of that directory).
+AI=""
+AI_WHY="of the kind ai"
+if [[ "$KIND" == ai ]]; then
+    AI=1
+elif [[ "${IP_REL%%/*}" == ai ]]; then
+    AI=1
+    AI_WHY="below ip_projects/ai/ (HDL_KIND $KIND)"
+fi
+PRIVATE_ROOTS=("$RTL_ROOT/src/hdl/private")
+if [[ -n "$AI" && -d "$RTL_ROOT/src/hdl/private" ]]; then
+    private_phys="$(cd -P -- "$RTL_ROOT/src/hdl/private" && pwd -P)" ||
+        { echo "[ERROR] Cannot resolve src/hdl/private/ of the workspace."; exit 1; }
+    PRIVATE_ROOTS+=("$private_phys")
+fi
+# True for a physical path that is src/hdl/private or lies below it.
+in_private() {
+    local r
+    for r in "${PRIVATE_ROOTS[@]}"; do
+        if [[ "$1" == "$r" || "$1" == "$r"/* ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # ============================================================
 # Check Inputs
 # ============================================================
@@ -96,9 +156,17 @@ if [[ ! "$TOP" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
     echo "[ERROR] Invalid HDL_TOP: '$TOP'"
     exit 1
 fi
+if [[ "$SHARED" == 1 && "$(printf '%s' "$TOP" | LC_ALL=C tr 'A-Z' 'a-z')" == summary ]]; then
+    echo "[ERROR] HDL_TOP '$TOP' is not allowed in a shared project: its summary would be reports/lint/SUMMARY.md."
+    exit 1
+fi
 
 if [[ $# -eq 0 ]]; then
-    echo "[ERROR] HDL_FILES is empty in the project Makefile."
+    if [[ "$SHARED" == 1 ]]; then
+        echo "[ERROR] HDL_FILES_$TOP is empty or not set in the project Makefile."
+    else
+        echo "[ERROR] HDL_FILES is empty in the project Makefile."
+    fi
     exit 1
 fi
 
@@ -120,6 +188,10 @@ for f in "$@"; do
     abs="$(abs_path "$f")"
     if ! in_workspace "$abs"; then
         echo "[ERROR] HDL file outside the workspace: $f"
+        exit 1
+    fi
+    if [[ -n "$AI" ]] && in_private "$abs"; then
+        echo "[ERROR] HDL_FILES of a project $AI_WHY must not name a file below src/hdl/private/: $f"
         exit 1
     fi
     rel="$(rel_path "$abs")"
@@ -154,6 +226,10 @@ for i in $INCDIRS; do
         echo "[ERROR] Include directory outside the workspace: $i"
         exit 1
     fi
+    if [[ -n "$AI" ]] && in_private "$abs"; then
+        echo "[ERROR] Include directory of a project $AI_WHY must not be in src/hdl/private/: $i"
+        exit 1
+    fi
     rel="$(rel_path "$abs")"
     INCDIR_LIST+=("$rel")
     VL_ARGS+=("+incdir+$rel")
@@ -164,6 +240,10 @@ VL_ARGS+=(--top-module "$TOP" "${FILES[@]}")
 REPORT_DIR="reports/lint"
 LOG="$REPORT_DIR/lint.log"
 SUMMARY="$REPORT_DIR/SUMMARY.md"
+if [[ "$SHARED" == 1 ]]; then
+    SUMMARY="$REPORT_DIR/$TOP.md"
+fi
+SUMMARY_NAME="${SUMMARY##*/}"
 
 # Outputs stay inside the project: no symbolic links.
 for p in reports "$REPORT_DIR" "$LOG" "$SUMMARY"; do
@@ -173,10 +253,10 @@ for p in reports "$REPORT_DIR" "$LOG" "$SUMMARY"; do
     fi
 done
 
-# User name for the SUMMARY.md check (fail closed without it).
+# User name for the summary check (fail closed without it).
 USER_NAME="$(id -un 2>/dev/null || true)"
 if [[ -z "$USER_NAME" ]]; then
-    echo "[ERROR] Cannot get the user name (id -un) for the SUMMARY.md check. reports/lint/ is unchanged."
+    echo "[ERROR] Cannot get the user name (id -un) for the $SUMMARY_NAME check. reports/lint/ is unchanged."
     exit 1
 fi
 
@@ -305,9 +385,9 @@ record_lines() {
 
 # Temporary files left by a killed run.
 set +f
-rm -f -- "$REPORT_DIR"/.SUMMARY.md.??????
+rm -f -- "$REPORT_DIR/.$SUMMARY_NAME".??????
 set -f
-SUMMARY_TMP="$(mktemp "$REPORT_DIR/.SUMMARY.md.XXXXXX")"
+SUMMARY_TMP="$(mktemp "$REPORT_DIR/.$SUMMARY_NAME.XXXXXX")"
 trap 'rm -f "$SUMMARY_TMP"' EXIT
 
 {
@@ -368,8 +448,8 @@ trap 'rm -f "$SUMMARY_TMP"' EXIT
 } > "$SUMMARY_TMP"
 
 fail_closed() {
-    echo "[ERROR] SUMMARY.md not written: it would contain $1."
-    echo "[ERROR] Check $PROJECT_DIR/$LOG. reports/lint/SUMMARY.md is unchanged."
+    echo "[ERROR] $SUMMARY_NAME not written: it would contain $1."
+    echo "[ERROR] Check $PROJECT_DIR/$LOG. $SUMMARY is unchanged."
     exit 1
 }
 

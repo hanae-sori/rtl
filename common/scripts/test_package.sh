@@ -504,6 +504,64 @@ expect_fail "kind: a private project that names itself ai" "do not match its pla
 expect_eq "kind: Vivado did not run for a refused kind" "$before" "$(fake_runs)"
 expect_absent "kind: no build directory in the private project" "$PRV/vivado/build"
 
+# I6 (part C): a shared project ip_projects/<kind>/<category>/common/
+# is not one IP: make package and make release are refused there, in
+# every kind, before Vivado runs, also with a module given as the top;
+# nothing is written below the project or ip/.
+for k in ai import private; do
+    make -C "$WS" --no-print-directory ip NAME=common CATEGORY=peripheral KIND="$k" \
+        PART="$PART_NAME" > "$TMP/make_ip_common_$k.txt" 2>&1 ||
+        { echo "[ERROR] make ip failed for the shared project of $k:"; cat "$TMP/make_ip_common_$k.txt"; exit 1; }
+done
+mkdir -p "$WS/src/hdl/ai/v_src/peripheral/common"
+printf 'module c_mod (input wire a_i, output wire y_o);\n    assign y_o = a_i;\nendmodule\n' \
+    > "$WS/src/hdl/ai/v_src/peripheral/common/c_mod.v"
+SHP_AI="$WS/ip_projects/ai/peripheral/common"
+{
+    grep -v '^include ' "$SHP_AI/Makefile"
+    echo 'HDL_FILES_c_mod = $(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/common/c_mod.v'
+    grep '^include ' "$SHP_AI/Makefile"
+} > "$TMP/mk.shared" && cp "$TMP/mk.shared" "$SHP_AI/Makefile"
+before="$(fake_runs)"
+ws_before="$(tree_sum "$WS/ip_projects"; ls -A "$WS/ip" 2>/dev/null)"
+for k in ai import private; do
+    SHD="$WS/ip_projects/$k/peripheral/common"
+    expect_fail "shared project ($k): make package refused (I6)" '[Ss]hared project' \
+        make -C "$SHD" --no-print-directory package
+    expect_fail "shared project ($k): make release refused (I6)" '[Ss]hared project' \
+        make -C "$SHD" --no-print-directory release
+done
+expect_fail "shared project (ai): make package HDL_TOP=c_mod refused (I6)" '[Ss]hared project' \
+    make -C "$SHP_AI" --no-print-directory package HDL_TOP=c_mod
+expect_fail "shared project (ai): make package with HDL_TOP and HDL_FILES refused (I6)" '[Ss]hared project' \
+    make -C "$SHP_AI" --no-print-directory package HDL_TOP=c_mod \
+    'HDL_FILES=$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/common/c_mod.v'
+expect_fail "shared project (ai): make release HDL_TOP=c_mod refused (I6)" '[Ss]hared project' \
+    make -C "$SHP_AI" --no-print-directory release HDL_TOP=c_mod
+# D-3 (decision accepted by the Lead): PROJECT_NAME common in the
+# directory of an ordinary IP is refused as well.
+cp "$IP/Makefile" "$TMP/mk.keep_d3"
+sed 's/^PROJECT_NAME[[:space:]]*:=.*/PROJECT_NAME := common/' "$TMP/mk.keep_d3" > "$IP/Makefile"
+expect_eq "fixture: t_pkg with PROJECT_NAME common" 1 "$(grep -c '^PROJECT_NAME := common$' "$IP/Makefile")"
+ws_before_d3="$(tree_sum "$WS/ip_projects")"
+expect_fail "ordinary: PROJECT_NAME common in the directory t_pkg, make package refused (D-3, I6)" \
+    '[Ss]hared project' make -C "$IP" --no-print-directory package
+expect_fail "ordinary: PROJECT_NAME common in the directory t_pkg, make release refused (D-3, I6)" \
+    '[Ss]hared project' make -C "$IP" --no-print-directory release
+expect_eq "  nothing changed below ip_projects/ (D-3)" "$ws_before_d3" "$(tree_sum "$WS/ip_projects")"
+cp "$TMP/mk.keep_d3" "$IP/Makefile"
+expect_eq "shared project: Vivado did not run (I6)" "$before" "$(fake_runs)"
+expect_eq "shared project: nothing changed below ip_projects/ and ip/ (I6)" "$ws_before" \
+    "$(tree_sum "$WS/ip_projects"; ls -A "$WS/ip" 2>/dev/null)"
+for k in ai import private; do
+    expect_absent "shared project ($k): no build directory (I6)" "$WS/ip_projects/$k/peripheral/common/vivado/build"
+done
+rm -rf "$WS/ip_projects/ai/peripheral/common" "$WS/ip_projects/import/peripheral/common" \
+    "$WS/ip_projects/private/peripheral/common" "$WS/src/hdl/ai/v_src/peripheral/common" \
+    "$WS/src/hdl/ai/vhd_src/peripheral/common" "$WS/src/hdl/import/v_src/peripheral/common" \
+    "$WS/src/hdl/import/vhd_src/peripheral/common" "$WS/src/hdl/private/v_src/peripheral/common" \
+    "$WS/src/hdl/private/vhd_src/peripheral/common"
+
 # ============================================================
 # Inputs
 # ============================================================
@@ -688,6 +746,31 @@ mv "$TMP/fw.off" "$FW"
 # stand for a failed one.
 expect_ok "fake: package again (summary present)" package
 expect_grep "fake: summary reports PASS" "^- Integrity : PASS$" "$IP/reports/resource/PACKAGE.md"
+# I14 (review CR-2003): a PKG_ARG_* value on the make command line stops
+# make package and make release before Vivado runs; the summary stays.
+# In the environment the value of ip.mk wins, as before.
+before="$(fake_runs)"
+sum_before="$(cksum < "$IP/reports/resource/PACKAGE.md")"
+for v in PKG_ARG_PROJECT PKG_ARG_KIND PKG_ARG_CATEGORY PKG_ARG_TOP PKG_ARG_FILES PKG_ARG_SHARED; do
+    expect_fail "I14: $v on the make command line, make package refused (I14)" \
+        "$v cannot be given on the make command line" package "$v=x"
+    expect_fail "I14: $v on the make command line, make release refused (I14)" \
+        "$v cannot be given on the make command line" release "$v=x"
+done
+expect_eq "I14: Vivado did not run (I14)" "$before" "$(fake_runs)"
+expect_eq "I14: PACKAGE.md unchanged (I14)" "$sum_before" "$(cksum < "$IP/reports/resource/PACKAGE.md")"
+expect_absent "I14: nothing released (I14)" "$WS/ip"
+# Only after a failure above does ip/ exist: removed so that the
+# failure is reported once, not again by the release rows below.
+rm -rf "$WS/ip"
+before="$(fake_runs)"
+# PKG_ARG_SHARED=1 or PKG_ARG_TOP=no_such_top would stop the run if
+# they were used.
+rm -f "$IP/reports/resource/PACKAGE.md"
+expect_ok "I14: PKG_ARG_SHARED=1 PKG_ARG_TOP=no_such_top in the environment, the values of ip.mk win (I14)" \
+    env PKG_ARG_SHARED=1 PKG_ARG_TOP=no_such_top make -C "$IP" --no-print-directory package
+expect_eq "  Vivado ran once (I14)" "$((before + 1))" "$(fake_runs)"
+expect_grep "  summary of that run reports PASS (I14)" "^- Integrity : PASS$" "$IP/reports/resource/PACKAGE.md"
 echo exit3 > "$FAKE/mode"
 expect_fail "fail: Vivado exit code" "Packaging failed \(Vivado exit 3\)" package
 expect_absent "fail: earlier summary removed" "$IP/reports/resource/PACKAGE.md"

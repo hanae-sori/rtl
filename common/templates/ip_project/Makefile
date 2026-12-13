@@ -13,7 +13,10 @@ HDL_CATEGORY := @CATEGORY@
 # Lint (make lint): top module and ordered file list
 # (explicit files, no globs; project-relative or absolute,
 # inside the workspace; .sv and .v only). Use '=' for HDL_FILES:
-# $(RTL_SRC_DIR) is set by ip.mk, included below.
+# $(RTL_SRC_DIR) is set by ip.mk, included below. The rst_sync.sv
+# line is for the kinds private and import only: a project of the
+# kind ai names no file below src/hdl/private/ (lint and sim refuse
+# it).
 # HDL_TOP   := <top_module>
 # HDL_FILES  = $(RTL_SRC_DIR)/hdl/@KIND@/v_src/@CATEGORY@/@NAME@/<top_module>.sv \
 #              $(RTL_SRC_DIR)/hdl/private/v_src/common/rst_sync.sv

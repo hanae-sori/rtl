@@ -75,6 +75,8 @@ help:
 	@echo "                            (categories: common/scripts/hdl_categories.txt;"
 	@echo "                            kinds: private (default), import, ai;"
 	@echo "                            default part: xc7z020clg484-1)"
+	@echo "                            NAME=common: shared project of the category,"
+	@echo "                            no src/fw/"
 	@echo " make rtl-header MODULE=<name> FILE=<path> [CLOCK=\"..\"]"
 	@echo "                          : Print RTL file header to stdout (no file written)"
 	@echo " make test-generator      : Run project generator regression test"

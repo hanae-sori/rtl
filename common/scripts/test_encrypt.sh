@@ -526,6 +526,51 @@ expect_refused "refused: directory that is not a language directory" 'Not below 
     "FILE=src/hdl/private/other/t_other.v"
 expect_refused "refused: shared code" 'Shared code .* NOT IMPLEMENTED' \
     "FILE=src/hdl/private/v_src/common/t_shared.v"
+# I6 (part C): shared code of a category (<category>/common/) is not
+# encrypted (NOT IMPLEMENTED, like the category-independent shared
+# code), also when the shared project ip_projects/<kind>/<category>/
+# common/ exists; the tool is not started and nothing changes.
+for k in private import; do
+    make -C "$WS" --no-print-directory ip NAME=common CATEGORY=peripheral "KIND=$k" \
+        >"$TMP/make_ip_common_$k.txt" 2>&1 ||
+        { echo "[ERROR] make ip failed for the shared project of $k:"; cat "$TMP/make_ip_common_$k.txt"; exit 1; }
+done
+mkdir -p "$WS/src/hdl/private/v_src/peripheral/common/include" "$WS/src/hdl/private/vhd_src/peripheral/common" \
+    "$WS/src/hdl/import/v_src/peripheral/common/sub" "$WS/src/hdl/private/v_src/bus/common"
+cp "$PRV/sub/t_enc_sub.v" "$WS/src/hdl/private/v_src/peripheral/common/c_shr.v"
+cp "$PRV/include/t_enc_func.svh" "$WS/src/hdl/private/v_src/peripheral/common/include/c_shr.svh"
+cp "$PRV_VHD/t_enc_v.vhd" "$WS/src/hdl/private/vhd_src/peripheral/common/c_shr.vhd"
+cp "$PRV/sub/t_enc_sub.v" "$WS/src/hdl/import/v_src/peripheral/common/sub/c_imp.v"
+cp "$PRV/sub/t_enc_sub.v" "$WS/src/hdl/private/v_src/bus/common/c_bus.v"
+for f in src/hdl/private/v_src/peripheral/common/c_shr.v src/hdl/private/v_src/peripheral/common \
+    src/hdl/private/v_src/peripheral/common/ src/hdl/private/v_src/peripheral/common/include \
+    src/hdl/private/v_src/peripheral/common/include/c_shr.svh \
+    src/hdl/private/vhd_src/peripheral/common/c_shr.vhd src/hdl/import/v_src/peripheral/common \
+    src/hdl/import/v_src/peripheral/common/sub/c_imp.v "$WS/src/hdl/private/v_src/peripheral/common/c_shr.v"; do
+    expect_refused "refused: shared code of a category, ${f/#"$WS"/<ws>} (I6)" 'NOT IMPLEMENTED' "FILE=$f"
+done
+expect_refused "refused: shared code of a category without a shared project (I6)" \
+    'NOT IMPLEMENTED' "FILE=src/hdl/private/v_src/bus/common/c_bus.v"
+expect_absent "refused: no enc/ in the shared project (I6)" "$WS/ip_projects/private/peripheral/common/src/hdl/enc/v_src/c_shr.v"
+# Kind ai: refused as every ai source is (I6, nothing is encrypted).
+mkdir -p "$WS/src/hdl/ai/v_src/peripheral/common"
+cp "$PRV/sub/t_enc_sub.v" "$WS/src/hdl/ai/v_src/peripheral/common/c_ai.v"
+expect_refused "refused: shared code of a category of the kind ai (I6)" 'kind ai .*not encrypted' \
+    "FILE=src/hdl/ai/v_src/peripheral/common/c_ai.v"
+rm -rf "$WS/src/hdl/ai/v_src/peripheral/common"
+# Boundary: an IP whose name only starts with common is an IP.
+make -C "$WS" --no-print-directory ip NAME=common_x CATEGORY=peripheral KIND=private \
+    >"$TMP/make_ip_common_x.txt" 2>&1 ||
+    { echo "[ERROR] make ip failed for common_x:"; cat "$TMP/make_ip_common_x.txt"; exit 1; }
+cp "$PRV/sub/t_enc_sub.v" "$WS/src/hdl/private/v_src/peripheral/common_x/c_x.v"
+expect_ok "boundary: the IP common_x is encrypted (I6)" "FILE=src/hdl/private/v_src/peripheral/common_x/c_x.v"
+expect_envelope "boundary: result in the project of common_x (I6)" \
+    "$WS/ip_projects/private/peripheral/common_x/src/hdl/enc/v_src/c_x.v"
+rm -rf "$WS/src/hdl/private/v_src/peripheral/common" "$WS/src/hdl/private/vhd_src/peripheral/common" \
+    "$WS/src/hdl/import/v_src/peripheral/common" "$WS/src/hdl/import/vhd_src/peripheral/common" \
+    "$WS/src/hdl/private/v_src/bus/common" "$WS/src/hdl/private/v_src/peripheral/common_x" "$WS/src/hdl/private/vhd_src/peripheral/common_x" \
+    "$WS/ip_projects/private/peripheral/common" "$WS/ip_projects/import/peripheral/common" \
+    "$WS/ip_projects/private/peripheral/common_x" "$WS/src/fw/private/peripheral/common_x"
 expect_refused "refused: category that is not in the list" 'Not a category of' \
     "FILE=src/hdl/private/v_src/analog/t_cat/t_cat.v"
 expect_refused "refused: category directory" 'Give a file or a directory of one IP' \

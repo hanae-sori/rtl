@@ -10,6 +10,10 @@ set -euo pipefail
 # passes the inputs as environment variables, never as shell text:
 #   PKG_ARG_PROJECT   Project directory
 #                     (ip_projects/<kind>/<category>/<ip_name>).
+#   PKG_ARG_SHARED    1 when PROJECT_NAME is common: the shared
+#                     project of a category, like the place
+#                     ip_projects/<kind>/<category>/common, is
+#                     refused (it is not one IP).
 #   PKG_ARG_KIND      HDL_KIND of the project Makefile.
 #   PKG_ARG_CATEGORY  HDL_CATEGORY of the project Makefile.
 #   PKG_ARG_TOP       Top module (HDL_TOP).
@@ -77,6 +81,14 @@ fi
 KIND="${BASH_REMATCH[1]}"
 CATEGORY="${BASH_REMATCH[2]}"
 NAME="${BASH_REMATCH[3]}"
+# The shared project of a category (PROJECT_NAME common, or the
+# place ip_projects/<kind>/<category>/common) is not one IP.
+if [[ "$NAME" == common ]]; then
+    die "ip_projects/$KIND/$CATEGORY/$NAME is the shared project of a category: it is not one IP and is not packaged or released."
+fi
+if [[ -n "${PKG_ARG_SHARED:-}" ]]; then
+    die "PROJECT_NAME common names the shared project of a category: it is not one IP and is not packaged or released."
+fi
 if [[ "${PKG_ARG_KIND:-}" != "$KIND" || "${PKG_ARG_CATEGORY:-}" != "$CATEGORY" ]]; then
     die "HDL_KIND and HDL_CATEGORY of the project Makefile do not match its place ip_projects/$KIND/$CATEGORY/$NAME."
 fi

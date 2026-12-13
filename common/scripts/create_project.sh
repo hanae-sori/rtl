@@ -39,8 +39,18 @@ set -euo pipefail
 #           reserved name of the tree) can be in neither upload list:
 #           a warning says so, for the release list with every kind
 #           and for the import list with import.
-#           The names 'common' and 'rtl_common' are reserved (any
-#           letter case).
+#           The name 'common' (exactly in lower case) creates the
+#           shared project of the kind and category,
+#           ip_projects/<kind>/<category>/common/, for the modules
+#           shared by the IPs of that category: one per kind and
+#           category, from the IP template without package/ and with
+#           the Makefile and README.md of
+#           common/templates/ip_project_common/, with
+#           src/hdl/<kind>/v_src/<category>/common/include/ and
+#           src/hdl/<kind>/vhd_src/<category>/common/ and no src/fw/
+#           directory. It is checked against that place only, and it
+#           never blocks another IP name. 'common' in another letter
+#           case and 'rtl_common' (any letter case) are reserved.
 # project : projects/<name>/ and src/app/<name>/. With local 1 the
 #           project stays local: its name is added to the local list
 #           common/scripts/local_projects.txt (read through
@@ -186,16 +196,24 @@ fi
 
 BOARD=""
 PART=""
+# SHARED: 1 for the shared project of a kind and category
+# (NAME=common); OVERLAY: its template files that replace those of
+# the IP template.
+SHARED=""
+OVERLAY=""
 
 case "$TYPE" in
     ip)
         # Reserved names, any letter case (case-insensitive file
-        # systems): common for shared code
-        # (src/hdl/private/v_src/common/), rtl_common because the
-        # root .gitignore ignores ip_projects/rtl_common/ as a whole.
+        # systems): common in lower case names the shared project of
+        # a category, in another letter case it is refused;
+        # rtl_common because the root .gitignore ignores
+        # ip_projects/rtl_common/ as a whole.
         case "$(printf '%s' "$NAME" | LC_ALL=C tr 'A-Z' 'a-z')" in
             common)
-                die "Reserved IP name: '$NAME' (src/hdl/private/v_src/common/ holds shared code)." ;;
+                [[ "$NAME" == common ]] ||
+                    die "Reserved IP name: '$NAME' (common, in lower case, names the shared project of a category)."
+                SHARED=1 ;;
             rtl_common)
                 die "Reserved IP name: '$NAME' (ip_projects/rtl_common/ is the former place of the shared code and is never tracked)." ;;
         esac
@@ -231,12 +249,16 @@ case "$TYPE" in
         fi
         # An IP name is used once in the workspace: an IP project of
         # that name below any kind and category, or at the former
-        # place ip_projects/<name>/, refuses it.
-        for other in "$RTL_ROOT/ip_projects/$NAME" "$RTL_ROOT"/ip_projects/*/*/"$NAME"; do
-            if [[ -e "$other" || -L "$other" ]]; then
-                die "Project already exists: $other"
-            fi
-        done
+        # place ip_projects/<name>/, refuses it. The shared project
+        # is one per kind and category: only its own place counts
+        # (checked below).
+        if [[ -z "$SHARED" ]]; then
+            for other in "$RTL_ROOT/ip_projects/$NAME" "$RTL_ROOT"/ip_projects/*/*/"$NAME"; do
+                if [[ -e "$other" || -L "$other" ]]; then
+                    die "Project already exists: $other"
+                fi
+            done
+        fi
         # Upload lists, read only through upload_list.sh: a name that
         # it refuses in a list of this one name can be in neither list
         # (LIST_PROBLEM says why, classified like the reader, with the
@@ -281,6 +303,9 @@ case "$TYPE" in
         fi
         DEST="$RTL_ROOT/ip_projects/$KIND/$CATEGORY/$NAME"
         TEMPLATE="$RTL_ROOT/common/templates/ip_project"
+        if [[ -n "$SHARED" ]]; then
+            OVERLAY="$RTL_ROOT/common/templates/ip_project_common"
+        fi
         PART="${OPTION:-$DEFAULT_IP_PART}"
         [[ "$PART" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] ||
             die "Invalid FPGA part: '$PART'"
@@ -323,6 +348,18 @@ case "$TYPE" in
 esac
 
 [[ -d "$TEMPLATE" ]] || die "Template not found: $TEMPLATE"
+[[ -z "$OVERLAY" || -d "$OVERLAY" ]] || die "Template not found: $OVERLAY"
+# A link in the overlay would be followed when its file is read (the
+# file list of the base template leaves links out). An overlay that
+# cannot be read would silently give the files of the base template.
+if [[ -n "$OVERLAY" ]]; then
+    ovl_links="$(find "$OVERLAY" -type l)" || die "Template cannot be read: $OVERLAY"
+    [[ -z "$ovl_links" ]] || die "Template must not hold a symbolic link: $OVERLAY"
+    for ovl_file in Makefile README.md; do
+        [[ -f "$OVERLAY/$ovl_file" && -r "$OVERLAY/$ovl_file" ]] ||
+            die "Template file is not a readable regular file: $OVERLAY/$ovl_file"
+    done
+fi
 
 if [[ -e "$DEST" || -L "$DEST" ]]; then
     die "Project already exists: $DEST"
@@ -518,10 +555,19 @@ fi
 mkdir -p "$PARENT"
 STAGE="$(mktemp -d "$PARENT/.${NAME}.XXXXXX")"
 
+# The shared project is not packaged: no package/; a file of the
+# overlay replaces the template file of the same path.
 while IFS= read -r rel; do
     rel="${rel#./}"
+    src="$TEMPLATE/$rel"
+    if [[ -n "$OVERLAY" ]]; then
+        [[ "$rel" != package/* ]] || continue
+        if [[ -f "$OVERLAY/$rel" ]]; then
+            src="$OVERLAY/$rel"
+        fi
+    fi
     mkdir -p "$STAGE/$(dirname "$rel")"
-    render "$TEMPLATE/$rel" > "$STAGE/$rel"
+    render "$src" > "$STAGE/$rel"
 done < <(cd "$TEMPLATE" && find . -type f | sort)
 
 if grep -rnE '@[A-Z][A-Z_]*@' "$STAGE"; then
@@ -550,7 +596,9 @@ touch "$STAGE/TREE.md"
 if [[ "$TYPE" == ip ]]; then
     make_src_dir "src/hdl/$KIND/v_src/$CATEGORY/$NAME" include
     make_src_dir "src/hdl/$KIND/vhd_src/$CATEGORY/$NAME" .
-    make_src_dir "src/fw/$KIND/$CATEGORY/$NAME" common standalone
+    if [[ -z "$SHARED" ]]; then
+        make_src_dir "src/fw/$KIND/$CATEGORY/$NAME" common standalone
+    fi
 else
     make_src_dir "src/app/$NAME" .
 fi
@@ -575,6 +623,9 @@ SRC_FILES=()
 printf '%s\n' ${SRC_INFO[@]+"${SRC_INFO[@]}"}
 # Upload by kind (root .gitignore, make git-commit).
 if [[ "$TYPE" == ip ]]; then
+    if [[ -n "$SHARED" ]]; then
+        echo "[INFO] Shared project of the category $CATEGORY and the kind $KIND: ip_projects/$KIND/$CATEGORY/common/ holds the documents, testbenches and lint of the modules in src/hdl/$KIND/{v_src,vhd_src}/$CATEGORY/common/ (make lint HDL_TOP=<module>, make sim HDL_TOP=<module>); it is not packaged or released."
+    fi
     case "$KIND" in
         private)
             echo "[INFO] KIND=private: src/hdl/private/ is never uploaded; ip_projects/private/$CATEGORY/$NAME/ and src/fw/private/$CATEGORY/$NAME/ are uploaded with the repository." ;;
@@ -589,7 +640,8 @@ if [[ "$TYPE" == ip ]]; then
                 echo "[INFO] KIND=import: nothing is uploaded until '$NAME' is in the import list $UPLOAD_IMPORTS_FILE (then run make git-upload-list): src/hdl/import/{v_src,vhd_src}/$CATEGORY/$NAME/, ip_projects/import/$CATEGORY/$NAME/ and src/fw/import/$CATEGORY/$NAME/; hand-written design code belongs to KIND=private."
             fi ;;
     esac
-    if [[ -n "$LIST_PROBLEM" ]]; then
+    # The shared project is never released.
+    if [[ -n "$LIST_PROBLEM" && -z "$SHARED" ]]; then
         echo "[WARNING] '$NAME' cannot be in the release list $UPLOAD_RELEASES_FILE ($LIST_PROBLEM): a released IP of this name cannot be uploaded."
     fi
 elif [[ -n "$REGISTER" ]]; then

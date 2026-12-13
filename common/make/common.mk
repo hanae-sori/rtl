@@ -32,6 +32,16 @@ help:
 	@echo " make info            : Show project settings and build paths"
 	@echo " make vivado-project  : Create the Vivado project"
 ifeq ($(PROJECT_TYPE),ip)
+# The shared project of a category (IP_SHARED in ip.mk): one module
+# per run, not packaged.
+ifeq ($(strip $(PROJECT_NAME)),common)
+	@echo " make lint HDL_TOP=<module> [LINT_DEFINES=\"..\"]"
+	@echo "                      : Verilator lint of one module, HDL_FILES_<module>"
+	@echo "                        (reports/lint/<module>.md)"
+	@echo " make sim HDL_TOP=<module> [SIMULATOR=verilator|xsim] [TB=sv|cpp]"
+	@echo "                      : Simulation of one module (reports/sim/<module>.md);"
+	@echo "                        a shared project is not packaged or released"
+else
 	@echo " make lint [LINT_DEFINES=\"..\"]"
 	@echo "                      : Verilator lint of HDL_FILES (reports/lint/)"
 	@echo " make sim [SIMULATOR=verilator|xsim] [TB=sv|cpp]"
@@ -41,6 +51,7 @@ ifeq ($(PROJECT_TYPE),ip)
 	@echo " make package         : Package the IP with Vivado (kinds import and ai,"
 	@echo "                        plain sources; vivado/build/<ver>/<part>/package/)"
 	@echo " make release         : Copy the package to ip/hanaesori/<ver>/ (local)"
+endif
 endif
 ifeq ($(PROJECT_TYPE),project)
 	@echo " make bitstream       : Block design (vivado/bd.tcl), bitstream, and"

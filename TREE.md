@@ -121,6 +121,9 @@
 │       │   ├── reports
 │       │   ├── src
 │       │   └── vivado
+│       ├── ip_project_common
+│       │   ├── Makefile
+│       │   └── README.md
 │       └── project
 │           ├── .gitignore
 │           ├── Makefile
@@ -168,5 +171,5 @@
     └── tb
         └── common
 
-81 directories, 84 files
+82 directories, 86 files
 ~~~

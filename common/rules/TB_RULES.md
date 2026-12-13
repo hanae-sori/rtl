@@ -14,6 +14,12 @@ planned.
   `SIM_FILES` for a Verilog/SystemVerilog testbench,
   `SIM_CPP_FILES` for a C++ testbench that drives the design top
   `HDL_TOP` (`README.md`, IP Simulation).
+- In the shared project of a category
+  (`ip_projects/<kind>/<category>/common/`) each module has its
+  own testbench in `src/tb/<module>/` (or uses
+  `src/tb/common/`), named by `SIM_TOP_<module>`,
+  `SIM_FILES_<module>`, and `SIM_CPP_FILES_<module>`;
+  `make sim HDL_TOP=<module>` runs it.
 - Design files never include `sim.svh`; the simulation flow
   compiles it first where it exists.
 

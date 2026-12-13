@@ -8,6 +8,8 @@ the development rules and TREE.md for the directory structure.
 ```bash
 make ip NAME=<ip_name> CATEGORY=<category> [KIND=<kind>] [PART=<fpga_part>]
                                               # ip_projects/<kind>/<category>/<ip_name>/
+make ip NAME=common CATEGORY=<category> [KIND=<kind>]
+                                              # shared project of a category
 make project NAME=<name> BOARD=<board> [LOCAL=1]
                                               # projects/<name>/
 make test-generator                           # Generator regression test
@@ -54,13 +56,28 @@ make test-generator                           # Generator regression test
   and category of `ip_projects/`, and at the former place
   `ip_projects/<ip_name>/`), so a source directory of that
   name left without its project is not noticed.
+  `NAME=common` (exactly, in lower case) creates the shared
+  project of the kind and category,
+  `ip_projects/<kind>/<category>/common/`, for the modules that
+  several IPs of that category share (see Source Tree): one per
+  kind and category, refused when it exists, checked against
+  that place only (it never blocks another IP name, and no
+  other IP blocks it). It is made from the IP template without
+  `package/` and with the `Makefile` and `README.md` of
+  `common/templates/ip_project_common/`, and creates
+  `src/hdl/<kind>/v_src/<category>/common/include/` and
+  `src/hdl/<kind>/vhd_src/<category>/common/`, no `src/fw/`
+  directory; `make ip` says that it is the shared project. With
+  `KIND=import` it warns, as for every name the import list
+  cannot hold, that nothing of it is uploaded.
   `make project` also creates `src/app/<name>/`; with
   `LOCAL=1` the project stays local (Source Tree, Local
   system projects). `PART` of `make ip` is a part name of
   letters, digits, and `-` (for example
   `xck26-sfvc784-2LV-c`). An existing
-  source directory is left untouched. `common` and
-  `rtl_common` are not allowed as an IP name, and no name
+  source directory is left untouched. `common` in another
+  letter case and `rtl_common` are not allowed as an IP
+  name, and no name
   whose project the `.gitignore` would ignore as a whole
   (for example `obj_dir`; checked in a git workspace; the
   default deny of imported IPs, lifted by the import list,
@@ -77,6 +94,8 @@ make test-generator                           # Generator regression test
 - Project Makefiles only set `PROJECT_NAME` (an IP project
   also `HDL_KIND` and `HDL_CATEGORY`, written by `make ip`)
   and include `common/make/ip.mk` or `common/make/project.mk`.
+  `PROJECT_NAME := common` marks the shared project of a
+  category (IP Lint).
 
 Inside a project:
 
@@ -103,6 +122,7 @@ vivado/build/<ver>/<BOARD or FPGA_PART>/
 src/hdl/<kind>/v_src/<category>/<ip_name>/           # .v .sv
 src/hdl/<kind>/v_src/<category>/<ip_name>/include/   # .vh .svh
 src/hdl/<kind>/vhd_src/<category>/<ip_name>/         # .vhd .vhdl
+src/hdl/<kind>/{v_src,vhd_src}/<category>/common/    # code shared in a category
 src/hdl/private/v_src/common/                        # code shared by several IPs
 src/fw/<kind>/<category>/<ip_name>/common/           # register definitions
 src/fw/<kind>/<category>/<ip_name>/standalone/       # bare-metal driver
@@ -111,6 +131,7 @@ src/fw/<kind>/<category>/<ip_name>/linux/            # Linux driver
 src/app/<project_name>/                              # application sources
 src/tb/common/                                       # shared simulation helpers
 ip_projects/<kind>/<category>/<ip_name>/             # IP project
+ip_projects/<kind>/<category>/common/                # shared project of a category
 ```
 
 ```bash
@@ -132,7 +153,23 @@ make test-hdl-tree    # Tree check regression test
   `peripheral`, `mem`; rules for the list:
   `common/rules/DESIGN_RULES.md`, Source Tree). `common` at
   the place of a category holds code shared by several IPs,
-  in `private/` only.
+  in `private/` only. `common` at the place of an IP name
+  holds the code shared by the IPs of one category, in every
+  kind and with the same shape in the three trees:
+  `src/hdl/<kind>/{v_src,vhd_src}/<category>/common/` (module
+  files, headers in `include/`), the shared project
+  `ip_projects/<kind>/<category>/common/` (per module the
+  documents `docs/<module>/`, the testbench
+  `src/tb/<module>/`, and the summaries
+  `reports/lint/<module>.md` and `reports/sim/<module>.md`),
+  and `src/fw/<kind>/<category>/common/` (defined, created by
+  hand when needed). Its upload follows the kind: `ai`
+  always, `private` the project and never the HDL, `import`
+  never (the upload lists refuse the name `common`). The
+  shared project of a `private` category so uploads the names
+  of its modules (its Makefile, `reports/sim/<module>.md`,
+  `docs/<module>/`, `src/tb/<module>/`), although their HDL
+  stays local.
 - The drivers and the IP projects are sorted the same way:
   `src/fw/<kind>/<category>/<ip_name>/` and
   `ip_projects/<kind>/<category>/<ip_name>/`, so the path
@@ -382,7 +419,8 @@ make test-hdl-tree    # Tree check regression test
   tree (names only, never contents); exit code 1 when it lists
   any. Below the workspace `src/hdl` a file is in place in
   `<kind>/v_src/` or `<kind>/vhd_src/` (the directory of its
-  language) below `<category>/<ip_name>/` or, in `private/`
+  language) below `<category>/<ip_name>/` (also
+  `<category>/common/`, in every kind) or, in `private/`
   only, `common/`; a category that is not in the list is
   listed, and without a usable category list the check stops
   with an error. In an IP
@@ -401,6 +439,7 @@ make test-hdl-tree    # Tree check regression test
 ```bash
 make lint                     # In ip_projects/<kind>/<category>/<ip_name>/
 make lint LINT_DEFINES=DEBUG  # Optional defines, space-separated NAME or NAME=VALUE
+make lint HDL_TOP=<module>    # In a shared project ip_projects/<kind>/<category>/common/
 make test-lint                # Lint regression test (workspace root)
 ```
 
@@ -427,23 +466,49 @@ make test-lint                # Lint regression test (workspace root)
   identifier and each `LINT_DEFINES` entry `NAME` or
   `NAME=VALUE` (letters, digits, `_`); anything else is
   refused. An exported `LINT_DEFINES` is also used and shown
-  in the `SUMMARY.md` Defines line.
+  in the `SUMMARY.md` Defines line. The variables that carry
+  the values (`LINT_ARG_*`, and `SIM_ARG_*` and `PKG_ARG_*` of
+  `make sim`, `make package` and `make release`) are set by
+  `ip.mk` only: each of these targets stops before its script
+  runs when one of them is given on the make command line.
 - Runs `verilator --lint-only -Wall -Wno-fatal --top-module
   <HDL_TOP>` through `common/scripts/run_verilator.sh` in the
   project directory with relative paths. Include directories
   are added automatically, in this order, each only where it
   exists: `src/hdl/private/v_src/common/include` of the
-  workspace, then the IP's
+  workspace, then the shared headers of the category
+  `src/hdl/<HDL_KIND>/v_src/<HDL_CATEGORY>/common/include`,
+  then the IP's
   `src/hdl/<HDL_KIND>/v_src/<HDL_CATEGORY>/<ip_name>/include`
   (`HDL_KIND` and `HDL_CATEGORY` of the project Makefile,
   set before the include line of `ip.mk`, as `make ip` writes
-  them). `make lint` stops before Verilator runs when
+  them; in the shared project the last two are one
+  directory, given once). With `HDL_KIND` `ai` the first one,
+  `src/hdl/private/v_src/common/include`, is left out: `ai`
+  code builds from the repository alone
+  (`common/rules/DESIGN_RULES.md`, Shared RTL Sources), so an
+  `ai` module that includes `rtl_defs.svh` or `rtl_func.svh`
+  fails here as it would in a clone. `run_lint.sh` enforces
+  this whatever the make variables say: in a project whose
+  `HDL_KIND` is `ai` or that lies below `ip_projects/ai/`, it
+  refuses an `HDL_FILES` entry and an include directory in
+  `src/hdl/private/` (physical paths, also through a symbolic
+  link to that directory). The comparison keeps the letter
+  case: on a file system that ignores letter case, a path
+  spelled in another case may not be detected (NOT TESTED).
+  Other places that are not uploaded are not refused
+  (`common/rules/DESIGN_RULES.md`, Shared RTL Sources).
+  The shared headers of a category in another kind (for
+  example `src/hdl/ai/v_src/<category>/common/include` for a
+  `private` IP) are not on the include path. `make lint` stops
+  before Verilator runs when
   `HDL_KIND` is not `private`, `import`, or `ai`, when
   `HDL_CATEGORY` is not a name of
   `common/scripts/hdl_categories.txt`, when one of them
   comes from the environment, or when that list cannot be
-  used. It does not compare them with the kind and the
-  category in the path of the project: a project moved to
+  used. Apart from the `ai` refusal above, it does not compare
+  them with the kind and the category in the path of the
+  project: a project moved to
   another kind or category lints with the include directory
   that its Makefile names.
 - PASS: Verilator exit code 0 and no `%Error` line. Warnings
@@ -476,6 +541,29 @@ make test-lint                # Lint regression test (workspace root)
   invalid, or `reports`, `reports/lint`, or an output file is
   a symbolic link, the target fails and `reports/lint/` is not
   changed.
+- Shared project (`PROJECT_NAME := common`,
+  `ip_projects/<kind>/<category>/common/`, made by
+  `make ip NAME=common`): it holds several modules, so
+  `make lint HDL_TOP=<module>` lints one of them with the
+  file list `HDL_FILES_<module>` of the project Makefile (same
+  rules as `HDL_FILES`; a module without it is an error) and
+  writes its summary to `reports/lint/<module>.md` (format of
+  `SUMMARY.md`, same checks); no `SUMMARY.md` is written there,
+  so a module named `SUMMARY` in any letter case is refused,
+  and the run of one module never changes the summary of
+  another. The full log keeps its name, `reports/lint/lint.log`
+  (the next run overwrites it). `HDL_TOP` is taken from the
+  make command line only (a value from the environment or the
+  Makefile is refused, and without it the target says how to
+  call it; one given through `MAKEFLAGS` or `GNUMAKEFLAGS` in
+  the environment counts as a command-line value). The target
+  stops when `PROJECT_NAME` is `common` and the project
+  directory is not, or the other way round. Module names that
+  differ only in letter case are not supported (on a file
+  system that ignores letter case they share one summary and
+  one testbench directory). Run one `make lint` or `make sim`
+  at a time in a shared project: the modules share the logs,
+  which a run reads back by their names.
 
 ## IP Simulation
 
@@ -483,6 +571,7 @@ make test-lint                # Lint regression test (workspace root)
     make sim SIMULATOR=verilator TB=sv    # Verilator, Verilog/SystemVerilog testbench
     make sim SIMULATOR=verilator TB=cpp   # Verilator, C++ testbench
     make sim SIMULATOR=xsim               # Vivado simulator, Verilog/SystemVerilog testbench
+    make sim HDL_TOP=<module> [...]       # one module of a shared project
     make test-sim                         # Simulation regression test (workspace root)
 
 `make sim` simulates an IP with the design files of `HDL_FILES`
@@ -534,8 +623,13 @@ and the testbench that the project Makefile names:
 - Testbench files lie in the project's `src/tb/` or in the
   workspace `src/tb/common/`; design files inside the
   workspace; none is a symbolic link (also not `sim.svh`).
+  `run_sim.sh` refuses design files and include directories
+  in `src/hdl/private/` for an `ai` project as `run_lint.sh`
+  does (see IP Lint).
   Include directories:
-  those of `make lint`, then `src/tb/common/include` and the
+  those of `make lint` (for `HDL_KIND` `ai` without
+  `src/hdl/private/v_src/common/include`), then
+  `src/tb/common/include` and the
   project's `src/tb`, each only where it exists. Where
   `src/tb/common/include/sim.svh` exists, the two sv ways
   compile it first (see `common/rules/DESIGN_RULES.md`,
@@ -552,6 +646,25 @@ and the testbench that the project Makefile names:
   listed as NOT TESTED), no file name and no log line.
 - `SIM_BUILD_JOBS` of `local/env.sh` sets the build jobs of
   Verilator.
+- Shared project (see IP Lint): `make sim HDL_TOP=<module>
+  [SIMULATOR=...] [TB=...]` simulates one module with
+  `HDL_FILES_<module>`, `SIM_TOP_<module>`,
+  `SIM_FILES_<module>`, and `SIM_CPP_FILES_<module>` of the
+  project Makefile in place of the four variables above
+  (`SIM_DEFINES` stays one for the project). `HDL_TOP` comes
+  from the make command line only, as for `make lint`. The
+  testbench files of the module lie in the project's
+  `src/tb/<module>/` or in the workspace `src/tb/common/`, and
+  `src/tb/<module>` takes the place of the project's `src/tb`
+  among the include directories. The summary is
+  `reports/sim/<module>.md` (format of `SUMMARY.md`); no
+  `SUMMARY.md` is written there (a module named `SUMMARY` in
+  any letter case is refused). The logs
+  `reports/sim/<way>.log` and the build directories
+  `obj_dir/sim_<way>/` keep their names (the next run
+  overwrites them), so one `make sim` runs at a time there;
+  module names that differ only in letter case are not
+  supported (see IP Lint).
 - Verified with Verilator 5.053 and the Vivado simulator
   2023.1 on a small test IP. NOT TESTED: other tool versions,
   macOS, VHDL (NOT IMPLEMENTED: `HDL_FILES` and `SIM_FILES`
@@ -589,7 +702,15 @@ make test-package             # Packaging regression test (workspace root)
   headers (`.vh`, `.svh`) directly in the IP's `include/` are
   given to Vivado with the design files; it packages those
   that the design includes. Packaging of encrypted `private`
-  code is NOT IMPLEMENTED.
+  code is NOT IMPLEMENTED. A module of the category's shared
+  code of `import` or `ai`
+  (`src/hdl/<kind>/v_src/<category>/common/`) in `HDL_FILES`
+  passes these checks like the IP's own files (packaging of
+  such a module is NOT TESTED); the headers of its
+  `include/` are not given to Vivado (NOT IMPLEMENTED).
+- `make package` and `make release` are refused in a shared
+  project (`ip_projects/<kind>/<category>/common/`, or
+  `PROJECT_NAME := common`): it is not one IP.
 - No symbolic link may lie on the way to the IP's `include/`
   or its driver directory, be a header, or lie below the
   driver's `standalone/` and `common/` or the project's
@@ -699,8 +820,9 @@ make test-encryption              # Encryption regression test
   only an IP that has its project (`make ip`) and a category
   of the list. Refused before Vivado starts: the kind `ai`,
   a path outside the language directories, shared code
-  (`src/hdl/private/v_src/common/`; NOT IMPLEMENTED: it
-  belongs to no IP project), a symbolic link (the path
+  (`src/hdl/private/v_src/common/` and the shared code of a
+  category, `src/hdl/<kind>/<lang>/<category>/common/`; NOT
+  IMPLEMENTED: it belongs to no IP), a symbolic link (the path
   itself, a file or directory below the directory, a
   directory on the way to `enc/`), a directory that cannot be
   read, an HDL file of the other language, an HDL file
