@@ -189,8 +189,10 @@ make test-ip-private                          # IP move regression test
   protected now; a failed step whose source and destination
   both exist, where `mv` may have stopped while copying or
   while removing the source (compare their file lists by name,
-  never the content, before either is removed), or whose
-  destination appeared before its `mv` ran; for an
+  never the content, before either is removed, and never
+  remove a name that exists at one place only), or whose
+  destination appeared before its `mv` ran (this run did not
+  make that entry: remove neither place); for an
   imported IP that is not in the import list, its project or
   drivers, also a copy of them, lie below the kind
   `private`, and the next `make git-commit` uploads them; an
@@ -210,17 +212,45 @@ make test-ip-private                          # IP move regression test
   A move that stopped after a step was done cannot be run
   again: a new run is refused (the refusal names the
   destination that exists, or that the IP is private already).
-  Finish it by hand before any commit: where the source and
-  the destination of a failed step both exist, compare their
-  file lists by name (never the content), and remove the copy
-  at the destination only when the source still holds every
-  name of it; otherwise the copy is the complete tree (`mv`
-  removed part of the source after copying it): keep it and
-  finish the step from what is left at the source. Rename
-  each remaining tree with one `mv` in the
-  order of the steps (from the source to the destination its
-  step line names; the HDL into `src/hdl/private/` of the main
-  checkout in a linked worktree), then change the lines of
+  Finish it by hand before any commit. In every state,
+  compare places by their file lists (names, never the
+  content), and never remove a name that exists at one place
+  only. Where a step line says that the destination appeared
+  before its `mv` ran, this run did not make that entry, and
+  it is not a copy of the source: remove neither place, find
+  out first what made the entry (for example a second run
+  for the same IP in another working tree: steps 1 and 2 of
+  every working tree write the private tree of the main
+  checkout), and rename the tree only after the entry was
+  moved aside (`mv` onto a directory that exists puts the
+  tree inside it). After the line "was not a rename" the
+  tree is at the destination as a copy, or one level deeper
+  inside an entry that appeared there: check both places by
+  name and remove nothing until it is known which. Where the
+  source and the destination of a failed step whose `mv` ran
+  both exist (not after "was not a rename"), the files that
+  are still at the source are the originals, and a file of
+  the same name at the destination is a copy of it that may
+  be cut off. This holds when no other run or program wrote
+  below the destination meanwhile (run the target in one
+  working tree at a time); otherwise handle the destination
+  like one that appeared before its `mv` ran. When the
+  source holds every name of the destination, remove the
+  destination and rename the tree again. Otherwise (`mv` was
+  removing the source after copying it, or moved the tree
+  entry by entry) neither place may be complete: move each
+  file and each empty directory that is left at the source
+  to the same place below the destination (create a
+  directory that is missing there), where a file replaces a
+  file of the same name, and then remove the directories at
+  the source that are empty and exist at the destination as
+  well. Rename each remaining tree with one `mv` in the
+  order of the steps, each only when nothing exists at its
+  destination (check it by name first; an entry there is
+  handled like one that appeared before its `mv` ran), from
+  the source to the destination its step line names (the HDL
+  into `src/hdl/private/` of the main checkout in a linked
+  worktree), then change the lines of
   step 5 in the project `Makefile` (`HDL_KIND := private` and
   the source paths), then update the files that still name
   `hdl/<kind>/` and run `make check-hdl-tree` and `make lint`.
@@ -228,9 +258,13 @@ make test-ip-private                          # IP move regression test
   (below), check first, by name, the places of every step, the
   release directories
   `ip/hanaesori/<ver>/<ip_name>_v<major>_<minor>/` of the IP,
-  and whether the HDL was committed (names and counts only):
-  their lines were not printed, and a new run is refused
-  before it prints them.
+  whether the HDL was committed (names and counts only), and
+  the generated outputs of the project where it lies now
+  (`obj_dir/`, `xsim.dir/`, `vivado/build/`,
+  `reports/*/*.log`: remove them without opening them):
+  their lines were not printed, and once a step was done or
+  a failed step left an entry at its destination, a new run
+  is refused before it prints them.
   Exit statuses of `ip_private.sh`: 0 done, 1 refused
   (nothing changed), 2 stopped after a change, also when the
   move is complete but an error or an interrupt (`HUP`, `INT`,
@@ -267,11 +301,17 @@ make test-ip-private                          # IP move regression test
   place. It names the other working trees of the repository
   that hold a former HDL place ("the main checkout", "the
   working tree of branch <name>"; existence only, never by
-  path): that copy is protected as well and goes away when
-  that tree takes the commit of the move; until then a commit
-  made in that tree records its changes there, also changes
-  staged there (the staged check reads the index of this tree
-  only). A registered working tree that cannot be entered
+  path): that copy is protected as well. When that tree takes
+  the commit of the move, git removes there the files that
+  the commit deletes, unless that tree changed them; every
+  other file there (files that git does not track there,
+  such as every file of an imported IP that is not in the
+  import list, and files changed or added by commits made
+  there) stays until it is removed by hand. Until then a
+  commit made in that tree records its changes there, also
+  changes staged there (the staged check reads the index of
+  this tree only). A registered working tree that cannot be
+  entered
   (moved, removed, or not reachable) gets a warning, by label,
   that it could not be checked. For an imported IP
   it adds that a local history kept outside the repository
@@ -337,12 +377,16 @@ make test-ip-private                          # IP move regression test
   so); where rename(2) fails all the same (overlayfs
   lower-layer directories, quota trees, some FUSE file
   systems), `mv` copies, and the device and inode check finds
-  that only after the copy, and a FUSE file system that does
+  that only after the copy (GNU `mv` then tries each entry
+  of the tree on its own, so a failure in the middle can
+  leave some names at one place only: read from its source,
+  NOT TESTED), and a FUSE file system that does
   not keep inode numbers through a rename can stop a true
   rename as "not a rename"; a `Makefile` that the user can
   write only through its group or other permission bits (or
   an ACL) makes step 5 fail after the renames (the `Makefile`
-  is unchanged); after `SIGKILL` or a power loss during step
+  is unchanged); after `SIGKILL`, a power loss, or another
+  end that the shell does not catch during step
   5 a file `.Makefile.XXXXXX` with `Makefile` text may stay in
   the project directory: remove it before the next commit;
   the programs (`git`, `mv`, `find`, and the

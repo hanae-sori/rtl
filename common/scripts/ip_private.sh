@@ -750,7 +750,7 @@ protect_notice() {
     fi
     while IFS= read -r label; do
         if [[ -n "$label" ]]; then
-            echo "[WARNING] The former HDL places also exist in $label: that copy is protected from now on as well, and it goes away when that tree takes the commit of the move; until then a commit made in that tree records its changes there (also changes staged there)."
+            echo "[WARNING] The former HDL places also exist in $label: that copy is protected from now on as well. When that tree takes the commit of the move, git removes there the files that the commit deletes, unless that tree changed them; every other file there (files git does not track there, and files changed or added by commits made there) stays until it is removed by hand. Until then a commit made in that tree records its changes there (also changes staged there)."
         fi
     done <<< "$OTHER"
     while IFS= read -r label; do
@@ -857,10 +857,10 @@ stop() {
         src="$RTL_ROOT/${SRC_REL[$i]}"
         dst="${DST_BASE[$i]}/${DST_REL[$i]}"
         if [[ "$i" == "$DST_BEFORE" ]]; then
-            echo "[WARNING] Step $i failed before its mv ran: ${DST_REL[$i]}/${DST_NOTE[$i]} appeared after the checks, and ${SRC_REL[$i]}/ was not moved; check that entry by name, without opening the files."
+            echo "[WARNING] Step $i failed before its mv ran: ${DST_REL[$i]}/${DST_NOTE[$i]} appeared after the checks; this run neither made that entry nor moved ${SRC_REL[$i]}/ (the entry is not a copy of it made by this run): remove neither place, and check the entry by name, without opening the files."
         elif [[ "${STATE[$i]}" == failed && "$i" != "$NOT_RENAME" ]] &&
              [[ -e "$src" || -L "$src" ]] && [[ -e "$dst" || -L "$dst" ]]; then
-            echo "[WARNING] Step $i failed while both ${SRC_REL[$i]}/ and ${DST_REL[$i]}/${DST_NOTE[$i]} exist: mv may have stopped while copying or while removing the source; compare their file lists by name (never the content) before either is removed."
+            echo "[WARNING] Step $i failed while both ${SRC_REL[$i]}/ and ${DST_REL[$i]}/${DST_NOTE[$i]} exist: mv may have stopped while copying or while removing the source; compare their file lists by name (never the content) before either is removed, and never remove a name that exists at one place only."
         fi
     done
     for i in 1 2; do

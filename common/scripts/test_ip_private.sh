@@ -848,7 +848,7 @@ L_HIST="[WARNING] History: the versions committed below the former HDL places st
 L_PROT="[WARNING] Protected from now on, also before the commit: the former HDL places hold hand-written code in every content output of git (git diff, git status -v, git add -p, git stash show -p, editor diffs, the commit that removes them and every earlier commit):"
 L_SHOW="[WARNING] Show them with names and counts only (--stat, --name-status, or exclude pathspecs)."
 L_RESTORE="[WARNING] Until the commit of the move, git restore, git checkout or an editor's discard of a former place puts the tracked version back at that uploaded place."
-l_other() { echo "[WARNING] The former HDL places also exist in $1: that copy is protected from now on as well, and it goes away when that tree takes the commit of the move; until then a commit made in that tree records its changes there (also changes staged there)."; }
+l_other() { echo "[WARNING] The former HDL places also exist in $1: that copy is protected from now on as well. When that tree takes the commit of the move, git removes there the files that the commit deletes, unless that tree changed them; every other file there (files git does not track there, and files changed or added by commits made there) stays until it is removed by hand. Until then a commit made in that tree records its changes there (also changes staged there)."; }
 # A registered working tree that cannot be entered (SR-8103); in the
 # protection notice, so before the first change and at the end.
 l_unchecked() { echo "[WARNING] A working tree could not be checked: $1 cannot be entered (moved, removed or not reachable), so it is not known whether it holds a former HDL place."; }
@@ -870,8 +870,8 @@ l_after_up() { echo "[WARNING] After step $1: $2/ is below the kind private now:
 # After a stop (SR-8101, SR-8110, SR-8201): a failed step whose source
 # and destination both exist; a failed step whose destination appeared
 # before its mv ran; an HDL tree of an uploaded kind that did not move.
-l_both() { echo "[WARNING] Step $1 failed while both $2/ and $3/ exist: mv may have stopped while copying or while removing the source; compare their file lists by name (never the content) before either is removed."; }
-l_appeared() { echo "[WARNING] Step $1 failed before its mv ran: $3/ appeared after the checks, and $2/ was not moved; check that entry by name, without opening the files."; }
+l_both() { echo "[WARNING] Step $1 failed while both $2/ and $3/ exist: mv may have stopped while copying or while removing the source; compare their file lists by name (never the content) before either is removed, and never remove a name that exists at one place only."; }
+l_appeared() { echo "[WARNING] Step $1 failed before its mv ran: $3/ appeared after the checks; this run neither made that entry nor moved $2/ (the entry is not a copy of it made by this run): remove neither place, and check the entry by name, without opening the files."; }
 l_still() { echo "[WARNING] $2/ is still at the uploaded place (step $1 not done): the next make git-commit records its changes there; finish the move by hand before any commit."; }
 L_GEN_OLD="[WARNING] Generated outputs of the project were built from the former code and may quote it: remove them without opening them:"
 # The tool summaries of the moved project (SR-8109).
