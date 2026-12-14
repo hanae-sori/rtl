@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# ============================================================
+# RTL Workspace commit-msg hook
+# ============================================================
+# Hand the commit message to the checks of the workspace: run
+# common/scripts/git_workflow.sh hook-commit-msg of this
+# working tree, which holds every rule. This hook holds no
+# rule. When the script cannot be found or run, or exits
+# non-zero, the commit is refused.
+# Activate with: make git-hooks-install
+#
+# Arguments: passed on unchanged (git gives the file that holds
+# the commit message).
+
+# The script of the working tree being committed (git runs the
+# hook at its top).
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+script="$top/common/scripts/git_workflow.sh"
+status=0
+if [[ -n "$top" && -f "$script" && -x "$script" ]]; then
+    "$script" hook-commit-msg "$@" || status=$?
+    if [[ "$status" -ge 126 ]]; then
+        echo "[ERROR] Refusing to commit: common/scripts/git_workflow.sh of this working tree could not run or did not finish (exit status $status)." >&2
+    fi
+else
+    status=127
+    echo "[ERROR] Refusing to commit: cannot find an executable common/scripts/git_workflow.sh in this working tree (the commit checks)." >&2
+fi
+(( status == 0 )) || exit 1
+
+exit 0

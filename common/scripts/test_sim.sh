@@ -35,6 +35,10 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+# make sim refuses a workspace inside another git working tree or
+# below a .git entry that git cannot use (private_root.sh): stop
+# before any row.
+"$SCRIPT_DIR/test_preflight.sh" "$TMP" || exit 1
 
 unset HDL_TOP HDL_FILES MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 unset HDL_KIND HDL_CATEGORY CATEGORY KIND NAME PART LOCAL
@@ -1359,6 +1363,418 @@ else
     not_tested "I12: ai does not find a private shared header with xsim; private does" "Vivado simulator"
 fi
 fake_env
+
+# ============================================================
+# Private Root Itself and Resolve Failure (part L: J9, CR-2202)
+# ============================================================
+# The ai project t_pa of the temporary workspace (outside git): the
+# private root itself as an include directory is refused; when
+# src/hdl/private/ cannot be entered, the ai check fails closed
+# before any tool runs.
+
+s15_refused "CR-2202 ordinary ai: SIM_INCDIRS=<src/hdl/private itself> refused (A7, I15, J9)" \
+    "$(i15_inc_pat ai)" "$PA_D" psim ai t_pa TB=sv "SIM_INCDIRS=$WS/src/hdl/private"
+s15_refused "CR-2202 ordinary ai: SIM_INCDIRS=<src/hdl/private/ with a trailing slash> refused (A7, I15, J9)" \
+    "$(i15_inc_pat ai)" "$PA_D" psim ai t_pa TB=sv "SIM_INCDIRS=$WS/src/hdl/private/"
+if [[ "$(id -u)" == 0 ]]; then
+    not_tested "CR-2202 resolve failure: src/hdl/private/ that cannot be entered" "a user other than root"
+else
+    chmod 000 "$WS/src/hdl/private"
+    s15_refused "CR-2202 ordinary ai: src/hdl/private/ cannot be entered: refused before any tool runs (A7, I15, J9)" \
+        '\[ERROR\] Cannot resolve src/hdl/private/ of the workspace' "$PA_D" psim ai t_pa TB=sv
+    chmod 755 "$WS/src/hdl/private"
+fi
+fake_reset
+expect_ok "CR-2202 control: the ai project t_pa PASS" psim ai t_pa TB=sv
+
+# ============================================================
+# Linked Worktree: Private Code from the Main Checkout (part L: L1-L4, J4-J8)
+# ============================================================
+# A scratch main checkout GM (git init, one commit of a copy of the
+# workspace Makefile and common/), a linked worktree GW of it (git
+# worktree add), and a copy GC outside git, all below the temporary
+# directory and with fake files only. The private tree (a design file
+# t_ws.sv, a module c_wprv.sv, the shared header wt_w.svh) exists in
+# GM and GC; GW has none. The projects are the same in all three:
+# t_ws (private), t_wsi (import, uses the private shared header),
+# t_wsa (ai). In GW make sim reads every path below
+# GW/src/hdl/private/ from GM/src/hdl/private/ in place, refuses to
+# run when GW/src/hdl/private/ holds a file, keeps every other path
+# inside GW, and writes the summary that the same run writes in GM.
+
+# Refusal messages of the interface (common/scripts/private_paths.sh,
+# common/make/ip.mk, common/scripts/private_root.sh).
+SW_J5_PAT='src/hdl/private/ of this linked worktree holds a file or a symbolic link'
+SW_MAIN_RES_PAT='Cannot resolve src/hdl/private/ of the main checkout'
+sw_root_pat() { echo "\\[ERROR\\] $1 is set: git would be redirected"; }
+
+unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_NAMESPACE GIT_CEILING_DIRECTORIES \
+      GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+GM="$TMP_P/wt_main"
+GW="$TMP_P/wt_work"
+GC="$TMP_P/wt_copy"
+SW_OK=1
+if ! command -v git >/dev/null 2>&1; then
+    SW_OK=0
+    not_tested "linked worktree simulation" "git"
+fi
+sw_git() {
+    git -c user.name="RTL Test" -c user.email=rtl-test@example.invalid -c init.defaultBranch=main \
+        -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+}
+sw_base() { mkdir -p "$1" && cp "$RTL_ROOT/Makefile" "$1/" && cp -R "$RTL_ROOT/common" "$1/"; }
+# sw_private <workspace>: the fake private tree.
+sw_private() {
+    local p="$1/src/hdl/private/v_src"
+    mkdir -p "$p/common/include" "$p/peripheral/t_ws/include" || return 1
+    printf '`define WT_W 4\n' > "$p/common/include/wt_w.svh"
+    printf 'module c_wprv (output logic q_o);\n    assign q_o = 1'"'"'b0;\nendmodule\n' > "$p/common/c_wprv.sv"
+    sw_design t_ws > "$p/peripheral/t_ws/t_ws.sv"
+}
+# sw_design <name>: the counter of the fixtures, with the width from
+# the private shared header wt_w.svh.
+sw_design() {
+    echo '`include "wt_w.svh"'
+    sed -e "s/module t_sim/module $1/" -e 's/\[3:0\]/[`WT_W-1:0]/' "$SRC/t_sim.sv"
+}
+# sw_project <workspace> <kind> <name> <design file>: project
+# Makefile and testbenches.
+sw_project() {
+    local d="$1/ip_projects/$2/peripheral/$3"
+    mkdir -p "$d/src/tb" || return 1
+    sed -e "s/tb_t_sim/tb_$3/" -e "s/t_sim u_dut/$3 u_dut/" "$IP/src/tb/tb_t_sim.sv" > "$d/src/tb/tb_$3.sv"
+    sed -e "s/Vt_sim/V$3/g" "$IP/src/tb/tb_t_sim.cpp" > "$d/src/tb/tb_$3.cpp"
+    {
+        echo "PROJECT_NAME := $3"
+        echo "HDL_KIND     := $2"
+        echo "HDL_CATEGORY := peripheral"
+        echo "HDL_TOP   := $3"
+        echo "HDL_FILES  = $4"
+        echo "SIM_TOP   := tb_$3"
+        echo "SIM_FILES  = src/tb/tb_$3.sv"
+        echo "SIM_CPP_FILES = src/tb/tb_$3.cpp"
+        echo 'include $(dir $(abspath $(lastword $(MAKEFILE_LIST))))../../../../common/make/ip.mk'
+    } > "$d/Makefile"
+}
+# sw_projects <workspace>: the three projects and the import and ai HDL.
+sw_projects() {
+    local i="$1/src/hdl/import/v_src/peripheral/t_wsi" a="$1/src/hdl/ai/v_src/peripheral/t_wsa"
+    mkdir -p "$i/include" "$a/include" || return 1
+    sw_design t_wsi > "$i/t_wsi.sv"
+    sed -e "s/module t_sim/module t_wsa/" "$SRC/t_sim.sv" > "$a/t_wsa.sv"
+    sw_project "$1" private t_ws '$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_ws/t_ws.sv' &&
+    sw_project "$1" import t_wsi '$(RTL_SRC_DIR)/hdl/import/v_src/peripheral/t_wsi/t_wsi.sv' &&
+    sw_project "$1" ai t_wsa '$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/t_wsa/t_wsa.sv'
+}
+# sw_env <enable_verilator> <verilator_bin> <enable_vivado> <vivado_root>:
+# local/env.sh of the three workspaces.
+sw_env() {
+    local d
+    for d in "$GM" "$GW" "$GC"; do
+        mkdir -p "$d/local"
+        sed -e '/^export ENABLE_VIVADO=/d' -e '/^export VIVADO_ROOT=/d' \
+            -e '/^export ENABLE_VERILATOR=/d' -e '/^export RTL_VERILATOR_BIN=/d' \
+            -e '/^export SIM_BUILD_JOBS=/d' -e 's/@ENABLE_[A-Z_]*@/0/' -e 's/@[A-Z_]*@//' \
+            "$RTL_ROOT/common/templates/env.sh.example" > "$d/local/env.sh"
+        printf 'export ENABLE_VERILATOR=%s\nexport RTL_VERILATOR_BIN=%q\nexport ENABLE_VIVADO=%s\nexport VIVADO_ROOT=%q\nexport SIM_BUILD_JOBS=2\n' \
+            "$1" "$2" "$3" "$4" >> "$d/local/env.sh"
+    done
+}
+# sw_pd <workspace> <kind>/<name>: the project directory.
+sw_pd() { printf '%s/ip_projects/%s/peripheral/%s' "$1" "${2%%/*}" "${2#*/}"; }
+wsim() { local p="$1"; shift; make -C "$(sw_pd "$GW" "$p")" --no-print-directory sim "$@"; }
+gsim() { local p="$1"; shift; make -C "$(sw_pd "$GM" "$p")" --no-print-directory sim "$@"; }
+csim() { local p="$1"; shift; make -C "$(sw_pd "$GC" "$p")" --no-print-directory sim "$@"; }
+sw_summary() { grep -v '^- Date ' "$(sw_pd "$1" "$2")/reports/sim/SUMMARY.md" 2>&1; }
+sw_tree() {
+    (cd "$1" && find . -path ./.git -prune -o -print | LC_ALL=C sort &&
+        find . -path ./.git -prune -o -type f -exec cksum {} + | LC_ALL=C sort)
+}
+sw_no_private() { (cd "$GW" && find src/hdl/private -mindepth 1 2>/dev/null); }
+sw_links() { (cd "$GW" && find . -path ./.git -prune -o -type l -print); }
+sw_simrep() { (cd "$1/reports/sim" 2>/dev/null && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done); }
+# sw_resolve <base>: each path on stdin resolved physically (a relative
+# path from <base>).
+sw_resolve() {
+    local base="$1" a
+    while IFS= read -r a; do
+        [[ -n "$a" ]] || continue
+        [[ "$a" == /* ]] || a="$base/$a"
+        if [[ -d "$a" ]]; then
+            (cd -P -- "$a" && pwd -P)
+        elif [[ -e "$a" ]]; then
+            printf '%s/%s\n' "$(cd -P -- "$(dirname -- "$a")" && pwd -P)" "$(basename -- "$a")"
+        else
+            echo "unresolved: $a"
+        fi
+    done
+}
+# Include directories and design files of the last stand-in calls.
+sv_incs() { grep -e '--binary' "$FAKE/verilator_calls" | tr ' ' '\n' | sed -n 's/^+incdir+//p'; }
+sv_srcs() { grep -e '--binary' "$FAKE/verilator_calls" | tr ' ' '\n' | grep -E '\.s?v$'; }
+xv_incs() { grep '^xvlog ' "$FAKE/xsim_calls" | tr ' ' '\n' | awk 'p { print; p = 0; next } $0 == "-i" { p = 1 }'; }
+xv_srcs() { grep '^xvlog ' "$FAKE/xsim_calls" | sed 's/ \[cwd [^]]*\]$//' | tr ' ' '\n' | grep -E '\.s?v$'; }
+sw_called() {
+    echo "$([[ -f "$FAKE/verilator_calls" ]] && echo 1 || echo 0) $([[ -f "$FAKE/xsim_calls" ]] && echo 1 || echo 0)"
+}
+# sw_refused <name> <pattern> <kind>/<name> <command...>: refused, no
+# tool called, reports/sim of that project in GW unchanged, nothing
+# changed in GM.
+sw_refused() {
+    local name="$1" pat="$2" p="$3" rb mb
+    shift 3
+    fake_reset
+    rb="$(sw_simrep "$(sw_pd "$GW" "$p")")"
+    mb="$(sw_tree "$GM")"
+    expect_fail "$name" "$pat" "$@"
+    expect_eq "  no tool called" "0 0" "$(sw_called)"
+    expect_eq "  reports/sim unchanged" "$rb" "$(sw_simrep "$(sw_pd "$GW" "$p")")"
+    expect_eq "  nothing changed in the main checkout" "$mb" "$(sw_tree "$GM")"
+}
+
+if [[ $SW_OK -eq 1 ]]; then
+    expect_ok "fixture: scratch main checkout with one commit (J4)" \
+        eval 'sw_base "$GM" && sw_git init -q "$GM" && sw_git -C "$GM" add -A &&
+            sw_git -C "$GM" commit -q -m "test: scratch workspace"'
+    expect_ok "fixture: linked worktree of the scratch main checkout (J4)" \
+        sw_git -C "$GM" worktree add -q -b t_wt "$GW"
+    expect_ok "fixture: copy outside git (J2)" sw_base "$GC"
+    expect_ok "fixture: fake private trees in the main checkout and in the copy (J4)" \
+        eval 'sw_private "$GM" && sw_private "$GC"'
+    expect_ok "fixture: projects in the three workspaces (J4)" \
+        eval 'sw_projects "$GM" && sw_projects "$GW" && sw_projects "$GC"'
+    expect_eq "fixture: the worktree's common git directory is the main checkout's" "$GM/.git" \
+        "$(cd "$GW" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+    # Guard: every run below must resolve to the scratch main checkout
+    # inside this test's temporary directory; stop before any make run
+    # otherwise.
+    case "$GM|$GW" in
+        "$TMP_P"/*"|$TMP_P"/*) ;;
+        *) echo "[FAIL] fixture guard: the scratch checkouts are not below the temporary directory; stopped"; exit 1 ;;
+    esac
+    if [[ "$(cd "$GW" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" != "$GM/.git" ||
+        "$(cd "$GM" && cd "$(git rev-parse --show-toplevel)" && pwd -P)" != "$GM" ]]; then
+        echo "[FAIL] fixture guard: the worktree does not belong to the scratch main checkout; stopped"
+        exit 1
+    fi
+    expect_eq "fixture: the worktree has no src/hdl/private/" "" "$(ls -d "$GW/src/hdl/private" 2>/dev/null)"
+    GC_IN_GIT=0
+    if git -C "$GC" rev-parse --git-dir >/dev/null 2>&1; then GC_IN_GIT=1; fi
+    sw_env 1 "$FAKE/verilator" 1 "$FAKE/vivado"
+    PRIV_M="$GM/src/hdl/private/v_src"
+    PD_W="$(sw_pd "$GW" private/t_ws)"
+
+    # L1, J4: the private project t_ws, both sv ways (stand-ins).
+    MB="$(sw_tree "$GM")"
+    fake_reset
+    expect_ok "worktree sim (stand-ins): private project t_ws PASS (L1, J4, J7)" wsim private/t_ws TB=sv
+    expect_eq "  verilator-sv: include directories from the main checkout's private tree, then the project's src/tb (L1, J4)" \
+        "$(printf '%s\n' "$PRIV_M/common/include" "$PRIV_M/peripheral/t_ws/include" "$PD_W/src/tb")" \
+        "$(sv_incs | sw_resolve "$PD_W")"
+    expect_eq "  verilator-sv: the design file is the main checkout's, the testbench the worktree's (L1, J4)" \
+        "$(printf '%s\n' "$PRIV_M/peripheral/t_ws/t_ws.sv" "$PD_W/src/tb/tb_t_ws.sv")" \
+        "$(sv_srcs | sw_resolve "$PD_W")"
+    expect_eq "  xsim-sv: the same include directories (L1, J4)" \
+        "$(printf '%s\n' "$PRIV_M/common/include" "$PRIV_M/peripheral/t_ws/include" "$PD_W/src/tb")" \
+        "$(xv_incs | sw_resolve "$PD_W")"
+    expect_eq "  xsim-sv: the same files (L1, J4)" \
+        "$(printf '%s\n' "$PRIV_M/peripheral/t_ws/t_ws.sv" "$PD_W/src/tb/tb_t_ws.sv")" \
+        "$(xv_srcs | sw_resolve "$PD_W")"
+    expect_eq "  nothing below the worktree's own src/hdl/private/, no src/hdl/private/ created (L1, J4)" "" \
+        "$(sw_no_private)$(ls -d "$GW/src/hdl/private" 2>/dev/null)"
+    expect_eq "  no symbolic link in the worktree (L1, J4)" "" "$(sw_links)"
+    expect_eq "  nothing changed in the main checkout (L1, J4)" "$MB" "$(sw_tree "$GM")"
+    fake_reset
+    expect_ok "main checkout sim (stand-ins): private project t_ws PASS (J2)" gsim private/t_ws TB=sv
+    expect_eq "  the summary in the worktree equals the summary in the main checkout (L4, J6)" \
+        "$(sw_summary "$GM" private/t_ws)" "$(sw_summary "$GW" private/t_ws)"
+    expect_eq "  the worktree summary names no path of the main checkout or the temporary directory (L4, J6)" "" \
+        "$(grep -F -e "$GM" -e "$TMP_P" -e "$TMP" "$PD_W/reports/sim/SUMMARY.md")"
+    if [[ $GC_IN_GIT -eq 0 ]]; then
+        fake_reset
+        expect_ok "copy outside git sim (stand-ins): private project t_ws PASS (J2)" csim private/t_ws TB=sv
+        expect_eq "  the summary in the main checkout equals the summary outside git (J2)" \
+            "$(sw_summary "$GC" private/t_ws)" "$(sw_summary "$GM" private/t_ws)"
+    else
+        not_tested "copy outside git simulation" "a temporary directory outside git"
+    fi
+    fake_reset
+    expect_ok "worktree sim (stand-ins): verilator-cpp of t_ws PASS (L1, J4, J7)" wsim private/t_ws TB=cpp
+    expect_eq "  verilator-cpp: the design file is the main checkout's (L1, J4)" "$PRIV_M/peripheral/t_ws/t_ws.sv" \
+        "$(grep -e '--cc' "$FAKE/verilator_calls" | tr ' ' '\n' | grep -E '\.s?v$' | sw_resolve "$PD_W")"
+
+    # L1, L2, J4: import project t_wsi with the private shared header.
+    PI_W="$(sw_pd "$GW" import/t_wsi)"
+    MB="$(sw_tree "$GM")"
+    fake_reset
+    expect_ok "worktree sim (stand-ins): import project t_wsi PASS (L1, L2, J4)" wsim import/t_wsi TB=sv
+    expect_eq "  the private shared include from the main checkout, its own include and src/tb from the worktree (L1, L2, J4)" \
+        "$(printf '%s\n' "$PRIV_M/common/include" "$GW/src/hdl/import/v_src/peripheral/t_wsi/include" "$PI_W/src/tb")" \
+        "$(sv_incs | sw_resolve "$PI_W")"
+    expect_eq "  its design file from the worktree (L2, J4)" \
+        "$(printf '%s\n' "$GW/src/hdl/import/v_src/peripheral/t_wsi/t_wsi.sv" "$PI_W/src/tb/tb_t_wsi.sv")" \
+        "$(sv_srcs | sw_resolve "$PI_W")"
+    expect_eq "  nothing changed in the main checkout (L1, J4)" "$MB" "$(sw_tree "$GM")"
+    fake_reset
+    expect_ok "main checkout sim (stand-ins): import project t_wsi PASS (J2)" gsim import/t_wsi TB=sv
+    expect_eq "  the summary in the worktree equals the summary in the main checkout (L4, J6)" \
+        "$(sw_summary "$GM" import/t_wsi)" "$(sw_summary "$GW" import/t_wsi)"
+
+    # J8 control, I12: the ai project t_wsa gets no private include.
+    PA_W="$(sw_pd "$GW" ai/t_wsa)"
+    fake_reset
+    expect_ok "worktree sim (stand-ins): ai project t_wsa PASS (I12, J8)" wsim ai/t_wsa TB=sv
+    expect_eq "  only its own include and src/tb (I12, J8)" \
+        "$(printf '%s\n' "$GW/src/hdl/ai/v_src/peripheral/t_wsa/include" "$PA_W/src/tb")" \
+        "$(sv_incs | sw_resolve "$PA_W")"
+
+    # J5: directories alone do not count; any file stops make sim
+    # before a tool runs, for every kind; the file stays.
+    mkdir -p "$GW/src/hdl/private/v_src/peripheral/t_ws/include" "$GW/src/hdl/private/v_src/common/include"
+    fake_reset
+    expect_ok "worktree sim (stand-ins): empty directories below the worktree's src/hdl/private/ do not stop it (J5)" \
+        wsim private/t_ws TB=sv
+    expect_eq "  the design file is still the main checkout's (L1, J4)" \
+        "$(printf '%s\n' "$PRIV_M/peripheral/t_ws/t_ws.sv" "$PD_W/src/tb/tb_t_ws.sv")" "$(sv_srcs | sw_resolve "$PD_W")"
+    printf 'fake fixture text\n' > "$TMP/sw_fake_file"
+    for fc in "v_src/peripheral/t_ws/t_ws.sv:a file at the path of a redirected file" ".gitkeep:an empty .gitkeep" \
+        "v_src/common/include/wt_w.svh:a header in an include directory"; do
+        f="${fc%%:*}"; why="${fc#*:}"
+        if [[ "$f" == .gitkeep ]]; then : > "$GW/src/hdl/private/$f"; else cp "$TMP/sw_fake_file" "$GW/src/hdl/private/$f"; fi
+        FB="$(cksum < "$GW/src/hdl/private/$f")"
+        sw_refused "worktree sim: $why below the worktree's src/hdl/private/ refused (L3, J5, J7)" "$SW_J5_PAT" \
+            private/t_ws wsim private/t_ws TB=sv
+        expect_eq "  the file is kept unchanged (L3)" "$FB" "$(cksum < "$GW/src/hdl/private/$f" 2>&1)"
+        rm -f "$GW/src/hdl/private/$f"
+    done
+    cp "$TMP/sw_fake_file" "$GW/src/hdl/private/v_src/common/c_wprv.sv"
+    for p in import/t_wsi ai/t_wsa; do
+        sw_refused "worktree sim: a file below the worktree's src/hdl/private/ refused for $p (L3, J5, J7)" \
+            "$SW_J5_PAT" "$p" wsim "$p" TB=sv
+    done
+    rm -rf "$GW/src/hdl/private"
+
+    # L2, J4: every other path must lie inside the worktree.
+    sw_refused "worktree sim: a design file of the main checkout's src/hdl/ai/ refused as outside (L2, J4)" \
+        'HDL_FILES: file outside its place|HDL file outside the workspace' private/t_ws wsim private/t_ws TB=sv \
+        "HDL_FILES=$GM/src/hdl/ai/v_src/peripheral/t_wsa/t_wsa.sv"
+    sw_refused "worktree sim: an include directory of the main checkout's src/hdl/import/ refused as outside the workspace (L2, J4)" \
+        'Include directory outside the workspace' private/t_ws wsim private/t_ws TB=sv \
+        "SIM_INCDIRS=$GM/src/hdl/import/v_src/peripheral/t_wsi/include"
+    sw_refused "worktree sim: a file of the main checkout's private tree named by its absolute path refused as outside (L2, J4)" \
+        'HDL_FILES: file outside its place|HDL file outside the workspace' private/t_ws wsim private/t_ws TB=sv \
+        "HDL_FILES=$GM/src/hdl/private/v_src/peripheral/t_ws/t_ws.sv"
+    sw_refused "worktree sim: the main checkout's private include named by its absolute path refused as outside the workspace (L2, J4)" \
+        'Include directory outside the workspace' private/t_ws wsim private/t_ws TB=sv \
+        "SIM_INCDIRS=$GM/src/hdl/private/v_src/common/include"
+    # L1, J4: the redirected path obeys today's file rules in the main
+    # checkout.
+    ln -s t_ws.sv "$PRIV_M/peripheral/t_ws/t_lnk.sv"
+    sw_refused "worktree sim: a redirected design file missing in the main checkout refused (L1, J4)" \
+        'HDL file not found in the main checkout' private/t_ws wsim private/t_ws TB=sv \
+        "HDL_FILES=\$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_ws/t_none.sv"
+    sw_refused "worktree sim: a redirected design file that is a symbolic link in the main checkout refused (L1, J4)" \
+        'must not be a symbolic link' private/t_ws wsim private/t_ws TB=sv \
+        "HDL_FILES=\$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_ws/t_lnk.sv"
+    rm -f "$PRIV_M/peripheral/t_ws/t_lnk.sv"
+    # CR-3004: a lexical .. that climbs out of the redirected prefix is
+    # refused (its target, which exists, lies outside the main
+    # checkout's private tree); a .. that stays inside is redirected.
+    sw_refused "worktree sim: a design file whose .. climbs out of the redirected prefix refused (L2, J4, CR-3004)" \
+        'HDL file outside the private tree of the main checkout' private/t_ws wsim private/t_ws TB=sv \
+        "HDL_FILES=\$(RTL_SRC_DIR)/hdl/private/v_src/../../ai/v_src/peripheral/t_wsa/t_wsa.sv"
+    sw_refused "worktree sim: an include directory whose .. climbs out of the redirected prefix refused (L2, J4, CR-3004)" \
+        'Include directory outside the private tree of the main checkout' private/t_ws wsim private/t_ws TB=sv \
+        "SIM_INCDIRS=$GW/src/hdl/private/.."
+    fake_reset
+    expect_ok "worktree sim (stand-ins): a .. that stays inside the redirected prefix is read from the main checkout (L1, J4, CR-3004)" \
+        wsim private/t_ws TB=sv "HDL_FILES=\$(RTL_SRC_DIR)/hdl/private/v_src/common/../peripheral/t_ws/t_ws.sv"
+    expect_eq "  the design file is the main checkout's (L1, J4, CR-3004)" \
+        "$(printf '%s\n' "$PRIV_M/peripheral/t_ws/t_ws.sv" "$PD_W/src/tb/tb_t_ws.sv")" "$(sv_srcs | sw_resolve "$PD_W")"
+
+    # J8: the ai project names no file and no include directory of
+    # either private tree.
+    AF='$(RTL_SRC_DIR)/hdl/ai/v_src/peripheral/t_wsa/t_wsa.sv'
+    SW_AI_ANY="($(i15_file_pat ai)|$(i15_inc_pat ai)|outside)"
+    sw_refused "worktree sim ai: a file named by the worktree's private path refused (J8, I13)" \
+        "$(i15_file_pat ai)" ai/t_wsa wsim ai/t_wsa TB=sv "HDL_FILES=$AF \$(RTL_SRC_DIR)/hdl/private/v_src/common/c_wprv.sv"
+    sw_refused "worktree sim ai: a file named by the main checkout's private path refused (J8, I13)" \
+        "$SW_AI_ANY" ai/t_wsa wsim ai/t_wsa TB=sv "HDL_FILES=$AF $GM/src/hdl/private/v_src/common/c_wprv.sv"
+    sw_refused "worktree sim ai: an include directory named by the worktree's private path refused (J8, I15)" \
+        "$(i15_inc_pat ai)" ai/t_wsa wsim ai/t_wsa TB=sv "SIM_INCDIRS=$GW/src/hdl/private/v_src/common/include"
+    sw_refused "worktree sim ai: an include directory named by the main checkout's private path refused (J8, I15)" \
+        "$SW_AI_ANY" ai/t_wsa wsim ai/t_wsa TB=sv "SIM_INCDIRS=$GM/src/hdl/private/v_src/common/include"
+    sw_refused "worktree sim ai: the worktree's private root itself as an include directory refused (J8, J9, CR-2202)" \
+        "$(i15_inc_pat ai)" ai/t_wsa wsim ai/t_wsa TB=sv "SIM_INCDIRS=$GW/src/hdl/private"
+    sw_refused "worktree sim ai: HDL_KIND=private in the ai place brings no private include (J8, I15)" \
+        "$(i15_inc_pat private)" ai/t_wsa wsim ai/t_wsa TB=sv HDL_KIND=private
+    if [[ "$(id -u)" == 0 ]]; then
+        not_tested "worktree sim ai: the main checkout's src/hdl/private/ cannot be entered" "a user other than root"
+    else
+        chmod 000 "$GM/src/hdl/private"
+        sw_refused "worktree sim ai: the main checkout's src/hdl/private/ cannot be entered: refused before any tool runs (J8, J9)" \
+            "$SW_MAIN_RES_PAT" ai/t_wsa wsim ai/t_wsa TB=sv
+        chmod 755 "$GM/src/hdl/private"
+    fi
+
+    # P1, J1: when private_root.sh cannot tell the main checkout, make
+    # sim stops before any tool runs, for every kind.
+    for kv in "GIT_CEILING_DIRECTORIES=$GW" "GIT_DIR=$GM/.git"; do
+        for p in private/t_ws import/t_wsi ai/t_wsa; do
+            sw_refused "worktree sim: ${kv%%=*} set stops make sim of $p (P1, J1)" "$(sw_root_pat "${kv%%=*}")" "$p" \
+                env "$kv" make -C "$(sw_pd "$GW" "$p")" --no-print-directory sim TB=sv
+        done
+    done
+    expect_eq "  nothing below the worktree's own src/hdl/private/ (P1, J1)" "" "$(sw_no_private)"
+
+    # L4, J6: the fail-closed checks of the summary hold in the worktree
+    # and cover the main checkout's path.
+    fake_reset
+    expect_ok "worktree sim (stand-ins): run before the fail-closed rows" wsim private/t_ws TB=sv
+    cp "$PD_W/reports/sim/SUMMARY.md" "$TMP/sw_sum_keep.txt"
+    for vc in "Verilator 9.999 built in $GM/tools:a path of the main checkout" \
+        "Verilator 9.999 built in $GM:the main checkout root" \
+        "Verilator 9.999 built in $GM/src/hdl/private/v_src:the main checkout's private tree" \
+        "Verilator 9.999 built by $(id -un):the user name"; do
+        t="${vc%%:*}"; why="${vc#*:}"
+        fake_reset
+        echo "$t" > "$FAKE/version_text"
+        expect_fail "worktree sim: tool line with $why: SUMMARY.md not written (L4, J6)" \
+            'SUMMARY\.md not written: it would contain' wsim private/t_ws TB=sv
+        expect_eq "  SUMMARY.md unchanged (L4, J6)" "same" \
+            "$(cmp -s "$PD_W/reports/sim/SUMMARY.md" "$TMP/sw_sum_keep.txt" && echo same || echo changed)"
+    done
+    fake_reset
+
+    # The tools: the same results in the worktree as in the main
+    # checkout.
+    if [[ $HAVE_VL -eq 1 ]]; then
+        sw_env "$HAVE_VL" "$VL_BIN" "$HAVE_VV" "$VV_ROOT"
+        for p in private/t_ws import/t_wsi; do
+            expect_ok "worktree sim (Verilator): $p PASS in both Verilator ways (L1, J4, J7)" wsim "$p" SIMULATOR=verilator
+            expect_eq "  results PASS PASS (L1, J4)" "PASS| PASS|" \
+                "$(awk -F' *[|] *' '$2 == "verilator-sv" || $2 == "verilator-cpp" { printf "%s%s|%s", s, $4, $5; s = " " }' \
+                    "$(sw_pd "$GW" "$p")/reports/sim/SUMMARY.md")"
+            gsim "$p" SIMULATOR=verilator >"$OUT" 2>&1
+            expect_eq "  the summary equals the main checkout's (L4, J6)" "$(sw_summary "$GM" "$p")" "$(sw_summary "$GW" "$p")"
+        done
+        expect_eq "  nothing below the worktree's own src/hdl/private/ (L1, J4)" "" "$(sw_no_private)"
+        sw_env 1 "$FAKE/verilator" 1 "$FAKE/vivado"
+    else
+        not_tested "worktree sim with Verilator: t_ws and t_wsi" Verilator
+    fi
+    if [[ $HAVE_VV -eq 1 ]]; then
+        sw_env "$HAVE_VL" "$VL_BIN" "$HAVE_VV" "$VV_ROOT"
+        expect_ok "worktree sim (xsim): private t_ws PASS (L1, J4, J7)" wsim private/t_ws SIMULATOR=xsim
+        expect_eq "  xsim-sv PASS (L1, J4)" "PASS|" \
+            "$(awk -F' *[|] *' '$2 == "xsim-sv" { print $4 "|" $5 }' "$PD_W/reports/sim/SUMMARY.md")"
+        expect_eq "  nothing below the worktree's own src/hdl/private/ (L1, J4)" "" "$(sw_no_private)"
+        sw_env 1 "$FAKE/verilator" 1 "$FAKE/vivado"
+    else
+        not_tested "worktree sim with the Vivado simulator: t_ws" "Vivado simulator"
+    fi
+    expect_eq "worktree sim: no symbolic link left in the worktree (L1)" "" "$(sw_links)"
+fi
 
 # ============================================================
 # Result

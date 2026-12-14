@@ -34,6 +34,10 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+# make ip refuses a workspace inside another git working tree or
+# below a .git entry that git cannot use (private_root.sh): stop
+# before any row.
+"$SCRIPT_DIR/test_preflight.sh" "$TMP" || exit 1
 
 unset HDL_TOP HDL_FILES MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 unset HDL_KIND HDL_CATEGORY CATEGORY KIND NAME PART LOCAL

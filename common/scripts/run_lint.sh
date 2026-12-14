@@ -18,7 +18,8 @@ set -euo pipefail
 #   LINT_ARG_KIND     HDL_KIND of the project Makefile (private,
 #                     import or ai). With ai, or in a project below
 #                     ip_projects/ai/, no file and no include
-#                     directory in src/hdl/private/ is accepted.
+#                     directory in src/hdl/private/ (of the workspace
+#                     or of the main checkout) is accepted.
 #   LINT_ARG_TOP      Top module (HDL_TOP; in a shared project the
 #                     module, from the make command line).
 #   LINT_ARG_FILES    .sv and .v files (HDL_FILES; in a shared
@@ -27,7 +28,15 @@ set -euo pipefail
 #   LINT_ARG_INCDIRS  Include directories.
 # Files and include directories must be inside the workspace;
 # HDL files must not be symbolic links.
-# Verilator runs in the project directory with relative paths.
+# In a linked worktree (git worktree add) a file or an include
+# directory below src/hdl/private/ of the worktree is read in place
+# from the same relative path below src/hdl/private/ of the main
+# checkout (common/scripts/private_paths.sh, private_root.sh), and
+# the run is refused when src/hdl/private/ of the worktree holds a
+# file; the summary names such a file as the same run in the main
+# checkout names it.
+# Verilator runs in the project directory with relative paths
+# (absolute ones for the files of the main checkout).
 # Outputs (symbolic links are refused):
 #   reports/lint/lint.log    Full log (local, not tracked).
 #   reports/lint/SUMMARY.md  Summary (local, not tracked: the
@@ -115,34 +124,10 @@ in_workspace() {
     [[ "$1" == "$RTL_ROOT" || "$1" == "$RTL_ROOT"/* ]]
 }
 
-# ai code builds from the repository alone: a project counts as ai by
-# its kind value or by its place (ip_projects/ai/), and then no design
-# file and no include directory may lie in src/hdl/private/ (physical
-# paths, compared also with the physical path of that directory).
-AI=""
-AI_WHY="of the kind ai"
-if [[ "$KIND" == ai ]]; then
-    AI=1
-elif [[ "${IP_REL%%/*}" == ai ]]; then
-    AI=1
-    AI_WHY="below ip_projects/ai/ (HDL_KIND $KIND)"
-fi
-PRIVATE_ROOTS=("$RTL_ROOT/src/hdl/private")
-if [[ -n "$AI" && -d "$RTL_ROOT/src/hdl/private" ]]; then
-    private_phys="$(cd -P -- "$RTL_ROOT/src/hdl/private" && pwd -P)" ||
-        { echo "[ERROR] Cannot resolve src/hdl/private/ of the workspace."; exit 1; }
-    PRIVATE_ROOTS+=("$private_phys")
-fi
-# True for a physical path that is src/hdl/private or lies below it.
-in_private() {
-    local r
-    for r in "${PRIVATE_ROOTS[@]}"; do
-        if [[ "$1" == "$r" || "$1" == "$r"/* ]]; then
-            return 0
-        fi
-    done
-    return 1
-}
+# src/hdl/private/: the root that holds it, the ai rule (AI, AI_WHY,
+# in_private) and, in a linked worktree, the redirection to the main
+# checkout (private_redirect).
+source "$SCRIPT_DIR/private_paths.sh"
 
 # ============================================================
 # Check Inputs
@@ -170,11 +155,22 @@ if [[ $# -eq 0 ]]; then
     exit 1
 fi
 
+# FILES and INCDIR_LIST: the names of the summary; FILES_TOOL: the
+# files that Verilator gets. They differ only for a file of the main
+# checkout's private tree (linked worktree): Verilator gets its
+# physical path, the summary the name that the same run in the main
+# checkout shows.
 FILES=()
+FILES_TOOL=()
 for f in "$@"; do
     if [[ "$f" != *.sv && "$f" != *.v ]]; then
         echo "[ERROR] HDL_FILES accepts only .sv and .v files: $f"
         exit 1
+    fi
+    if private_redirect file "$f"; then
+        FILES+=("$(rel_path "$RTL_ROOT${PRIVATE_ABS#"$PRIVATE_ROOT"}")")
+        FILES_TOOL+=("$PRIVATE_ABS")
+        continue
     fi
     # Its physical location could be outside the workspace.
     if [[ -L "$f" ]]; then
@@ -201,6 +197,7 @@ for f in "$@"; do
         exit 1
     fi
     FILES+=("$rel")
+    FILES_TOOL+=("$rel")
 done
 
 VL_ARGS=(--lint-only -Wall -Wno-fatal)
@@ -217,6 +214,11 @@ done
 
 INCDIR_LIST=()
 for i in $INCDIRS; do
+    if private_redirect dir "$i"; then
+        INCDIR_LIST+=("$(rel_path "$RTL_ROOT${PRIVATE_ABS#"$PRIVATE_ROOT"}")")
+        VL_ARGS+=("+incdir+$PRIVATE_ABS")
+        continue
+    fi
     if [[ ! -d "$i" ]]; then
         echo "[ERROR] Include directory not found: $i"
         exit 1
@@ -235,7 +237,7 @@ for i in $INCDIRS; do
     VL_ARGS+=("+incdir+$rel")
 done
 
-VL_ARGS+=(--top-module "$TOP" "${FILES[@]}")
+VL_ARGS+=(--top-module "$TOP" "${FILES_TOOL[@]}")
 
 REPORT_DIR="reports/lint"
 LOG="$REPORT_DIR/lint.log"
@@ -310,7 +312,16 @@ if [[ -n "${HOME:-}" && -d "$HOME" ]]; then
     HOME_P="$(cd "$HOME" && pwd -P)"
 fi
 
+# The private tree of the main checkout (linked worktree, only when a
+# file or an include directory was read there) is named as the same
+# run in the main checkout names it.
+PRIV_SHOW=""
+if [[ -n "$PRIVATE_MAIN" ]]; then
+    PRIV_SHOW="$(rel_path "$RTL_ROOT${PRIVATE_MAIN#"$PRIVATE_ROOT"}")"
+fi
+
 PARSED="$(LINT_PROJ="$PROJECT_DIR" LINT_ROOT="$RTL_ROOT" \
+    LINT_PRIV="$PRIVATE_MAIN" LINT_PRIV_SHOW="$PRIV_SHOW" \
     LINT_HOME_P="$HOME_P" LINT_HOME_L="$HOME_L" awk -v OFS="$TAB" '
 # Replaces a path prefix only where the path continues with "/" or
 # the text ends (not "/ws2", "/ws+old", "/ws copy" for "/ws": those
@@ -330,6 +341,7 @@ function repl(s, from, to,   i, n, c, out) {
 function mask(s) {
     s = repl(s, ENVIRON["LINT_PROJ"], ".")
     s = repl(s, ENVIRON["LINT_ROOT"], "<RTL_ROOT>")
+    s = repl(s, ENVIRON["LINT_PRIV"], ENVIRON["LINT_PRIV_SHOW"])
     s = repl(s, ENVIRON["LINT_HOME_P"], "~")
     s = repl(s, ENVIRON["LINT_HOME_L"], "~")
     return repl(s, ENVIRON["HOME"], "~")

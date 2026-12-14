@@ -199,7 +199,20 @@ Upload lists below).
   `ip/hanaesori/`), the paths of the upload rules below, and
   files with an HDL extension below
   `ip/hanaesori/` that hold no `protect begin_protected`
-  line; a direct `git commit` skips these checks. That last
+  line; the pre-commit hook runs the same checks on what a
+  direct `git commit` will hold, while the hooks are active
+  (`make git-hooks-install`; `--no-verify` skips them, and
+  for `git -c core.hooksPath=<dir>` (also that setting given
+  through the environment), `--work-tree` or
+  `GIT_WORK_TREE` naming another directory, and `--git-dir`
+  or `GIT_DIR` naming the repository from another directory
+  the hooks of this working tree do not run (git runs those
+  of the other directory, if any); the
+  commits of `git merge` are checked for the message only,
+  and those of `git cherry-pick`, `git revert`, `git am`,
+  and `git rebase` run neither pre-commit nor commit-msg, so
+  they are not checked; see `README.md`, Source Tree).
+  The protected-block
   check is weak: plain code beside a protected block and
   files of other types are not detected, and it refuses a
   plain wrapper (`<top>_wrapper.v`) in a released IP.
@@ -211,6 +224,44 @@ Upload lists below).
   and `*.gen/` are ignored there). The limits are listed in
   `README.md`, Source Tree; the lint summaries of IP projects
   stay local (`README.md`, IP Lint).
+- One place for private code: `src/hdl/private/` exists only
+  in the main checkout of the repository (its main working
+  tree); `common/scripts/private_root.sh` is the only place
+  that tells which workspace root that is, and every caller
+  stops when it cannot. In a linked worktree
+  (`git worktree add`) `make ip` with `KIND=private` creates
+  the HDL directories in the main checkout (an existing one is
+  left untouched) and the project and the drivers in
+  the worktree, and `make lint` and `make sim` read every
+  design file and include directory below the worktree's
+  `src/hdl/private/` from the same relative path below that
+  of the main checkout, in place. Never copy or link private
+  code into a worktree: `make lint` and `make sim` refuse to
+  run when the worktree's own `src/hdl/private/` holds a file
+  or a symbolic link. `make encryption` runs in the main
+  checkout. Details and limits: `README.md`, Source Tree.
+- Change of kind: `make ip-private NAME=<ip_name>` (workspace
+  root, in the working tree that holds the IP) moves one IP of
+  the kind `ai` or `import` to `private`, one way: its HDL
+  directories to `src/hdl/private/{v_src,vhd_src}/<category>/<ip_name>/`
+  (of the main checkout in a linked worktree), its project to
+  `ip_projects/private/<category>/<ip_name>/`, its drivers to
+  `src/fw/private/<category>/<ip_name>/`, and in its `Makefile`
+  `HDL_KIND` and the paths of its own sources; the HDL first,
+  each directory with one rename. Before anything changes it
+  refuses what it cannot do cleanly (for example a
+  destination that exists, a symbolic link, another file
+  system, `NAME=common`), and it reads no file below any
+  `src/hdl`. Nothing moves code out of `private/`. From the
+  move on, the former HDL places
+  (`src/hdl/<kind>/{v_src,vhd_src}/<category>/<ip_name>/`)
+  count as hand-written code in every content output of git,
+  also before the commit, and so do copies of them in other
+  working trees: the commit that removes them and every
+  earlier commit hold that code, so show them with names and
+  counts only. History that is already uploaded is not
+  removed. Details and limits:
+  `README.md`, Project Generator.
 - Upload lists: below `ip_projects/` and `src/fw/` only the
   kind directories `private/`, `import/`, and `ai/` are
   used, and in them only `<category>/<ip_name>/`. The IPs of
@@ -463,13 +514,19 @@ Code shared by several IPs has the reserved name `common`:
   `run_lint.sh` and `run_sim.sh` refuse, in a project whose
   `HDL_KIND` is `ai` or that lies below `ip_projects/ai/`, an
   `HDL_FILES` (or `HDL_FILES_<module>`) entry and an include
-  directory in `src/hdl/private/` (limits: `README.md`, IP
-  Lint). Nothing else is checked: an `ai` project can still
-  name other places that are never uploaded (the `common` of
-  `import`, an imported IP that is not in the import list, a
-  project's `src/hdl/enc/`); such code builds here and fails in
-  a clone. No check reads the code, so an `include` whose text
-  names a path into `src/hdl/private/` is not detected either.
+  directory in `src/hdl/private/` (in a linked worktree that
+  of the worktree and that of the main checkout; limits:
+  `README.md`, IP Lint). Nothing else is checked: an `ai`
+  project can still name other places that are never uploaded
+  (the `common` of `import`, an imported IP that is not in the
+  import list, a project's `src/hdl/enc/`); such code builds
+  here and fails in a clone. No check reads the code, so an
+  `include` whose text names a path into `src/hdl/private/` is
+  not detected either, and neither is a symbolic link inside
+  an accepted directory (an include directory, the project's
+  `src/tb`, or the project directory) that points into
+  `src/hdl/private/`: the tools follow it, and `make git-commit`
+  would commit such a link with its target path.
 
 ## File Layout
 
@@ -529,7 +586,9 @@ field: the module, its ports, and `docs/` describe it.
   an ASCII colon does not hold exactly `<engineer>`. Other
   forms (such as `Engineer - name`, a comment after code, or
   a non-ASCII colon) are not detected, other text is not
-  checked, and a direct `git commit` skips the check. Ask the
+  checked, and a direct `git commit` is checked only by the
+  pre-commit hook (hooks active; not for `--no-verify` and
+  the other forms named under Source Tree). Ask the
   user when `RTL_ENGINEER` is not set. Never write a personal
   name into workspace documents.
 - `Create Date`: YYYY-MM-DD, the date the file was first

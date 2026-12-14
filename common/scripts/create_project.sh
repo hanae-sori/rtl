@@ -51,6 +51,18 @@ set -euo pipefail
 #           directory. It is checked against that place only, and it
 #           never blocks another IP name. 'common' in another letter
 #           case and 'rtl_common' (any letter case) are reserved.
+#           kind private in a linked worktree (git worktree add): the
+#           HDL directories src/hdl/private/{v_src,vhd_src}/<category>/<name>/
+#           are created in the main checkout, the working tree that
+#           holds the private code (private_root.sh, which must answer,
+#           else nothing is created); the project and the drivers in
+#           this worktree. An existing directory of either name there is
+#           left untouched, as in the main checkout, and the output names
+#           the directories with their absolute paths. A symbolic link at
+#           a directory of the path below the main checkout's root to an
+#           HDL directory that is to be created (src, src/hdl,
+#           src/hdl/private, the language directory, the category)
+#           stops the run before anything is created.
 # project : projects/<name>/ and src/app/<name>/. With local 1 the
 #           project stays local: its name is added to the local list
 #           common/scripts/local_projects.txt (read through
@@ -138,30 +150,41 @@ SRC_DIRS=()
 SRC_FILES=()
 SRC_INFO=()
 
-# Creates a directory (path relative to RTL_ROOT) and its missing
-# parents one by one, recording each in SRC_DIRS.
+# Creates a directory (path relative to the base directory) and its
+# missing parents one by one, recording each in SRC_DIRS.
+# Args: base directory, path.
 make_dirs() {
-    local d="$1" missing=()
-    while [[ ! -e "$RTL_ROOT/$d" && ! -L "$RTL_ROOT/$d" ]]; do
+    local base="$1" d="$2" missing=()
+    while [[ ! -e "$base/$d" && ! -L "$base/$d" ]]; do
         missing=("$d" ${missing[@]+"${missing[@]}"})
         [[ "$d" == */* ]] || break
         d="${d%/*}"
     done
     for d in ${missing[@]+"${missing[@]}"}; do
-        mkdir "$RTL_ROOT/$d" || return 1
-        SRC_DIRS=("$RTL_ROOT/$d" ${SRC_DIRS[@]+"${SRC_DIRS[@]}"})
+        mkdir "$base/$d" || return 1
+        SRC_DIRS=("$base/$d" ${SRC_DIRS[@]+"${SRC_DIRS[@]}"})
     done
 }
 
 # Creates a workspace source directory with a .gitkeep file in
 # each listed subdirectory ('.' for the directory itself), or
-# records an existing one and leaves it untouched.
-# Args: path relative to RTL_ROOT, subdirectories.
+# records an existing one and leaves it untouched. Below the main
+# checkout (base other than RTL_ROOT: private HDL of a linked
+# worktree) the messages name the absolute path.
+# Args: base directory (RTL_ROOT or HDL_BASE), path relative to it,
+# subdirectories.
 make_src_dir() {
-    local dir="$1" sub path
-    shift
-    if [[ -e "$RTL_ROOT/$dir" || -L "$RTL_ROOT/$dir" ]]; then
-        SRC_INFO+=("[INFO] Source directory exists, left untouched: $dir/")
+    local base="$1" dir="$2" sub path where="$2/"
+    shift 2
+    if [[ "$base" != "$RTL_ROOT" ]]; then
+        where="$base/$dir/"
+    fi
+    if [[ -e "$base/$dir" || -L "$base/$dir" ]]; then
+        if [[ "$base" != "$RTL_ROOT" ]]; then
+            SRC_INFO+=("[INFO] Source directory exists in the main checkout, left untouched: $where")
+        else
+            SRC_INFO+=("[INFO] Source directory exists, left untouched: $dir/")
+        fi
         return 0
     fi
     for sub in "$@"; do
@@ -169,11 +192,15 @@ make_src_dir() {
         if [[ "$sub" != . ]]; then
             path="$dir/$sub"
         fi
-        { make_dirs "$path" && : > "$RTL_ROOT/$path/.gitkeep"; } ||
-            die "Cannot create source directory: $dir/"
-        SRC_FILES+=("$RTL_ROOT/$path/.gitkeep")
+        { make_dirs "$base" "$path" && : > "$base/$path/.gitkeep"; } ||
+            die "Cannot create source directory: $where"
+        SRC_FILES+=("$base/$path/.gitkeep")
     done
-    SRC_INFO+=("[INFO] Source directory created: $dir/")
+    if [[ "$base" != "$RTL_ROOT" ]]; then
+        SRC_INFO+=("[INFO] Source directory created in the main checkout: $where")
+    else
+        SRC_INFO+=("[INFO] Source directory created: $dir/")
+    fi
 }
 
 list_boards() {
@@ -363,6 +390,37 @@ fi
 
 if [[ -e "$DEST" || -L "$DEST" ]]; then
     die "Project already exists: $DEST"
+fi
+
+# HDL_BASE: where the HDL directories of an IP are created. For the
+# kind private it is the root that private_root.sh names: in a linked
+# worktree the main checkout, which holds the private code (the
+# project and the drivers stay here). There, for an HDL directory that
+# is to be created, an existing component of its path below the main
+# checkout's root that is a symbolic link stops the run before
+# anything is created (no directory is made outside the main
+# checkout); an existing HDL directory itself is left untouched.
+HDL_BASE="$RTL_ROOT"
+if [[ "$TYPE" == ip && "$KIND" == private ]]; then
+    private_root="$("$SCRIPT_DIR/private_root.sh")" ||
+        die "Cannot tell the working tree that holds src/hdl/private/ (see above); nothing was created."
+    if [[ "$private_root" != "$(cd "$RTL_ROOT" && pwd -P)" ]]; then
+        HDL_BASE="$private_root"
+        for lang in v_src vhd_src; do
+            path="$HDL_BASE/src/hdl/private/$lang/$CATEGORY/$NAME"
+            if [[ -e "$path" || -L "$path" ]]; then
+                continue
+            fi
+            path="$HDL_BASE"
+            for part in src hdl private "$lang" "$CATEGORY"; do
+                path="$path/$part"
+                if [[ -L "$path" ]]; then
+                    die "$path/ of the main checkout is a symbolic link: in a linked worktree make ip creates no HDL directory through a symbolic link; nothing was created."
+                fi
+                [[ -e "$path" ]] || break
+            done
+        done
+    fi
 fi
 
 # A project that the repository would ignore as a whole (for
@@ -594,13 +652,13 @@ touch "$STAGE/TREE.md"
 # ============================================================
 
 if [[ "$TYPE" == ip ]]; then
-    make_src_dir "src/hdl/$KIND/v_src/$CATEGORY/$NAME" include
-    make_src_dir "src/hdl/$KIND/vhd_src/$CATEGORY/$NAME" .
+    make_src_dir "$HDL_BASE" "src/hdl/$KIND/v_src/$CATEGORY/$NAME" include
+    make_src_dir "$HDL_BASE" "src/hdl/$KIND/vhd_src/$CATEGORY/$NAME" .
     if [[ -z "$SHARED" ]]; then
-        make_src_dir "src/fw/$KIND/$CATEGORY/$NAME" common standalone
+        make_src_dir "$RTL_ROOT" "src/fw/$KIND/$CATEGORY/$NAME" common standalone
     fi
 else
-    make_src_dir "src/app/$NAME" .
+    make_src_dir "$RTL_ROOT" "src/app/$NAME" .
 fi
 
 # ============================================================

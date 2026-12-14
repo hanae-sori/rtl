@@ -12,7 +12,9 @@ make ip NAME=common CATEGORY=<category> [KIND=<kind>]
                                               # shared project of a category
 make project NAME=<name> BOARD=<board> [LOCAL=1]
                                               # projects/<name>/
+make ip-private NAME=<ip_name>                # Move an ai or import IP to private
 make test-generator                           # Generator regression test
+make test-ip-private                          # IP move regression test
 ```
 
 - Projects are created from `common/templates/ip_project/`
@@ -87,6 +89,267 @@ make test-generator                           # Generator regression test
   were; a source directory that got other content meanwhile
   stays and is named in a warning. `make ip` refuses
   `LOCAL`: an IP stays local by its kind.
+- In a linked worktree of the repository (`git worktree add`),
+  `make ip` with `KIND=private` (also `NAME=common`) creates
+  the HDL directories
+  `src/hdl/private/v_src/<category>/<ip_name>/include/` and
+  `src/hdl/private/vhd_src/<category>/<ip_name>/` in the main
+  checkout, the working tree that holds the private code (see
+  Source Tree, Private code in a linked worktree), and names
+  them with their absolute paths; the IP project and the
+  drivers are created in the worktree, and nothing below the
+  worktree's own `src/hdl/private/`. An existing source
+  directory there is left untouched, as in the main checkout
+  (the sources may have been put there first). When the main
+  checkout cannot be told, or when a directory of the path
+  below its root to an HDL directory that is to be created
+  (`src`, `src/hdl`, `src/hdl/private`, the language
+  directory, the category) is a symbolic link, nothing is
+  created. The IP name is checked for uniqueness against the
+  IP projects of the worktree only, not against the source
+  directories of the main checkout.
+- `make ip-private NAME=<ip_name>`
+  (`common/scripts/ip_private.sh`) moves one IP of the kind
+  `ai` or `import` to the kind `private`, one way: nothing
+  moves code out of `private/`. Run it in the working tree
+  that holds the IP. `NAME` comes from the `make` command line
+  only (with the limit of `make ip`); the target takes no other
+  variable. Steps, in this order, each only when its source
+  exists, each directory with one rename (`mv`, never a copy):
+  1. `src/hdl/<kind>/v_src/<category>/<ip_name>/` to
+     `src/hdl/private/v_src/<category>/<ip_name>/`, and
+  2. `src/hdl/<kind>/vhd_src/<category>/<ip_name>/` to
+     `src/hdl/private/vhd_src/<category>/<ip_name>/`, both in
+     the main checkout when the target runs in a linked
+     worktree;
+  3. `ip_projects/<kind>/<category>/<ip_name>/` to
+     `ip_projects/private/<category>/<ip_name>/`;
+  4. `src/fw/<kind>/<category>/<ip_name>/` to
+     `src/fw/private/<category>/<ip_name>/`;
+  5. in the moved project `Makefile`, `HDL_KIND := <kind>`
+     becomes `HDL_KIND := private`, and each text
+     `hdl/<kind>/<lang>/<category>/<ip_name>/` (with the
+     trailing slash) becomes
+     `hdl/private/<lang>/<category>/<ip_name>/`; nothing else
+     in that file changes. The new text goes to a temporary
+     file in the project directory (with the mode of the
+     `Makefile`), which is renamed over the `Makefile`, so a
+     failed write leaves the `Makefile` unchanged.
+
+  Missing parent directories of a destination are created.
+  The target reads no content of a file below any `src/hdl`
+  and prints names, counts, and paths only; it does not touch
+  the git index (`make git-commit` records the deletions and
+  additions). Refused before anything changes: a
+  name that `make ip` refuses, `common` (the shared project of
+  a category is a place, not one IP; moving one shared module
+  to `private` is not built) and `rtl_common`; an IP that is
+  private already, that has no project below
+  `ip_projects/ai/` or `ip_projects/import/`, or whose name is
+  at more than one place, at the former flat place, below a
+  first level that is not a kind, or below a category outside
+  the list; a name that is not written on disk exactly as
+  given (a file system that ignores letter case); HDL or
+  drivers of the same name at another place below
+  `src/hdl/{ai,import}/` or `src/fw/{ai,import}/`; a
+  category, import, or release list that is refused;
+  `private_root.sh` refusing; a project `Makefile` that is
+  missing, not a regular file, not readable and writable,
+  holds a NUL or a CR byte (`make ip` writes LF line ends), or
+  does not define `HDL_KIND` exactly once in the form
+  `make ip` writes; any of the four destinations
+  that exists (anything of that name, also an empty directory
+  or a link, also when its source does not exist; in a linked
+  worktree also the worktree's own
+  `src/hdl/private/{v_src,vhd_src}/<category>/<ip_name>`), so
+  nothing below `private/` is merged into, overwritten, or
+  deleted; a symbolic link inside a tree to move or at a
+  directory of a source or destination path, and a
+  destination path through something that is not a
+  directory; a file with more than one hard link inside a tree
+  to move; no write permission on a tree to move, its parent
+  directory, or the directory its destination is created in;
+  a tree and that directory on different file systems or
+  mounts (the move would be a copy), a mount table that cannot
+  be read or parsed, and on Linux a missing
+  `/proc/self/mountinfo`; on `main` or `master` (the full
+  branch name, ASCII letter case ignored), a tracked file
+  below a tree to move; staged changes below the former HDL
+  places (a plain `git commit` would record them at the
+  uploaded place: unstage them first), and an index entry
+  there with the skip-worktree or assume-unchanged flag (the
+  commit of the move would leave it tracked there: clear the
+  flag with `git update-index --no-skip-worktree` or
+  `--no-assume-unchanged`); a clone whose shallow state git
+  cannot tell. A failure after the
+  first change (also an interrupt) stops at once, changes
+  nothing further, moves nothing back, and prints one line per
+  step with its state (done, nothing to move, failed, not
+  done) and what the steps mean: a former HDL place is
+  protected now; a failed step whose source and destination
+  both exist, where `mv` may have stopped while copying or
+  while removing the source (compare their file lists by name,
+  never the content, before either is removed), or whose
+  destination appeared before its `mv` ran; for an
+  imported IP that is not in the import list, its project or
+  drivers, also a copy of them, lie below the kind
+  `private`, and the next `make git-commit` uploads them; an
+  HDL tree of the kind `ai` or of an import in the import list
+  that was not moved is still at its uploaded place, and the
+  next `make git-commit` records its changes there. After
+  these it prints the history and release lines of a finished
+  move (below) and the generated outputs of the project where
+  it lies now.
+  After each `mv` the tree must have kept its device and
+  inode, else the run stops with "not a rename". An `mv` that
+  fails when its source is gone and its destination exists
+  counts as done (then that check), and the run stops.
+  The HDL moves
+  first and each tree in one rename, so a tree is never split
+  between both places while `mv` renames.
+  A move that stopped after a step was done cannot be run
+  again: a new run is refused (the refusal names the
+  destination that exists, or that the IP is private already).
+  Finish it by hand before any commit: where the source and
+  the destination of a failed step both exist, compare their
+  file lists by name (never the content), and remove the copy
+  at the destination only when the source still holds every
+  name of it; otherwise the copy is the complete tree (`mv`
+  removed part of the source after copying it): keep it and
+  finish the step from what is left at the source. Rename
+  each remaining tree with one `mv` in the
+  order of the steps (from the source to the destination its
+  step line names; the HDL into `src/hdl/private/` of the main
+  checkout in a linked worktree), then change the lines of
+  step 5 in the project `Makefile` (`HDL_KIND := private` and
+  the source paths), then update the files that still name
+  `hdl/<kind>/` and run `make check-hdl-tree` and `make lint`.
+  After an end without the stop line or the cut-off line
+  (below), check first, by name, the places of every step, the
+  release directories
+  `ip/hanaesori/<ver>/<ip_name>_v<major>_<minor>/` of the IP,
+  and whether the HDL was committed (names and counts only):
+  their lines were not printed, and a new run is refused
+  before it prints them.
+  Exit statuses of `ip_private.sh`: 0 done, 1 refused
+  (nothing changed), 2 stopped after a change, also when the
+  move is complete but an error or an interrupt (`HUP`, `INT`,
+  `PIPE`, `TERM`) after step 5 cut off its notices (the last
+  line on stderr says so, after any diagnostic of the shell
+  or a tool). `HUP`, `INT`, `PIPE`, `TERM`, or another signal
+  that ends the shell, before the first change ends the run
+  with the shell's status for it (128 plus the signal number),
+  and nothing was changed. Other signals that end the shell
+  (for example `ALRM`, `USR1`, `USR2`) give that status also
+  after the first change, after the stop line or that cut-off
+  line. The shell ignores `QUIT`: a tool that receives it
+  fails, and during the move the run then stops with 2. An end
+  that the shell does not catch (`SIGKILL`, a power loss, a
+  signal that it neither traps nor handles) prints neither
+  line. While the stop lines or that cut-off line are printed,
+  `HUP`, `INT`, and `TERM` are ignored. Through `make`
+  both failures give exit 2 (`make` names the status of the
+  script in its `Error 1` or `Error 2` line); the last
+  `[ERROR]` line tells them apart: it ends with
+  `nothing was changed.` or reads
+  `make ip-private stopped at step <N>: ...` or, on stderr,
+  `make ip-private: the move is complete, but its notices
+  were cut off ...`.
+  Before the first change it prints the former HDL places,
+  which hold hand-written code from now on, also before the
+  commit, in every content output of git (`git diff`,
+  `git status -v`, `git add -p`, `git stash show -p`, editor
+  diffs, the commit that removes them and every earlier one):
+  show them with names and counts only (`--stat`,
+  `--name-status`, or exclude pathspecs); until that commit,
+  `git restore`, `git checkout`, or an editor's discard of a
+  former place puts the tracked version back at that uploaded
+  place. It names the other working trees of the repository
+  that hold a former HDL place ("the main checkout", "the
+  working tree of branch <name>"; existence only, never by
+  path): that copy is protected as well and goes away when
+  that tree takes the commit of the move; until then a commit
+  made in that tree records its changes there, also changes
+  staged there (the staged check reads the index of this tree
+  only). A registered working tree that cannot be entered
+  (moved, removed, or not reachable) gets a warning, by label,
+  that it could not be checked. For an imported IP
+  it adds that a local history kept outside the repository
+  still holds the earlier versions, and for one that is not
+  in the import list how many files of its project and
+  drivers (generated outputs included) start to be uploaded
+  with the next
+  `make git-commit`: they may hold third-party code and
+  licence text (the licence files move with the HDL to
+  `private/`), so check them by name before that commit.
+  On success it prints the steps with the number of files per
+  tree and then: whether a file below the former HDL places is
+  tracked or a commit of this clone touched them (all refs and
+  the reflog, full history): `HDL committed before: yes`;
+  `no`, whose scope is the commits reachable from the refs and
+  reflogs of this clone that touched these two places (deleted
+  branches whose reflog is gone, earlier places of the IP, and
+  other clones are not checked); `cannot tell (shallow
+  clone)`; or `not a git
+  repository`; whether it was pushed it cannot tell; with
+  `yes` or a shallow clone, that the committed versions stay
+  in the history, also on the remote; that the HDL is no
+  longer uploaded and the project and the drivers always are
+  (for an imported IP that is not in the import list: from the
+  next `make git-commit` on; a name in the import list stays
+  there, and removing it is a separate, approved change); the
+  release directories
+  `ip/hanaesori/<ver>/<ip_name>_v<major>_<minor>/` of the IP
+  by name (a release packaged before the move may hold the
+  plain sources; whether the IP is in the release list, which
+  decides whether they are uploaded, except for files that git
+  tracks there already: their number, which stay uploaded
+  although the name is not listed, with the untrack command
+  `git rm -r --cached -- <dir>`; `make package` refuses
+  the kind `private`); the protection lines again; the files
+  of the moved project that still name `hdl/<kind>/` (by name;
+  searched are only its `Makefile`, `README.md`, `docs/`,
+  `src/tb/`, `src/drivers/`, `package/`, and `vivado/` without
+  `vivado/build/`); its summaries `reports/*/*.md` by name, to
+  regenerate with `make lint` and `make sim`, not to edit by
+  hand; its generated
+  outputs (`obj_dir/`, `xsim.dir/`, `reports/*/*.log`,
+  `vivado/build/`), which were built from the former code:
+  remove them without opening them; its `vivado/build/`, when
+  it exists, to regenerate; and the next commands
+  (`make check-hdl-tree`, `make lint`, `make git-commit`).
+  Paths are relative to the workspace root; in a linked
+  worktree one line names the main checkout. Limits: history
+  that is already uploaded is not removed; the target neither
+  removes nor finds the copies outside this working tree and
+  its history: other clones and forks, pull request
+  references, a local history store, releases, build outputs,
+  and logs (other working trees and branches it names only
+  where a former HDL place exists there); no check recognizes
+  hand-written code by its content; the move is one way, and
+  a failure in the middle is not rolled back; a tree and the
+  directory its destination is created in are compared by
+  device and, where the host has `/proc/self/mountinfo`
+  (Linux), by mount, so a mount or a destination that appears
+  between the checks and the rename is not seen, and on other
+  hosts a second mount of the same file system (for example a
+  bind mount) is not seen before the move (a warning says
+  so); where rename(2) fails all the same (overlayfs
+  lower-layer directories, quota trees, some FUSE file
+  systems), `mv` copies, and the device and inode check finds
+  that only after the copy, and a FUSE file system that does
+  not keep inode numbers through a rename can stop a true
+  rename as "not a rename"; a `Makefile` that the user can
+  write only through its group or other permission bits (or
+  an ACL) makes step 5 fail after the renames (the `Makefile`
+  is unchanged); after `SIGKILL` or a power loss during step
+  5 a file `.Makefile.XXXXXX` with `Makefile` text may stay in
+  the project directory: remove it before the next commit;
+  the programs (`git`, `mv`, `find`, and the
+  others) come from the caller's `PATH`, exported shell
+  functions, and `BASH_ENV`, and git configuration
+  given through the environment is not refused; macOS,
+  Bash 3.2, and BSD tools are NOT TESTED.
 - The default IP part is `xc7z020clg484-1`. Boards are
   defined in `boards/<vendor>/<board>/config.tcl`; the
   boards, their board files and constraint files, and what
@@ -137,6 +400,7 @@ ip_projects/<kind>/<category>/common/                # shared project of a categ
 ```bash
 make check-hdl-tree   # List HDL files outside the tree (workspace root)
 make test-hdl-tree    # Tree check regression test
+make test-private-root   # private_root.sh regression test
 ```
 
 - Raw sources live only in the workspace `src/` directory.
@@ -169,7 +433,9 @@ make test-hdl-tree    # Tree check regression test
   shared project of a `private` category so uploads the names
   of its modules (its Makefile, `reports/sim/<module>.md`,
   `docs/<module>/`, `src/tb/<module>/`), although their HDL
-  stays local.
+  stays local. An IP changes its kind only from `ai` or
+  `import` to `private`, with `make ip-private` (Project
+  Generator); nothing moves code out of `private/`.
 - The drivers and the IP projects are sorted the same way:
   `src/fw/<kind>/<category>/<ip_name>/` and
   `ip_projects/<kind>/<category>/<ip_name>/`, so the path
@@ -238,8 +504,64 @@ make test-hdl-tree    # Tree check regression test
   code is NOT IMPLEMENTED: check by hand what you put into
   a release that is listed, and never list an IP whose
   release holds plain sources.
-  `make git-commit` is the second barrier (see Git Workflow,
-  Rules enforced).
+  The commit checks (`make git-commit` and the pre-commit
+  hook) are the second barrier (see Git Workflow, Rules
+  enforced).
+- Private code in a linked worktree: `src/hdl/private/` is
+  not in the repository, so it exists in one working tree
+  only, the main checkout (the main working tree of the
+  repository). `common/scripts/private_root.sh` is the only
+  place that tells which workspace root holds it: the root
+  itself in the main checkout and in a workspace outside git,
+  the main checkout in a linked worktree (`git worktree add`),
+  found through the common git directory. It refuses, and
+  every caller stops, when git is redirected through the
+  environment (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`,
+  `GIT_CEILING_DIRECTORIES`, `GIT_DISCOVERY_ACROSS_FILESYSTEM`,
+  `GIT_INDEX_FILE`, `GIT_NAMESPACE`, `GIT_OBJECT_DIRECTORY`,
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`, also when empty; the root
+  `Makefile` does not pass them to its recipes, a project
+  `Makefile` does), in a bare repository, for a workspace root
+  that is not the top of its working tree, for a main checkout
+  whose `.git` is not its own git directory (a directory, not a
+  symbolic link: a separate git directory, a `.git` file, or a
+  submodule is refused), for a linked worktree whose `.git` is
+  not a regular file or whose git directory does not name it
+  back (its `gitdir` file; a worktree moved by hand needs
+  `git worktree repair`), for a main working tree that cannot
+  be told or that lacks the workspace layout, and for a `.git`
+  entry that git cannot read. The git directory that the
+  `.git` file of a worktree names is trusted, as git trusts
+  it: a worktree entry made by hand in another repository
+  whose `gitdir` file names the worktree back is accepted, and
+  the main working tree of that repository is used (a limit,
+  not a check; making one takes write access to the
+  worktree). A copy of the workspace below
+  the top of another repository's working tree is refused, so
+  `make ip` with `KIND=private`, `make lint`, and `make sim`
+  stop there; the regression tests build their workspaces
+  below `TMPDIR` (default `/tmp`), which must therefore lie
+  outside every git working tree. In a linked worktree `make ip` (`KIND=private`)
+  creates the HDL directories in the main checkout (Project
+  Generator), and `make lint` and `make sim` read every design
+  file and include directory below the worktree's
+  `src/hdl/private/` from the same relative path below that of
+  the main checkout, in place: no copy and no link. Every other
+  path must lie inside the worktree, as before; a path that
+  names the main checkout directly is outside the workspace.
+  They refuse to run when the worktree's own
+  `src/hdl/private/` holds a file or a symbolic link (empty
+  directories are allowed). `make encryption` and
+  `make package` are not changed: a `private` IP is encrypted
+  in the main checkout (HDL Encryption), and packaging refuses
+  the kind `private`. Limits: a worktree has no local assistant
+  configuration of its own (it is not tracked), so the read
+  restrictions that the main checkout has for the private code
+  do not reach the full logs (`reports/lint/lint.log`,
+  `reports/sim/<way>.log`) and the build directories
+  (`obj_dir/`) of a worktree, which hold text of that code:
+  only the rules keep them from being read. No check
+  recognizes hand-written code by its content.
 - Upload by kind (root `.gitignore`, section IP Projects,
   Drivers, and Released IP; `make git-commit`, rules 7 to 9):
 
@@ -248,6 +570,13 @@ make test-hdl-tree    # Tree check regression test
   | `private` | never | always |
   | `ai` | always | always |
   | `import` | only for an IP in the import list | only for an IP in the import list |
+
+  After `make ip-private` an IP is uploaded as a `private`
+  one: its HDL no longer, its project and drivers always (an
+  imported IP that is not in the import list: from the next
+  commit on; they may hold third-party code and licence text,
+  so check them by name before that commit). What was
+  committed before stays in the history.
 
   Inside an IP project its `src/hdl` (`enc/` included),
   generated Vivado projects, build and simulation outputs,
@@ -318,10 +647,12 @@ make test-hdl-tree    # Tree check regression test
   to or removes from the root `.gitignore` outside the
   generated block, and the lines that diff shows at a new
   place there (moved; without their position, and of two
-  swapped neighbours only one). Removing a name does not
-  untrack files that are already tracked; untrack them (for
-  a release, its release directories instead) and commit
-  with `make git-commit`:
+  swapped neighbours only one). The pre-commit hook prints
+  the same notice, on stderr, for a direct `git commit`
+  (`make git-commit` prints it once). Removing a name does
+  not untrack files that are already tracked; untrack them
+  (for a release, its release directories instead) and
+  commit with `make git-commit`:
 
   ```bash
   git rm -r --cached --ignore-unmatch -- \
@@ -380,17 +711,46 @@ make test-hdl-tree    # Tree check regression test
     every `src/hdl` rule in the root
     `.gitignore`, add no `!` lines to other `.gitignore`
     files, and put no `.gitignore` below a `src/hdl`.
-  - `git add -f` overrides the `.gitignore` files.
-    `make git-commit` still refuses the paths of its rules
-    1 to 10 and the files that must not be tracked; other
-    ignored files (build and simulation outputs, the lint
-    summaries of IP projects) are committed when
-    force-added.
-  - A direct `git commit` (also from an IDE) skips
-    `make git-commit`, and nothing checks the commits at push
-    time (NOT IMPLEMENTED): commit with `make git-commit`
-    only. Only the `.gitignore` then keeps hand-written code,
-    unlisted imported IPs, and unlisted releases out.
+  - `git add -f` overrides the `.gitignore` files. The
+    commit checks still refuse the paths of rules 1 to 10
+    and the files that must not be tracked; other ignored
+    files (build and simulation outputs, the lint summaries
+    of IP projects) are committed when force-added.
+  - A direct `git commit` (also from an IDE that runs the git
+    command line: NOT TESTED) is checked only while the hooks
+    are active (`make git-hooks-install`, once per clone; see
+    Git Workflow). git skips a hook file that is missing or
+    not executable (for example one checked out without the
+    executable bit) and shows at most a hint; the other hook
+    then refuses the commit, but when neither runs nothing is
+    checked. No hook runs for `git commit --no-verify`. The
+    hooks of this working tree do not run (git runs those of
+    the other directory, if any) for
+    `git -c core.hooksPath=<dir> commit`, for the same setting
+    given through the environment (`GIT_CONFIG_PARAMETERS`,
+    `GIT_CONFIG_COUNT` with `GIT_CONFIG_KEY_<n>` and
+    `GIT_CONFIG_VALUE_<n>`, `--config-env`), and, as
+    `core.hooksPath` is relative to the working tree of the
+    command, for `--work-tree`, `GIT_WORK_TREE`, or
+    `core.worktree` in the repository configuration naming
+    another directory and for `--git-dir` or `GIT_DIR` naming
+    this repository from another directory. Measured:
+    `--no-verify`, `-c core.hooksPath`, `--work-tree`, and
+    `GIT_DIR`; the other forms are NOT TESTED. Measured with
+    git 2.34.1: `git commit` runs both hooks; the commits made by
+    `git merge` are checked for the message only (a
+    pre-merge-commit hook is NOT IMPLEMENTED); the commits
+    made by `git cherry-pick`, `git revert`, `git am`, and
+    `git rebase` run neither pre-commit nor commit-msg, so
+    they are not checked (measured forms:
+    `git revert --no-edit`, `git cherry-pick` and
+    `git rebase` without an editor). Any command other than
+    `git commit` and `git merge` that creates commits
+    (plumbing such as `git commit-tree`, `git stash`, the
+    sequencer) is not checked. Nothing checks the commits at
+    push time (NOT IMPLEMENTED). For such a commit only the
+    `.gitignore` keeps hand-written code, unlisted imported
+    IPs, and unlisted releases out.
   - A file put into a tracked place by mistake (a readable
     language directory, a testbench, a document, an uploaded
     IP project or driver directory) is tracked: no check
@@ -401,11 +761,38 @@ make test-hdl-tree    # Tree check regression test
     `KIND=ai` also its HDL.
   - Removing a name from a list does not untrack the files
     that are already tracked (see Upload lists).
-  - `make git-commit` checks the root `.gitignore` in the
-    working tree; that the staged one holds the same bytes is
-    not checked (NOT IMPLEMENTED): index flags such as
-    assume-unchanged or skip-worktree, or a change during the
-    commit, can make them differ.
+  - The checks read the root `.gitignore`, the upload lists,
+    and the category list in the working tree, through their
+    readers. The pre-commit hook refuses a commit whose index
+    does not hold the same bytes for each of these files,
+    also where index flags such as assume-unchanged or
+    skip-worktree hide the difference (stage it or restore
+    it). Without the hooks, `make git-commit` stages them with
+    `git add -A` and compares nothing (index flags can make
+    them differ); a change of these files while the checks
+    run is not detected.
+  - The hooks and the checks they run
+    (`common/scripts/git_workflow.sh`, `upload_list.sh`,
+    `hdl_categories.sh`) are files of the working tree, and
+    the programs they run (`bash`, `git`, `grep`, `sed`, `awk`,
+    `sort`, `diff`, `tr`, and others) are those found on the
+    `PATH` of the caller: a local edit of the files, or another
+    program of such a name on that `PATH`, is equal to
+    `--no-verify`, and a change of the files that is committed
+    consistently (the same bytes in the index and the working
+    tree) is accepted and reaches every later checkout. Review
+    every change below `common/hooks/` and of these three
+    scripts. `make git-hooks-status` does not detect such an
+    edit: ACTIVE means only that the three hook files are
+    executable regular files and that `core.hooksPath` is
+    `common/hooks`.
+  - The letter-case rule (Rules enforced) compares ASCII
+    letters only and is NOT TESTED on a file system that
+    ignores letter case.
+  - The pre-commit hook checks an intent-to-add entry
+    (`git add -N`) like a staged path, although git does not
+    put it into the commit: one at a path that must not be
+    tracked refuses the commit until it is unstaged.
 - Board directories (`boards/`) are not a place for HDL:
   `make git-commit` refuses HDL files there.
 - `make check-hdl-tree` scans the workspace `src/hdl`,
@@ -493,11 +880,25 @@ make test-lint                # Lint regression test (workspace root)
   `HDL_KIND` is `ai` or that lies below `ip_projects/ai/`, it
   refuses an `HDL_FILES` entry and an include directory in
   `src/hdl/private/` (physical paths, also through a symbolic
-  link to that directory). The comparison keeps the letter
+  link to that directory; in a linked worktree that of the
+  worktree and that of the main checkout). The comparison keeps the letter
   case: on a file system that ignores letter case, a path
   spelled in another case may not be detected (NOT TESTED).
-  Other places that are not uploaded are not refused
+  A symbolic link inside an accepted directory (an include
+  directory, the project's `src/tb`, or the project directory)
+  that points into `src/hdl/private/` is not detected:
+  Verilator follows it when it searches for a header or a
+  module, and `make git-commit` would commit such a link in a
+  tracked place, with its target path as its content. Other places that are not uploaded are not refused
   (`common/rules/DESIGN_RULES.md`, Shared RTL Sources).
+  In a linked worktree (Source Tree, Private code in a linked
+  worktree) a candidate below `src/hdl/private/` is used where
+  it exists in the main checkout, and `run_lint.sh` reads it
+  and every `HDL_FILES` entry below the worktree's
+  `src/hdl/private/` there, in place; `SUMMARY.md` names them
+  as the same run in the main checkout does (for example
+  `../../../../src/hdl/private/...`), so the two summaries are
+  the same and neither holds the path of the main checkout.
   The shared headers of a category in another kind (for
   example `src/hdl/ai/v_src/<category>/common/include` for a
   `private` IP) are not on the include path. `make lint` stops
@@ -520,7 +921,9 @@ make test-lint                # Lint regression test (workspace root)
   IP projects, because its warning lines name files and
   identifiers of the design code). Paths of
   the project, the workspace, and the home directory are
-  masked (`.`, `<RTL_ROOT>`, `~`) where the path continues
+  masked (`.`, `<RTL_ROOT>`, `~`), and in a linked worktree
+  the private tree of the main checkout is named as in the
+  main checkout, where the path continues
   with `/` or the text ends. If `SUMMARY.md`
   would still contain an absolute path (a `/` followed by a
   path character, also after `-I`, `-y`, `-F`, `-f`, `-v`;
@@ -625,7 +1028,12 @@ and the testbench that the project Makefile names:
   workspace; none is a symbolic link (also not `sim.svh`).
   `run_sim.sh` refuses design files and include directories
   in `src/hdl/private/` for an `ai` project as `run_lint.sh`
-  does (see IP Lint).
+  does (see IP Lint), and in a linked worktree it reads the
+  design files and include directories below the worktree's
+  `src/hdl/private/` from the main checkout as `make lint`
+  does (testbench files stay in the places above); the
+  summary is the same as that of the same run in the main
+  checkout.
   Include directories:
   those of `make lint` (for `HDL_KIND` `ai` without
   `src/hdl/private/v_src/common/include`), then
@@ -668,9 +1076,10 @@ and the testbench that the project Makefile names:
 - Verified with Verilator 5.053 and the Vivado simulator
   2023.1 on a small test IP. NOT TESTED: other tool versions,
   macOS, VHDL (NOT IMPLEMENTED: `HDL_FILES` and `SIM_FILES`
-  take `.sv` and `.v`), waveform output (NOT IMPLEMENTED), an
-  IP of the kind `private` in a working tree other than the
-  one that holds its sources.
+  take `.sv` and `.v`), waveform output (NOT IMPLEMENTED). An
+  IP of the kind `private` simulates in the main checkout and
+  in its linked worktrees (Source Tree); in another clone its
+  sources do not exist.
 - `make test-sim` checks the selection, the refusals, and the
   result rule with stand-ins for the tools, and runs the
   three ways with the tools that the machine has (otherwise
@@ -888,8 +1297,10 @@ make test-encryption              # Encryption regression test
   the number of files and, for a file that the tool refused,
   its name and the message of the tool.
 - Limits: `src/hdl/private/` exists in one working tree
-  only, so a `private` IP is encrypted there, into the
-  project of that working tree; a design file includes the
+  only, the main checkout (linked worktrees read it there for
+  `make lint` and `make sim` only, Source Tree), so a
+  `private` IP is encrypted there, into the project of that
+  working tree; a design file includes the
   shared header `rtl_defs.svh`, which this target does not
   encrypt, so the `enc/` of such an IP is not complete on
   its own (open, with the packaging of `private` IPs); a
@@ -1109,8 +1520,9 @@ make test-rtl-header   # Header tool regression test
   trailing `*/`, and so is a code line such as a case item
   `ENGINEER: ...`. Other forms (`Engineer - name`, a comment
   after code, non-ASCII separators) are not detected. It is
-  not a general personal-data scan, and a direct
-  `git commit` does not run it.
+  not a general personal-data scan. The pre-commit hook runs
+  the same check on the staged content of a direct
+  `git commit` (see Git Workflow, Rules enforced).
 - Run it from the workspace root. A relative `FILE` is
   relative to the current directory (the workspace root when
   you run make from it). `make -C <dir>` prints
@@ -1148,9 +1560,16 @@ list (see Source Tree, Upload by kind).
 git clone git@github.com:hanae-sori/rtl.git
 cd rtl
 
-make git-hooks-install   # Activate main protection hooks
+make git-hooks-install   # Activate the hooks (main protection, commit checks)
 make git-hooks-status    # Expect "Hook Status: ACTIVE"
 ```
+
+The hooks (`common/hooks/`: `pre-commit`, `commit-msg`,
+`pre-push`) are activated through `core.hooksPath` in the
+repository configuration: once per clone. Linked worktrees
+share that setting, and each working tree runs the hooks of
+its own checkout (a working tree on an older commit runs the
+older hooks).
 
 Clone the repository anew: never move a checkout of an
 earlier repository of this workspace onto this history in
@@ -1195,9 +1614,76 @@ make git-sync   # Fast-forward local main to origin/main
   also one named after an IP project.
 - Commit messages must start with `feat`, `fix`,
   `refactor`, `test`, `docs`, `build`, `chore`, or `perf`
-  followed by `: `.
+  followed by `: `. The commit-msg hook checks the subject of
+  every commit that runs it (`git commit`, `git merge`; see
+  the limits under Source Tree), merge messages included: the
+  first line of the message that is not blank must follow
+  the convention (blank: space, tab, and CR only, bytewise in
+  any locale). Comment lines count as text: a message
+  whose first line that is not blank is a comment line is
+  refused, also where the editor would have removed it, and
+  with `core.commentChar` set to a letter a subject that git
+  removes as a comment line passes the hook (limit).
+- The commit checks below are one implementation
+  (`common/scripts/git_workflow.sh`), run twice: by
+  `make git-commit` on the working tree before it stages all
+  changes (`git add -A`), and by the pre-commit hook on what
+  the commit will hold: the paths that differ between HEAD
+  and the index that git gives the hook (also for
+  `git commit -a` and `git commit <path>`), with their staged
+  content, never the working-tree file. A refusal prints the
+  same message in both. The hook also refuses a commit when
+  the index does not hold the root `.gitignore`, an upload
+  list, the category list, the checks themselves
+  (`common/scripts/git_workflow.sh`, `upload_list.sh`,
+  `hdl_categories.sh`), or a hook file with the same bytes as
+  the working tree (the checks and the hook files as regular
+  files in both: a symbolic link is refused, also one in
+  both; `make git-commit` refuses such a link of the working
+  tree before it stages anything), so that the commit
+  carries what the checks read and the checks that ran
+  (the cost: a direct
+  commit is refused while one of these files has changes
+  that are not staged), when an attribute in the index gives
+  the root `.gitignore` a `filter` or a
+  `working-tree-encoding`, and
+  when the checks cannot run (the script is missing or not
+  executable, a staged path or file cannot be read). A commit
+  with nothing staged against HEAD (`--allow-empty`, a
+  message-only amend) has nothing to check. The rule that a
+  commit is made on `develop/develop_YYYYMMDD` stays in
+  `make git-commit`; the hook refuses `main` only, in any
+  letter case: a branch named `Main` or `MAIN` is refused
+  also where it is another branch (on a file system that
+  ignores letter case it is the ref of `main`; NOT TESTED on
+  macOS).
 - `git-commit` refuses files that must not be tracked,
-  such as `local/`, license, key, and log files.
+  such as `local/`, license, key, and log files, also when
+  the commit deletes one: a tracked file of this kind cannot
+  be untracked by a checked commit, with `make git-commit`
+  or with the hook (limit, as before).
+- `git-commit` refuses a commit that deletes a hook file
+  (`common/hooks/pre-commit`, `commit-msg`, `pre-push`) or
+  changes one into anything other than an executable regular
+  file: git skips a hook that is not executable, and the
+  commit would carry that mode to every later checkout.
+  `make git-commit` and each hook that runs also refuse a
+  commit while one of these files in the working tree is
+  missing, not a regular file, or not executable (restore
+  the file or run `make git-hooks-install`, which only sets
+  the executable bit and refuses a hook file that is missing
+  or not a regular file). `make git-hooks-status` shows a
+  hook file that is missing, not a regular file (a symbolic
+  link included; for these two it says to restore the file),
+  or not executable, by the same test.
+- `git-commit` refuses a path that the commit adds or changes
+  and that differs only in ASCII letter case from the root
+  `.gitignore`, an upload list, the category list, one of the
+  three scripts, or a hook file (for example
+  `common/scripts/GIT_WORKFLOW.sh` or
+  `common/hooks/Pre-commit`): a file system that ignores
+  letter case takes it for that file. Deleting such a path is
+  allowed.
 - `git-commit` refuses paths outside the allowed places
   among the paths that the commit adds or changes, also when
   they were added with `git add -f`, and commits nothing
@@ -1208,7 +1694,9 @@ make git-sync   # Fast-forward local main to origin/main
   at any depth and in any letter case; `ip/hanaesori/` is
   exempt); (2) a
   `.gitignore` below a `src/hdl/`, and any `.gitignore`
-  other than the root one that holds a `!` line; (3) a file
+  other than the root one that holds a `!` line (one that is
+  not a regular file, a symbolic link for example, counts as
+  one); (3) a file
   with an HDL extension outside those places,
   `src/tb/common/`, a project's `src/tb/` (an IP project's at
   `ip_projects/<kind>/<category>/<ip_name>/src/tb/`), and
@@ -1255,11 +1743,20 @@ make git-sync   # Fast-forward local main to origin/main
   and when it changes the root `.gitignore` outside the
   generated block, the lines added and removed there and the
   lines that moved (see Upload lists; a notice, not a
-  refusal).
+  refusal). Both print this notice: `make git-commit` before
+  it commits, and the pre-commit hook, on stderr, for a
+  direct `git commit` (not again for the commit of
+  `make git-commit`, which passes the digest of its staged
+  paths to its hook in `RTL_GIT_NOTICES_SHOWN`: an internal
+  variable, not an interface; another value prints the
+  notice, and no value skips a check).
 - `git-commit` refuses HDL files with an `Engineer` line
   that is not `<engineer>`
   (detected forms and limits: see RTL File Headers).
-- Do not bypass the hooks with `--no-verify`.
+- Do not bypass the hooks with `--no-verify` or the other
+  forms that run the hooks of another directory or none (they
+  skip the commit checks of the hooks; the list: Source
+  Tree, limits).
 
 ### Regression test
 

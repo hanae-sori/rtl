@@ -57,6 +57,7 @@
 │           └── presets
 ├── common
 │   ├── hooks
+│   │   ├── commit-msg
 │   │   ├── pre-commit
 │   │   └── pre-push
 │   ├── make
@@ -78,9 +79,12 @@
 │   │   ├── git_workflow.sh
 │   │   ├── hdl_categories.sh
 │   │   ├── hdl_categories.txt
+│   │   ├── ip_private.sh
 │   │   ├── load_env.sh
 │   │   ├── local_projects.txt
 │   │   ├── print_tree.sh
+│   │   ├── private_paths.sh
+│   │   ├── private_root.sh
 │   │   ├── project_info.sh
 │   │   ├── rtl_header.sh
 │   │   ├── run_encrypt.sh
@@ -94,8 +98,11 @@
 │   │   ├── test_create_project.sh
 │   │   ├── test_encrypt.sh
 │   │   ├── test_git_workflow.sh
+│   │   ├── test_ip_private.sh
 │   │   ├── test_lint.sh
 │   │   ├── test_package.sh
+│   │   ├── test_preflight.sh
+│   │   ├── test_private_root.sh
 │   │   ├── test_project_flow.sh
 │   │   ├── test_rtl_header.sh
 │   │   ├── test_sim.sh
@@ -171,5 +178,5 @@
     └── tb
         └── common
 
-82 directories, 86 files
+82 directories, 93 files
 ~~~
