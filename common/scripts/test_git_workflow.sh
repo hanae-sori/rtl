@@ -124,8 +124,8 @@ w symbolic-ref HEAD refs/heads/main
 # Upload lists (requirements v2: R2, R3, I1-I4). The shipped lists
 # hold no name, and the shipped .gitignore holds the block that make
 # git-upload-list writes for them (A1, I3).
-UPL_IMP=common/scripts/upload_imports.txt
-UPL_REL=common/scripts/upload_releases.txt
+UPL_IMP=common/scripts/upload_imports.conf
+UPL_REL=common/scripts/upload_releases.conf
 # Interface (git_workflow.sh): marker lines of the generated block;
 # rule 7 (below an import/ directory of the three trees outside an IP
 # of the import list), 8 (below ip_projects/ or src/fw/ outside
@@ -2099,7 +2099,7 @@ expect_eq "HEAD back at the base after the protected-path checks" "$TRK_BASE" "$
 # src/fw/<kind>/<category>/<ip>/ next to src/hdl/<kind>/<lang>/
 # <category>/<ip>/. R2: ai everything; private the project and the
 # drivers, never the HDL; import nothing unless the IP is in the
-# import list common/scripts/upload_imports.txt. R3: release
+# import list common/scripts/upload_imports.conf. R3: release
 # directories only for the release list. First barrier: the root
 # .gitignore (default rules and the block of make git-upload-list).
 # Second barrier: make git-commit (rules 7, 8, 9; whole-commit
@@ -2209,11 +2209,40 @@ for c in upper dup link; do
         link) cp "$WORK/$UPL_IMP" "$TMP/upl_link_target"; rm -f "$WORK/$UPL_IMP"
               ln -s "$TMP/upl_link_target" "$WORK/$UPL_IMP" ;;
     esac
-    expect_fail "make git-upload-list refuses a refused list ($c, I2, R4)" 'upload_(imports|releases)\.txt' \
+    expect_fail "make git-upload-list refuses a refused list ($c, I2, R4)" 'upload_(imports|releases)\.conf' \
         mk git-upload-list
     expect_ok "  .gitignore unchanged ($c)" cmp "$TMP/upl_gi0" "$WORK/.gitignore"
     w reset -q --hard "$TRK_BASE"
 done
+# F2: comments in a list change nothing in the block. F4: the file of
+# a list's former name beside it stops make git-upload-list.
+printf '%s\n' '# a comment line' '   # an indented comment' '#' >>"$WORK/$UPL_IMP"
+expect_ok "make git-upload-list accepts comment lines in a list (F2)" mk git-upload-list
+expect_ok "  .gitignore unchanged (comments only)" cmp "$TMP/upl_gi0" "$WORK/.gitignore"
+w reset -q --hard "$TRK_BASE"
+for lf in "$UPL_IMP" "$UPL_REL" common/scripts/local_projects.conf; do
+    printf '%s\n' t_old >"$WORK/${lf%.conf}.txt"
+    expect_fail "make git-upload-list refuses while the former file of $(basename "$lf") exists (F4)" \
+        "A former list file exists: ${lf%.conf}\\.txt" mk git-upload-list
+    expect_ok "  .gitignore unchanged" cmp "$TMP/upl_gi0" "$WORK/.gitignore"
+    rm -f "$WORK/${lf%.conf}.txt"
+done
+# SR-9702: make git-upload-list names every project that leaves the
+# local lines of the block (it is uploaded with the next commit), and
+# prints no warning otherwise.
+printf '%s\n' t_warn T_Warn2 >>"$WORK/common/scripts/local_projects.conf"
+expect_ok "make git-upload-list with two names added to the local list" mk git-upload-list
+expect_eq "  no warning while no project leaves the block (SR-9702)" "" "$(grep -F '[WARNING]' "$OUT")"
+printf '%s\n' '# t_warn' 'T_Warn2 # stays' >>"$TMP/upl_warn_list"
+w checkout -q -- common/scripts/local_projects.conf
+cat "$TMP/upl_warn_list" >>"$WORK/common/scripts/local_projects.conf"
+expect_ok "make git-upload-list after one of the names became a comment" mk git-upload-list
+expect_eq "  one warning, for the project that is no longer kept local (SR-9702)" \
+    "[WARNING] .gitignore: projects/t_warn and src/app/t_warn are no longer kept local (t_warn is not in common/scripts/local_projects.conf): the next commit uploads them." \
+    "$(grep -F '[WARNING]' "$OUT")"
+expect_ok "make git-upload-list again: the block is up to date" mk git-upload-list
+expect_eq "  no warning for an unchanged block (SR-9702)" "" "$(grep -F '[WARNING]' "$OUT")"
+w reset -q --hard "$TRK_BASE"
 grep -vxF -- "$UPL_END" "$WORK/.gitignore" >"$TMP/upl_nomark" && cp "$TMP/upl_nomark" "$WORK/.gitignore"
 cp "$WORK/.gitignore" "$TMP/upl_nomark"
 expect_fail "make git-upload-list refuses a .gitignore without the end marker (I3)" 'marker' mk git-upload-list
@@ -2314,6 +2343,42 @@ expect_eq "  every name counts as added, no WARNING (I4)" \
     "$(printf '%s\n' "This commit changes the upload list $UPL_REL:" "  added: foo" "  added: spi")" \
     "$(upl_report "$TMP/upl_headnone.txt")"
 upl_restore
+# (4) F2, SR-9706: a name turned into a comment counts as removed; a
+# name that only gets a comment after it stays; a comment line alone
+# changes no name.
+sed -e 's/^t_ip$/# t_ip/' -e 's/^spi$/spi#note/' "$WORK/$UPL_IMP" >"$TMP/upl_imp_hash"
+expect_eq "fixture: the import list holds '# t_ip' and 'spi#note'" "1 1" \
+    "$(grep -cxF '# t_ip' "$TMP/upl_imp_hash") $(grep -cxF 'spi#note' "$TMP/upl_imp_hash")"
+cp "$TMP/upl_imp_hash" "$WORK/$UPL_IMP"
+printf '%s\n' '# a comment line' >>"$WORK/$UPL_REL"
+mk git-upload-list >"$OUT" 2>&1
+expect_ok "git-commit accepts a list in which a name became a comment (F2)" commit_accepted "chore: import name commented out"
+cp "$OUT" "$TMP/upl_hash.txt"
+expect_eq "  the commented-out name counts as removed, the others stay; a comment line alone changes no name (I4, SR-9706)" \
+    "$(printf '%s\n' "This commit changes the upload list $UPL_IMP:" "  removed: t_ip" \
+        "This commit changes the upload list $UPL_REL:" "  (no name added or removed)")" \
+    "$(upl_report "$TMP/upl_hash.txt")"
+upl_restore
+# (5) SR-9702: HEAD holds the list under its former name (.txt) and
+# no .conf: the commit that brings the .conf is compared with the
+# former file, so a name lost at the change of the file name shows.
+w mv -- "$UPL_IMP" "${UPL_IMP%.conf}.txt"
+w commit --no-verify -qm "chore: import list under its former name"
+rm -f "$WORK/${UPL_IMP%.conf}.txt"
+w show "HEAD:${UPL_IMP%.conf}.txt" | grep -vxF t_ip >"$WORK/$UPL_IMP"
+mk git-upload-list >"$OUT" 2>&1
+expect_ok "git-commit accepts the list under its new name when HEAD holds the former file (SR-9702)" \
+    commit_accepted "refactor: import list renamed"
+cp "$OUT" "$TMP/upl_former.txt"
+expect_eq "  the name that the new file lost counts as removed (SR-9702)" \
+    "$(printf '%s\n' "This commit changes the upload list $UPL_IMP:" "  removed: t_ip")" \
+    "$(upl_report "$TMP/upl_former.txt")"
+expect_eq "  the notice says that the former file at HEAD was compared (SR-9702)" "1" \
+    "$(grep -cxF "  (compared with ${UPL_IMP%.conf}.txt, the former name of the list at HEAD)" "$TMP/upl_former.txt")"
+expect_eq "  the commit deletes the former file and adds the list" \
+    "$(printf '%s\n' "A $UPL_IMP" "D ${UPL_IMP%.conf}.txt")" \
+    "$(w diff --name-status --no-renames HEAD~1 HEAD -- "$UPL_IMP" "${UPL_IMP%.conf}.txt" | tr '\t' ' ' | LC_ALL=C sort)"
+upl_restore
 
 # --- R2, I3: first barrier, per kind and tree -------------------
 P=ip_projects
@@ -2380,12 +2445,12 @@ upl_ign "kinds: src/hdl/ai/ unchanged, src/hdl/import/.gitkeep stays (A1, I3)" n
 upl_ign "upload lists: system projects and src/app unchanged (A4)" no \
     projects/t_sys/Makefile projects/t_sys/docs/SPEC.md src/app/t_sys/main.c src/app/t_sys/.gitkeep
 # Local system projects: a project named in the local list
-# common/scripts/local_projects.txt stays local. First barrier: the
+# common/scripts/local_projects.conf stays local. First barrier: the
 # generated block ignores projects/<name> and src/app/<name> as a
 # whole, whatever is there (a directory, a symbolic link, a file);
 # second barrier: rule 10 of make git-commit. The match is exact,
 # letter case included.
-UPL_LOC=common/scripts/local_projects.txt
+UPL_LOC=common/scripts/local_projects.conf
 UPL_R_LOC=10
 # upl_loc_block: the project lines of the generated block.
 upl_loc_block() {
@@ -2459,6 +2524,9 @@ w checkout -q -- "$UPL_LOC"
 # A name removed from the list is uploaded again.
 printf '%s\n' T_Loc2 >"$WORK/$UPL_LOC"
 expect_ok "fixture: t_loc and t_lnk removed from the local list (make git-upload-list)" mk git-upload-list
+expect_eq "  make git-upload-list names the two projects that are no longer kept local (SR-9702)" \
+    "$(printf '%s\n' t_lnk t_loc)" \
+    "$(sed -n 's|^\[WARNING\] \.gitignore: projects/\([A-Za-z0-9_]*\) and src/app/\1 are no longer kept local .*: the next commit uploads them\.$|\1|p' "$OUT" | LC_ALL=C sort)"
 ign_matrix "local projects: a project removed from the list is not ignored any more" no \
     projects/t_loc/Makefile src/app/t_loc/main.c
 ign_matrix "  the project that stays in the list is still ignored" yes projects/T_Loc2/Makefile src/app/T_Loc2/main.c
@@ -2601,7 +2669,7 @@ upl_case "git-commit refuses force-added paths with an unknown kind or without t
     $F/ai/x.c $F/ai/mem/x.c $P/README.md $F/notes.txt $P/private/.gitkeep $P/private/cpu/.gitkeep \
     $F/ai/.gitkeep $F/ai/mem/.gitkeep
 # R1, R4 (developer's interface: rules 7 and 8 check <category> against
-# common/scripts/hdl_categories.txt): a category that is not in the
+# common/scripts/hdl_categories.conf): a category that is not in the
 # category list is refused, also for an imported IP of the import list.
 upl_case "git-commit refuses project and driver paths whose category is not in the category list (rule $UPL_R_PLACE, R1, R4)" \
     "$UPL_R_PLACE" $P/private/dsp/p_ip/Makefile $P/ai/xyz/a_ip/docs/SPEC.md $F/private/dsp/p_ip/common/x.h \
@@ -2642,7 +2710,7 @@ upl_case "git-commit refuses force-added files directly below ip/hanaesori/<ver>
 # Review SR-004 (R3): below ip/ only ip/hanaesori/ is a place; every
 # other path below ip/ is refused with rule 9, an empty ip/.gitkeep
 # too; HDL there is refused by rule 3 first.
-UPL_R9_TEXT="rule $UPL_R_REL, below ip/ outside a release directory ip/hanaesori/<ver>/<ip>_v<major>_<minor>/ of an IP of the release list (common/scripts/upload_releases.txt)"
+UPL_R9_TEXT="rule $UPL_R_REL, below ip/ outside a release directory ip/hanaesori/<ver>/<ip>_v<major>_<minor>/ of an IP of the release list (common/scripts/upload_releases.conf)"
 upl_case "git-commit refuses force-added paths below ip/ outside ip/hanaesori/ (rule $UPL_R_REL, R3, review SR-004)" \
     "$UPL_R_REL" ip/hanaesori_old/2023_1/foo_v1_0/component.xml ip/2023_1/spi_v1_0/xgui/spi_v1_0.tcl \
     ip/2023_1/spi_v1_0/x.edf ip/other/foo_v1_0/component.xml ip/README.md ip/x.txt ip/.gitkeep
@@ -2999,7 +3067,12 @@ upl_bad_list() {
         # SR-2002 (C2): the lists refuse the name common, so no list
         # entry can open <category>/common/ of the import trees.
         reserved_common) printf '%s\n' "$names" common >"$f" ;;
-        comment) printf '%s\n' "# names" "$names" >"$f" ;;
+        # F2: a comment changes nothing about what is refused before it.
+        hash_space) printf '%s\n' "# names" "$names" 't unl # note' >"$f" ;;
+        hash_upper) printf '%s\n' "$names" 'T_UNL# note' >"$f" ;;
+        # F4: the list is good; the file of its former name is beside it.
+        former) printf '%s\n' "$names" >"$f"; printf '%s\n' t_old >"${f%.conf}.txt" ;;
+        former_link) printf '%s\n' "$names" >"$f"; ln -s "$TMP/upl_no_such_file" "${f%.conf}.txt" ;;
         space) printf '%s\n' "$names" 't unl' >"$f" ;;
         slash) printf '%s\n' "$names" 't_unl/' >"$f" ;;
         bang) printf '%s\n' "$names" '!t_unl' >"$f" ;;
@@ -3007,24 +3080,56 @@ upl_bad_list() {
     esac
 }
 for lf in "$UPL_IMP" "$UPL_REL"; do
-    for c in link missing upper star crlf dup reserved reserved_common comment space slash bang digit; do
+    for c in link missing upper star crlf dup reserved reserved_common hash_space hash_upper former former_link \
+        space slash bang digit; do
         upl_bad_list "$lf" "$c"
         mk_src docs/x.md "x"
         expect_ok "git-commit refuses the whole commit: $(basename "$lf") refused ($c, R4)" \
             upl_whole_refused "$UPL_M_LIST"
         expect_eq "  the reader's message names $(basename "$lf") (I2)" yes \
             "$(grep -F '[ERROR]' "$UPL_LOG" | grep -vF "$UPL_M_LIST" | grep -qF "$lf" && echo yes || echo no)"
+        case "$c" in
+            former*)
+                expect_eq "  the reader's message names the former file (F4)" yes \
+                    "$(grep -F '[ERROR]' "$UPL_LOG" | grep -qF "${lf%.conf}.txt" && echo yes || echo no)"
+                expect_eq "  the former file is not staged (F4)" "" "$(w diff --cached --name-only)" ;;
+        esac
+        rm -f "$WORK/${lf%.conf}.txt"
         upl_restore
     done
+    # F2: comment lines and a comment after a name are accepted; the
+    # commit goes through and the list keeps its names.
+    names="$(cat "$WORK/$lf")"
+    printf '%s\n' '# a comment line' "$names" '   # an indented comment' '#' >"$WORK/$lf"
+    mk_src docs/x.md "x"
+    expect_ok "git-commit accepts $(basename "$lf") with comment lines (F2)" \
+        mk git-commit MSG="docs: list with comments"
+    expect_eq "  the commit holds the list and the document" "$(printf '%s\n' "$lf" docs/x.md | LC_ALL=C sort)" \
+        "$(w diff --name-only HEAD~1 HEAD | LC_ALL=C sort)"
+    upl_restore
 done
 # A category list that hdl_categories.sh refuses stops the whole commit
 # (R4; developer's interface: the place rules need the list).
-printf '%s\n' cpu bus peripheral mem DSP >"$WORK/common/scripts/hdl_categories.txt"
+printf '%s\n' cpu bus peripheral mem DSP >"$WORK/common/scripts/hdl_categories.conf"
 mk_src docs/x.md "x"
 expect_ok "git-commit refuses the whole commit: category list refused (R4)" \
     upl_whole_refused 'the category list is refused'
+expect_eq "  the message names common/scripts/hdl_categories.conf" yes \
+    "$(grep -qF 'common/scripts/hdl_categories.conf' "$UPL_LOG" && echo yes || echo no)"
+upl_restore
+# F4: the file of the former name beside a good category list.
+printf '%s\n' cpu bus peripheral mem dsp >"$WORK/common/scripts/hdl_categories.txt"
+mk_src docs/x.md "x"
+expect_ok "git-commit refuses the whole commit: the former category list file exists beside the list (R4, F4)" \
+    upl_whole_refused 'the category list is refused'
 expect_eq "  the message names common/scripts/hdl_categories.txt" yes \
-    "$(grep -qF 'common/scripts/hdl_categories.txt' "$UPL_LOG" && echo yes || echo no)"
+    "$(grep -F '[ERROR]' "$UPL_LOG" | grep -qF 'common/scripts/hdl_categories.txt' && echo yes || echo no)"
+rm -f "$WORK/common/scripts/hdl_categories.txt"
+upl_restore
+# F2: comments in the category list are accepted.
+printf '%s\n' '# a comment line' 'dsp   # a note' >>"$WORK/common/scripts/hdl_categories.conf"
+mk_src docs/x.md "x"
+expect_ok "git-commit accepts a category list with comments (F2)" mk git-commit MSG="docs: category list with comments"
 upl_restore
 # Review SR-001 (R4): git does not read a root .gitignore that is a
 # symbolic link, so the first barrier would be off. A root .gitignore
@@ -4376,8 +4481,8 @@ HK_M_FORB='must not be tracked'
 HK_M_ATTR_IDX='an attribute gives the root \.gitignore a filter or a working-tree-encoding \(git check-attr --cached filter working-tree-encoding -- \.gitignore\)\.'
 # The commit convention (MSG_PATTERN of git_workflow.sh).
 HK_MSG_RE='^(feat|fix|refactor|test|docs|build|chore|perf)(\([^)]+\))?: .+'
-HK_LOC=common/scripts/local_projects.txt
-HK_CAT=common/scripts/hdl_categories.txt
+HK_LOC=common/scripts/local_projects.conf
+HK_CAT=common/scripts/hdl_categories.conf
 HK_LOG="$TMP/hk_log.txt"
 HK_PLAIN="$TMP/hk_plain.txt"
 HK_MK_LOG="$TMP/hk_mk_log.txt"
@@ -4677,6 +4782,20 @@ done
 printf '%s\n' DSP >>"$WORK/$HK_CAT"
 hk_parity "git commit refuses a staged category list that its reader refuses (whole commit, H1)" \
     'the category list is refused' "$HK_CAT"
+# F4: the file of a list's former name (.txt) beside the list, neither
+# staged nor tracked, stops the commit in the hook as in make git-commit.
+for f in "$UPL_IMP" "$UPL_REL" "$HK_LOC"; do
+    printf '%s\n' hk_old >"$WORK/${f%.conf}.txt"
+    mk_src docs/hk/former.md "former"
+    hk_parity "git commit refuses while the former file of $(basename "$f") exists beside it (whole commit, H1, F4)" \
+        "$UPL_M_LIST" docs/hk/former.md
+    rm -f "$WORK/${f%.conf}.txt"
+done
+printf '%s\n' cpu >"$WORK/${HK_CAT%.conf}.txt"
+mk_src docs/hk/former.md "former"
+hk_parity "git commit refuses while the former file of the category list exists beside it (whole commit, H1, F4)" \
+    'the category list is refused' docs/hk/former.md
+rm -f "$WORK/${HK_CAT%.conf}.txt"
 printf '%s\n' hk_new >>"$WORK/$UPL_IMP"
 hk_parity "git commit refuses a staged import list whose block is not rewritten (whole commit, H1)" \
     "$UPL_M_BLOCK" "$UPL_IMP"
@@ -5341,7 +5460,7 @@ rm -f "$TMP/hk_link_copy"
 # case is refused (a case-insensitive file system takes it for that
 # file), by the hook and by make git-commit; deleting such a path is
 # accepted; the files themselves are not refused.
-for p in common/scripts/GIT_WORKFLOW.sh common/hooks/Pre-commit common/scripts/Upload_Imports.txt \
+for p in common/scripts/GIT_WORKFLOW.sh common/hooks/Pre-commit common/scripts/Upload_Imports.conf \
     Common/scripts/upload_list.sh; do
     mk_src "$p" "# hk letter-case variant"
     hk_parity "SR-6201: $p staged: git commit refused" "$HK_M_CASE" "$p"
@@ -5351,7 +5470,7 @@ done
 rm -rf "$WORK/Common"
 expect_eq "  no letter-case variant left" "" \
     "$(ls "$WORK/common/scripts/GIT_WORKFLOW.sh" "$WORK/common/hooks/Pre-commit" \
-        "$WORK/common/scripts/Upload_Imports.txt" "$WORK/Common" 2>/dev/null)"
+        "$WORK/common/scripts/Upload_Imports.conf" "$WORK/Common" 2>/dev/null)"
 # hk_case_fixture: common/scripts/GIT_WORKFLOW.sh committed without the
 # checks (--no-verify: see the legacy headers).
 hk_case_fixture() {

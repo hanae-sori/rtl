@@ -180,9 +180,9 @@ echo "[INFO] Temporary workspace: $TMP"
 mkdir -p "$WS/local" "$FAKE/vivado/bin" "$TMP/outside"
 cp "$RTL_ROOT/Makefile" "$WS/"
 cp -R "$RTL_ROOT/common" "$WS/"
-: > "$WS/common/scripts/upload_imports.txt"
-: > "$WS/common/scripts/upload_releases.txt"
-: > "$WS/common/scripts/local_projects.txt"
+: > "$WS/common/scripts/upload_imports.conf"
+: > "$WS/common/scripts/upload_releases.conf"
+: > "$WS/common/scripts/local_projects.conf"
 
 # Tools of the real machine configuration. Only these values are
 # read; the subshell keeps every other setting out.

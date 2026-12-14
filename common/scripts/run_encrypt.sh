@@ -150,7 +150,7 @@ found=0
 while IFS= read -r line; do
     if [[ "$line" == "$CATEGORY" ]]; then found=1; fi
 done <<< "$CATEGORIES"
-[[ "$found" == 1 ]] || die "Not a category of common/scripts/hdl_categories.txt: $CATEGORY"
+[[ "$found" == 1 ]] || die "Not a category of common/scripts/hdl_categories.conf: $CATEGORY"
 
 IP_DIR="$RTL_ROOT/src/hdl/$KIND/$LANG_DIR/$CATEGORY/$IP_NAME"
 

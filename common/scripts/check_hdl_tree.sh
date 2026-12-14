@@ -33,7 +33,7 @@ set -euo pipefail
 #     private/v_src/common/, private/vhd_src/common/ (shared code)
 #     with <kind> one of private, import, ai and <category> one
 #     of the names that common/scripts/hdl_categories.sh accepts
-#     from common/scripts/hdl_categories.txt (exact name);
+#     from common/scripts/hdl_categories.conf (exact name);
 #     <ip_name> common there is the place of the code shared by
 #     the IPs of that category, in every kind
 #   project src/hdl:
@@ -71,7 +71,7 @@ cd "$RTL_ROOT" ||
 
 # Categories of the workspace src/hdl: the names that
 # common/scripts/hdl_categories.sh, the only reader of
-# common/scripts/hdl_categories.txt, accepts. When it refuses the
+# common/scripts/hdl_categories.conf, accepts. When it refuses the
 # list (its [ERROR] line names the reason), the check stops.
 CATEGORIES=()
 list="$("$SCRIPT_DIR/hdl_categories.sh")" || exit 2

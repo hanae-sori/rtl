@@ -146,7 +146,7 @@ notice_line() {
     case "$1" in
         private) printf '%s' "[INFO] KIND=private: src/hdl/private/ is never uploaded; ip_projects/private/$2/$3/ and src/fw/private/$2/$3/ are uploaded with the repository." ;;
         ai) printf '%s' "[INFO] KIND=ai: everything is uploaded with the repository: src/hdl/ai/{v_src,vhd_src}/$2/$3/, ip_projects/ai/$2/$3/ and src/fw/ai/$2/$3/; hand-written design code belongs to KIND=private." ;;
-        import) printf '%s' "[INFO] KIND=import: nothing is uploaded until '$3' is in the import list common/scripts/upload_imports.txt (then run make git-upload-list): src/hdl/import/{v_src,vhd_src}/$2/$3/, ip_projects/import/$2/$3/ and src/fw/import/$2/$3/; hand-written design code belongs to KIND=private." ;;
+        import) printf '%s' "[INFO] KIND=import: nothing is uploaded until '$3' is in the import list common/scripts/upload_imports.conf (then run make git-upload-list): src/hdl/import/{v_src,vhd_src}/$2/$3/, ip_projects/import/$2/$3/ and src/fw/import/$2/$3/; hand-written design code belongs to KIND=private." ;;
     esac
 }
 # check_notice <label> <output file> <kind> <category> <ip>: the
@@ -393,10 +393,10 @@ listed_gitignore() {
     cp "$RTL_ROOT/Makefile" "$RTL_ROOT/.gitignore" "$d/"
     cp -R "$RTL_ROOT/common" "$d/"
     git init -q "$d"
-    : >"$d/common/scripts/upload_imports.txt"
-    : >"$d/common/scripts/upload_releases.txt"
-    for n in $2; do echo "$n" >>"$d/common/scripts/upload_imports.txt"; done
-    for n in $3; do echo "$n" >>"$d/common/scripts/upload_releases.txt"; done
+    : >"$d/common/scripts/upload_imports.conf"
+    : >"$d/common/scripts/upload_releases.conf"
+    for n in $2; do echo "$n" >>"$d/common/scripts/upload_imports.conf"; done
+    for n in $3; do echo "$n" >>"$d/common/scripts/upload_releases.conf"; done
     make -C "$d" --no-print-directory git-upload-list >"$TMP/glw_out.txt" 2>&1 ||
         { cat "$TMP/glw_out.txt"; return 1; }
     cp "$d/.gitignore" "$1"
@@ -818,7 +818,7 @@ expect_eq "rejected projects: workspace src unchanged" "$SRCB" "$(tree_checksum 
 # CATEGORY and KIND Refusals (B2, B3)
 # ============================================================
 # CATEGORY is required and one of the list in
-# common/scripts/hdl_categories.txt, lower case; KIND is private,
+# common/scripts/hdl_categories.conf, lower case; KIND is private,
 # import, or ai, lower case. A refusal exits non-zero, shows the
 # allowed list, and creates nothing.
 
@@ -1103,7 +1103,7 @@ for b in $BOARD_NAMES; do
 done
 
 # Local system projects (make project LOCAL=1): the name goes into
-# common/scripts/local_projects.txt and into the upload list block
+# common/scripts/local_projects.conf and into the upload list block
 # of the root .gitignore before the project is created; LOCAL comes
 # from the command line only; on main the name is not added.
 WSL="$TMP/ws_local"
@@ -1111,7 +1111,7 @@ m5_ws "$WSL" yes
 mkdir -p "$WSL/projects"
 git -C "$WSL" init -q
 git -C "$WSL" symbolic-ref HEAD refs/heads/develop/develop_20260101
-LOCL="$WSL/common/scripts/local_projects.txt"
+LOCL="$WSL/common/scripts/local_projects.conf"
 # loc_lines <dir>: the project lines of the generated block.
 loc_lines() {
     awk '/^# END UPLOAD LISTS$/ { f = 0 } f && /^\/(projects|src\/app)\// { print } /^# BEGIN UPLOAD LISTS / { f = 1 }' \
@@ -1122,7 +1122,10 @@ expect_ok "make project LOCAL=1 creates a local project" \
 cp "$OUT" "$TMP/loc_out.txt"
 expect_file "  the project exists" "$WSL/projects/t_loc/Makefile"
 expect_file "  its application directory exists" "$WSL/src/app/t_loc/.gitkeep"
-expect_eq "  the local list holds the name" "t_loc" "$(cat "$LOCL")"
+expect_eq "  the local list holds the name" "t_loc" "$(grep -v '^#' "$LOCL")"
+expect_eq "  the comment header of the local list is kept (F3, F5)" \
+    "yes:$(grep '^#' "$RTL_ROOT/common/scripts/local_projects.conf")" \
+    "$(grep -q '^#' "$LOCL" && echo yes || echo no):$(grep '^#' "$LOCL")"
 expect_eq "  the block holds the two lines of the project" \
     "$(printf '%s\n' /projects/t_loc /src/app/t_loc)" "$(loc_lines "$WSL")"
 expect_ignored "  git ignores the project and its application sources" "$WSL" yes \
@@ -1130,14 +1133,14 @@ expect_ignored "  git ignores the project and its application sources" "$WSL" ye
 expect_eq "  git add -A (dry run) adds no path of the project" "" \
     "$(dry_adds "$WSL" | grep -E '^(projects|src/app)/t_loc/')"
 expect_grep "  the output says that the project is not uploaded" \
-    "^\[INFO\] LOCAL=1: 't_loc' was added to the local list common/scripts/local_projects\.txt" "$TMP/loc_out.txt"
+    "^\[INFO\] LOCAL=1: 't_loc' was added to the local list common/scripts/local_projects\.conf" "$TMP/loc_out.txt"
 expect_grep "  the summary says local only" '^Upload   : local only \(not uploaded\)$' "$TMP/loc_out.txt"
 expect_ok "make project without LOCAL creates an uploaded project" \
     mk_in "$WSL" project NAME=t_pub BOARD=zedboard
 cp "$OUT" "$TMP/loc_pub.txt"
 expect_ignored "  git does not ignore it" "$WSL" no projects/t_pub/Makefile src/app/t_pub/.gitkeep
 expect_grep "  the summary says uploaded" '^Upload   : with the repository$' "$TMP/loc_pub.txt"
-expect_eq "  the local list is unchanged" "t_loc" "$(cat "$LOCL")"
+expect_eq "  the local list is unchanged" "t_loc" "$(grep -v '^#' "$LOCL")"
 # A name that is in the list already: a local project without LOCAL=1.
 printf '%s\n' t_loc2 >>"$LOCL"
 mk_in "$WSL" git-upload-list >"$OUT" 2>&1
@@ -1145,10 +1148,18 @@ expect_ok "make project of a listed name, without LOCAL" mk_in "$WSL" project NA
 cp "$OUT" "$TMP/loc_listed.txt"
 expect_grep "  the output says that it is in the local list" \
     "^\[INFO\] 't_loc2' is in the local list" "$TMP/loc_listed.txt"
-expect_eq "  the list holds each name once" "$(printf '%s\n' t_loc t_loc2)" "$(cat "$LOCL")"
+expect_eq "  the list holds each name once" "$(printf '%s\n' t_loc t_loc2)" "$(grep -v '^#' "$LOCL")"
 expect_ok "make project LOCAL=1 of a listed name" mk_in "$WSL" project NAME=T_Loc3 BOARD=zedboard LOCAL=1
 expect_eq "  a name with upper case letters is added as it is" \
-    "$(printf '%s\n' t_loc t_loc2 T_Loc3)" "$(cat "$LOCL")"
+    "$(printf '%s\n' t_loc t_loc2 T_Loc3)" "$(grep -v '^#' "$LOCL")"
+# F2, F5: the name goes below a comment that ends the list without
+# a newline, as a line of its own.
+printf '# qzxv tail comment, no newline' >>"$LOCL"
+expect_ok "make project LOCAL=1 with a comment as the last line of the list, without a newline (F2, F5)" \
+    mk_in "$WSL" project NAME=t_tail BOARD=zedboard LOCAL=1
+expect_eq "  the name is a line of its own after the comment" \
+    "$(printf '%s\n' t_loc t_loc2 T_Loc3 '# qzxv tail comment, no newline' t_tail)" "$(tail -n 5 "$LOCL")"
+expect_ignored "  git ignores the project" "$WSL" yes projects/t_tail/Makefile src/app/t_tail/.gitkeep
 # Refusals: nothing is created and the list stays.
 cp "$LOCL" "$TMP/loc_list_before"
 cp "$WSL/.gitignore" "$TMP/loc_gi_before"
@@ -1162,6 +1173,26 @@ expect_ok "  nothing created, list and .gitignore unchanged" loc_unchanged t_env
 expect_fail "LOCAL with another value refused" "Invalid LOCAL" \
     mk_in "$WSL" project NAME=t_val BOARD=zedboard LOCAL=yes
 expect_ok "  nothing created, list and .gitignore unchanged" loc_unchanged t_val
+# F4: while the file of the former name exists beside the local
+# list, no project is created, with or without LOCAL=1 (its names
+# would be ignored without a word).
+LOC_FORMER='A former list file exists: common/scripts/local_projects\.txt'
+for c in file link; do
+    case "$c" in
+        file) printf '%s\n' t_old >"${LOCL%.conf}.txt" ;;
+        link) ln -s "$TMP/qzxv_no_such_file" "${LOCL%.conf}.txt" ;;
+    esac
+    expect_fail "make project LOCAL=1 refused while the former list file exists ($c, F4)" "$LOC_FORMER" \
+        mk_in "$WSL" project NAME=t_frm BOARD=zedboard LOCAL=1
+    expect_ok "  nothing created, list and .gitignore unchanged" loc_unchanged t_frm
+    expect_fail "make project without LOCAL refused while the former list file exists ($c, F4)" "$LOC_FORMER" \
+        mk_in "$WSL" project NAME=t_frm2 BOARD=zedboard
+    expect_ok "  nothing created, list and .gitignore unchanged" loc_unchanged t_frm2
+    expect_fail "make git-upload-list refused while the former list file exists ($c, F4)" "$LOC_FORMER" \
+        mk_in "$WSL" git-upload-list
+    expect_ok "  list and .gitignore unchanged" loc_unchanged t_frm
+    rm -f "${LOCL%.conf}.txt"
+done
 # loc_files_unchanged: the list and .gitignore as before.
 loc_files_unchanged() {
     cmp "$TMP/loc_list_before" "$LOCL" && cmp "$TMP/loc_gi_before" "$WSL/.gitignore"
@@ -1231,13 +1262,13 @@ cp "$WSL/.gitignore" "$TMP/loc_gi_before"
 # The same failure while the block is behind another list (an import
 # name without make git-upload-list): .gitignore comes back byte for
 # byte, without the lines of that name (review CR-102).
-printf '%s\n' t_pend >>"$WSL/common/scripts/upload_imports.txt"
+printf '%s\n' t_pend >>"$WSL/common/scripts/upload_imports.conf"
 expect_fail "LOCAL=1 with a failure while the block is behind the import list" "stub failure" \
     env PATH="$LOC_STUB:$PATH" TMPDIR="$LOC_TMPDIR" make -C "$WSL" --no-print-directory \
     project NAME=t_fail2 BOARD=zedboard LOCAL=1
 expect_ok "  nothing created, list and .gitignore put back byte for byte" loc_unchanged t_fail2
 expect_eq "  .gitignore holds no line of the pending import name" "0" "$(grep -c t_pend "$WSL/.gitignore")"
-: >"$WSL/common/scripts/upload_imports.txt"
+: >"$WSL/common/scripts/upload_imports.conf"
 # The run ends right after the final move (mv renames the staged
 # project and then fails, as an interrupt at that point would): the
 # project exists, so the name stays in the list and the block and the
@@ -1336,9 +1367,9 @@ else
     expect_ok "make project LOCAL=1 outside a git repository" \
         mk_in "$WSLN" project NAME=t_ng BOARD=zedboard LOCAL=1
     cp "$OUT" "$TMP/loc_nogit.txt"
-    expect_eq "  the local list holds the name" "t_ng" "$(cat "$WSLN/common/scripts/local_projects.txt")"
+    expect_eq "  the local list holds the name" "t_ng" "$(grep -v '^#' "$WSLN/common/scripts/local_projects.conf")"
     expect_grep "  the output names make git-upload-list" "run make git-upload-list" "$TMP/loc_nogit.txt"
-    printf '%s\n' t_ng2 >>"$WSLN/common/scripts/local_projects.txt"
+    printf '%s\n' t_ng2 >>"$WSLN/common/scripts/local_projects.conf"
     expect_ok "make project of a listed name outside a git repository" \
         mk_in "$WSLN" project NAME=t_ng2 BOARD=zedboard
     cp "$OUT" "$TMP/loc_nogit2.txt"
@@ -1347,13 +1378,13 @@ else
     # A run that ends right after the final move, outside git: the
     # warning names the list only (review CR-201).
     expect_fail "LOCAL=1 ending right after the final move, no git" \
-        "stays in the local list common/scripts/local_projects.txt \(not uploaded\)" \
+        "stays in the local list common/scripts/local_projects.conf \(not uploaded\)" \
         env PATH="$LOC_STUB:$PATH" TMPDIR="$LOC_TMPDIR" make -C "$WSLN" --no-print-directory \
         project NAME=t_mvw BOARD=zedboard LOCAL=1
     expect_file "  the project exists (no git)" "$WSLN/projects/t_mvw/Makefile"
     expect_file "  the application directory of the run stays (no git)" "$WSLN/src/app/t_mvw/.gitkeep"
     expect_eq "  the local list holds the name (no git)" "1" \
-        "$(grep -cxF t_mvw "$WSLN/common/scripts/local_projects.txt")"
+        "$(grep -cxF t_mvw "$WSLN/common/scripts/local_projects.conf")"
     # Without LOCAL=1 the source directory of a moved project stays too.
     expect_fail "project ending right after the final move" "Error" \
         env PATH="$LOC_STUB:$PATH" TMPDIR="$LOC_TMPDIR" make -C "$WSLN" --no-print-directory \
@@ -1368,10 +1399,10 @@ else
     expect_file "  its driver directory stays" "$WSLN/src/fw/ai/peripheral/t_mvw3/common/.gitkeep"
     rm -f "$LOC_STUB/mv"
     if [[ -n "$LOC_UTF8" ]] && env LC_ALL="$LOC_UTF8" bash -c '[[ "$1" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]' _ "$LOC_NA"; then
-        cp "$WSLN/common/scripts/local_projects.txt" "$TMP/loc_nogit_list"
+        cp "$WSLN/common/scripts/local_projects.conf" "$TMP/loc_nogit_list"
         expect_fail "LOCAL=1 with a name the local list cannot hold, outside a git repository" "cannot hold" \
             env LC_ALL="$LOC_UTF8" make -C "$WSLN" --no-print-directory project NAME="$LOC_NA" BOARD=zedboard LOCAL=1
-        expect_ok "  the list is unchanged" cmp "$TMP/loc_nogit_list" "$WSLN/common/scripts/local_projects.txt"
+        expect_ok "  the list is unchanged" cmp "$TMP/loc_nogit_list" "$WSLN/common/scripts/local_projects.conf"
     fi
 fi
 
@@ -1481,11 +1512,11 @@ for kc in ai:mem import:bus; do
         expect_ignored "make ip KIND=$k, not in the import list: its .gitkeep files and project ignored (upload rules R2)" \
             "$WSK" yes "src/hdl/$k/v_src/$c/$n/include/.gitkeep" "src/hdl/$k/vhd_src/$c/$n/.gitkeep" \
             "src/fw/$k/$c/$n/common/.gitkeep" "ip_projects/$k/$c/$n/Makefile"
-        printf '%s\n' "$n" >"$WSK/common/scripts/upload_imports.txt"
+        printf '%s\n' "$n" >"$WSK/common/scripts/upload_imports.conf"
         expect_ok "fixture: $n in the import list (make git-upload-list)" mk_in "$WSK" git-upload-list
         dry_adds "$WSK" >"$TMP/m5_k1.txt"
         LC_ALL=C comm -13 "$TMP/m5_k0.txt" "$TMP/m5_k1.txt" |
-            grep -vxF -e .gitignore -e common/scripts/upload_imports.txt >"$TMP/m5_kn.txt"
+            grep -vxF -e .gitignore -e common/scripts/upload_imports.conf >"$TMP/m5_kn.txt"
     else
         LC_ALL=C comm -13 "$TMP/m5_k0.txt" "$TMP/m5_k1.txt" >"$TMP/m5_kn.txt"
     fi
@@ -1499,7 +1530,7 @@ for kc in ai:mem import:bus; do
     expect_ignored "make ip KIND=$k: its .gitkeep files are not ignored (A5)" "$WSK" no \
         "src/hdl/$k/v_src/$c/$n/include/.gitkeep" "src/hdl/$k/vhd_src/$c/$n/.gitkeep"
 done
-: >"$WSK/common/scripts/upload_imports.txt"
+: >"$WSK/common/scripts/upload_imports.conf"
 expect_ok "fixture: the import list emptied again (make git-upload-list)" mk_in "$WSK" git-upload-list
 
 # A failure after the project is installed leaves nothing behind
@@ -2028,13 +2059,13 @@ UPL_RSN_NONASCII="$UPL_RSN_UPPER"
 # imp_listed_line / imp_cannot_line <category> <ip> [<reason>] and
 # rel_warn_line <ip> <reason>: the expected lines.
 imp_listed_line() {
-    printf '%s' "[INFO] KIND=import: '$2' is in the import list common/scripts/upload_imports.txt: src/hdl/import/{v_src,vhd_src}/$1/$2/, ip_projects/import/$1/$2/ and src/fw/import/$1/$2/ are uploaded with the next make git-commit; hand-written design code belongs to KIND=private."
+    printf '%s' "[INFO] KIND=import: '$2' is in the import list common/scripts/upload_imports.conf: src/hdl/import/{v_src,vhd_src}/$1/$2/, ip_projects/import/$1/$2/ and src/fw/import/$1/$2/ are uploaded with the next make git-commit; hand-written design code belongs to KIND=private."
 }
 imp_cannot_line() {
-    printf '%s' "[WARNING] KIND=import: '$2' cannot be uploaded: the import list common/scripts/upload_imports.txt cannot hold it ($3), so src/hdl/import/{v_src,vhd_src}/$1/$2/, ip_projects/import/$1/$2/ and src/fw/import/$1/$2/ stay local; hand-written design code belongs to KIND=private."
+    printf '%s' "[WARNING] KIND=import: '$2' cannot be uploaded: the import list common/scripts/upload_imports.conf cannot hold it ($3), so src/hdl/import/{v_src,vhd_src}/$1/$2/, ip_projects/import/$1/$2/ and src/fw/import/$1/$2/ stay local; hand-written design code belongs to KIND=private."
 }
 rel_warn_line() {
-    printf '%s' "[WARNING] '$1' cannot be in the release list common/scripts/upload_releases.txt ($2): a released IP of this name cannot be uploaded."
+    printf '%s' "[WARNING] '$1' cannot be in the release list common/scripts/upload_releases.conf ($2): a released IP of this name cannot be uploaded."
 }
 # ul_notices <output file>: every KIND= notice line and every WARNING
 # line of a make ip run, in output order.
@@ -2042,7 +2073,7 @@ ul_notices() { grep -E '^\[(INFO|WARNING)\] KIND=|^\[WARNING\] ' "$1" || :; }
 
 WSU="$TMP/ws_upl"
 m5_ws "$WSU" yes
-UPLI="$WSU/common/scripts/upload_imports.txt"
+UPLI="$WSU/common/scripts/upload_imports.conf"
 printf '%s\n' li lp >"$UPLI"
 # ul_ip <label> <expected notice lines> <make ip arguments...>: make ip
 # succeeds, the project exists, and its notice and WARNING lines are
@@ -2087,9 +2118,9 @@ mk_in "$WSU" ip NAME=ri CATEGORY=cpu KIND=import >"$TMP/ul_ref_out" 2>"$TMP/ul_r
 expect_eq "KIND=import with a refused import list: make ip fails (I2, R4, review SR-005)" fail \
     "$([[ "$UL_RC" -ne 0 ]] && echo fail || echo ok)"
 expect_eq "  stdout: the refusal line once (review SR-005)" 1 \
-    "$(grep -cxF '[ERROR] The import list is refused (see above; common/scripts/upload_imports.txt); nothing was created.' "$TMP/ul_ref_out")"
+    "$(grep -cxF '[ERROR] The import list is refused (see above; common/scripts/upload_imports.conf); nothing was created.' "$TMP/ul_ref_out")"
 expect_eq "  stderr: the reader's [ERROR] line names the list, without its content (I2)" yes:no \
-    "$(grep -q '^\[ERROR\].*upload_imports\.txt' "$TMP/ul_ref_err" && echo yes || echo no):$(grep -qi bad_name \
+    "$(grep -q '^\[ERROR\].*upload_imports\.conf' "$TMP/ul_ref_err" && echo yes || echo no):$(grep -qi bad_name \
         "$TMP/ul_ref_out" "$TMP/ul_ref_err" && echo yes || echo no)"
 expect_eq "  ip_projects/ unchanged" "$IPB" "$(tree_checksum "$WSU/ip_projects")"
 expect_eq "  workspace src unchanged" "$SRCB" "$(tree_checksum "$WSU/src")"
@@ -2213,22 +2244,22 @@ fi
 # Category List (one place, B2)
 # ============================================================
 # make ip reads the categories from common/scripts/
-# hdl_categories.txt (one name per line). Only the copy in a
+# hdl_categories.conf (one name per line). Only the copy in a
 # temporary workspace is changed.
 
 WSCAT="$TMP/ws_cat"
 m5_ws "$WSCAT" yes
-CATF="$WSCAT/common/scripts/hdl_categories.txt"
+CATF="$WSCAT/common/scripts/hdl_categories.conf"
 cp "$CATF" "$TMP/cats.orig" 2>/dev/null || : > "$TMP/cats.orig"
-expect_eq "category list: hdl_categories.txt holds exactly cpu, bus, peripheral, mem (B2)" \
-    "$(lines bus cpu mem peripheral)" "$(grep -v '^[[:space:]]*$' "$TMP/cats.orig" | LC_ALL=C sort)"
-expect_eq "category list: a non-empty file with one lower-case name per line (B2)" "non-empty:" \
-    "$([[ -s "$CATF" ]] && echo non-empty):$(grep -vE '^[a-z]+$' "$TMP/cats.orig")"
+expect_eq "category list: hdl_categories.conf holds exactly cpu, bus, peripheral, mem (B2)" \
+    "$(lines bus cpu mem peripheral)" "$(grep -vE '^[[:space:]]*(#|$)' "$TMP/cats.orig" | LC_ALL=C sort)"
+expect_eq "category list: a non-empty file with one lower-case name per line below its comment header (B2, F3)" "non-empty:" \
+    "$([[ -s "$CATF" ]] && echo non-empty):$(grep -vE '^([a-z]+|#.*)$' "$TMP/cats.orig")"
 SRCB="$(tree_checksum "$WSCAT/src")"
 expect_cat_refused "category list: dsp refused while not in the list" \
     mk_in "$WSCAT" ip NAME=t_dsp CATEGORY=dsp
 expect_eq "category list: refused dsp created nothing" "$SRCB" "$(tree_checksum "$WSCAT/src")"
-{ grep . "$TMP/cats.orig"; echo dsp; } > "$CATF"
+{ grep '^[a-z]' "$TMP/cats.orig"; echo dsp; } > "$CATF"
 expect_listed_refusal "category list: the refusal shows the list of the file, dsp included (B2)" \
     "CATEGORY cpu bus peripheral mem dsp" mk_in "$WSCAT" ip NAME=t_x CATEGORY=xyz
 expect_ok "category list: dsp added to the list, make ip accepts it (one place, B2)" \
@@ -2252,7 +2283,7 @@ SRCB="$(tree_checksum "$WSCAT/src")"
 # d6_refused <name>: make ip CATEGORY=cpu is refused with the list
 # file named, and nothing is created.
 d6_refused() {
-    expect_fail "$1: make ip refused, message names the file (D6)" 'hdl_categories\.txt' \
+    expect_fail "$1: make ip refused, message names the file (D6)" 'hdl_categories\.conf' \
         mk_in "$WSCAT" ip NAME=t_d6 CATEGORY=cpu
     expect_eq "$1: no 'Unknown CATEGORY', 'Allowed categories', or 'CATEGORY is required' after the list refusal (D6, CR-B-103)" "" \
         "$(grep -E 'Unknown CATEGORY|Allowed categories|CATEGORY is required' "$OUT")"
@@ -2278,7 +2309,7 @@ printf '  \n\t\n \t \n' > "$CATF"
 d6_refused "category list with white-space-only lines"
 # Blank lines among the names are ignored.
 # shellcheck disable=SC2046
-printf '\n%s\n\n%s\n\n\n%s\n%s\n\n' $(grep . "$TMP/cats.orig") > "$CATF"
+printf '\n%s\n\n%s\n\n\n%s\n%s\n\n' $(grep '^[a-z]' "$TMP/cats.orig") > "$CATF"
 expect_listed_refusal "category list with blank lines: the refusal lists the four names (D6)" \
     "CATEGORY cpu bus peripheral mem" mk_in "$WSCAT" ip NAME=t_x CATEGORY=xyz
 expect_ok "category list with blank lines: make ip CATEGORY=mem accepted (D6)" \
@@ -2291,12 +2322,37 @@ cp "$TMP/cats.orig" "$CATF"
 # one case; the four valid names come first, the bad line last.
 # Every bad line holds the marker qzxv (any letter case), which must
 # never appear in the output; a reserved name must not appear quoted.
+# The hash_* cases: a comment changes nothing about what is refused
+# before it (F2). The former* cases: the list is good, and the file
+# of its former name (hdl_categories.txt) exists beside it (F4).
 D9_CASES="link dir cr upper pct star slash space common private import ai src hdl v_src vhd_src include
-enc instance rtl_common"
+enc instance rtl_common hash_space hash_lead hash_cr hash_upper hash_reserved
+trail_space trail_tab comments_only byte_cr byte_esc byte_utf8 byte_nul long_line
+former former_empty former_link former_dir"
 d9_list() {
     local f="$1"
-    rm -rf "$f"
+    rm -rf "$f" "${f%.conf}.txt"
     case "$2" in
+        hash_space) printf '%s\n' cpu bus peripheral mem 'qzxv space # note' >"$f" ;;
+        hash_lead) printf '%s\n' cpu bus peripheral mem ' qzxv # note' >"$f" ;;
+        hash_cr) printf '%s\n' cpu bus peripheral mem >"$f"; printf 'qzxv_cr\r # note\n' >>"$f" ;;
+        hash_upper) printf '%s\n' cpu bus peripheral mem 'QZXV_UP # note' >"$f" ;;
+        hash_reserved) printf '%s\n' cpu bus peripheral mem 'common # qzxv' >"$f" ;;
+        # CR-9703: blanks after a name stay refused without a comment;
+        # a list of comments holds no name.
+        trail_space) printf '%s\n' cpu bus peripheral mem 'qzxv ' >"$f" ;;
+        trail_tab) printf 'cpu\nbus\nperipheral\nmem\nqzxv\t\n' >"$f" ;;
+        comments_only) printf '%s\n' '# qzxv' '   # qzxv' '#' >"$f" ;;
+        # SR-9701, SR-9704: bytes and line length of the whole file.
+        byte_cr) printf 'cpu\nbus\nperipheral\nmem # qzxv\r\n' >"$f" ;;
+        byte_esc) printf 'cpu\nbus\nperipheral\nmem\n# qzxv \033[2K\n' >"$f" ;;
+        byte_utf8) printf 'cpu\nbus\nperipheral\nmem\n# qzxv \303\251\n' >"$f" ;;
+        byte_nul) printf 'cpu\nbus\nperipheral\nmem\n# qzxv\000x\n' >"$f" ;;
+        long_line) { printf 'cpu\nbus\nperipheral\nmem\nqzxv'; printf '%996s' ''; printf '#\n'; } >"$f" ;;
+        former) printf '%s\n' cpu bus peripheral mem >"$f"; printf '%s\n' qzxv_former >"${f%.conf}.txt" ;;
+        former_empty) printf '%s\n' cpu bus peripheral mem >"$f"; : >"${f%.conf}.txt" ;;
+        former_link) printf '%s\n' cpu bus peripheral mem >"$f"; ln -s "$TMP/qzxv_no_such_file" "${f%.conf}.txt" ;;
+        former_dir) printf '%s\n' cpu bus peripheral mem >"$f"; mkdir "${f%.conf}.txt" ;;
         link) printf '%s\n' cpu bus peripheral mem qzxv_link >"$TMP/d9_target"
               ln -s "$TMP/d9_target" "$f" ;;
         dir) mkdir "$f"; printf '%s\n' cpu bus peripheral mem >"$f/x" ;;
@@ -2313,9 +2369,12 @@ d9_list() {
 # one refused run, none when the output is empty.
 d9_problems() {
     [[ "$2" != 0 ]] || echo "exit 0"
-    grep -qF 'hdl_categories.txt' "$1" || echo "list file not named"
+    grep -qF 'hdl_categories.conf' "$1" || echo "list file not named"
     if grep -qi 'qzxv' "$1"; then echo "content of the list printed"; fi
     if grep -qF "'$3'" "$1"; then echo "reserved name '$3' printed"; fi
+    case "$3" in
+        former*) grep -qF 'hdl_categories.txt' "$1" || echo "former file not named" ;;
+    esac
 }
 # Each case through make ip CATEGORY=cpu: a non-zero exit, the list
 # file named, nothing created, no content of the list.
@@ -2340,7 +2399,7 @@ for c in $D9_CASES; do
         report fail "category list refused ($c): make ip fails closed, file named, nothing created, no content, no CATEGORY refusal (D9)"
     fi
 done
-rm -rf "$CATF"
+rm -rf "$CATF" "${CATF%.conf}.txt"
 cp "$TMP/cats.orig" "$CATF"
 
 # D9: the one reader, common/scripts/hdl_categories.sh (no
@@ -2352,14 +2411,25 @@ RDR="$WSCAT/common/scripts/hdl_categories.sh"
 rdr_run() { RC=0; (cd "$TMP" && "$RDR") >"$TMP/r_out" 2>"$TMP/r_err" || RC=$?; }
 rdr_run
 expect_eq "reader: the list prints exactly its names in file order, exit 0 (D9)" \
-    "0:$(grep . "$TMP/cats.orig")" "$RC:$(cat "$TMP/r_out")"
+    "0:$(grep '^[a-z]' "$TMP/cats.orig")" "$RC:$(cat "$TMP/r_out")"
 expect_eq "reader: the list prints cpu, bus, peripheral, mem (B2, D9)" "$(lines cpu bus peripheral mem)" \
     "$(cat "$TMP/r_out")"
 # shellcheck disable=SC2046
-printf '\n%s\n\n  \n%s\n\t\n%s\n%s\n\n' $(grep . "$TMP/cats.orig") > "$CATF"
+printf '\n%s\n\n  \n%s\n\t\n%s\n%s\n\n' $(grep '^[a-z]' "$TMP/cats.orig") > "$CATF"
 rdr_run
 expect_eq "reader: blank and white-space-only lines ignored (D6, D9)" \
-    "0:$(grep . "$TMP/cats.orig")" "$RC:$(cat "$TMP/r_out")"
+    "0:$(grep '^[a-z]' "$TMP/cats.orig")" "$RC:$(cat "$TMP/r_out")"
+# F2, F3: comments are dropped; the shipped list starts with one.
+printf '%s\n' '# qzxv head' 'cpu   # qzxv note' '' '   # qzxv' 'bus#qzxv # again' '#' \
+    "peripheral$(printf '\t')# qzxv" mem > "$CATF"
+rdr_run
+expect_eq "reader: comments dropped: a whole line, after a name (with blanks, a tab, or none), # alone (F2)" \
+    "0:$(lines cpu bus peripheral mem):" "$RC:$(cat "$TMP/r_out"):$(cat "$TMP/r_err")"
+expect_eq "reader: the shipped list starts with a comment header (F3)" "#" "$(head -c 1 "$TMP/cats.orig")"
+{ printf 'cpu'; printf '%996s' ''; printf '#\n'; printf '%1000s\n' ''; printf 'bus\n'; } > "$CATF"
+rdr_run
+expect_eq "reader: lines of exactly 1000 characters are read (boundary, SR-9704)" "0:$(lines cpu bus):" \
+    "$RC:$(cat "$TMP/r_out"):$(cat "$TMP/r_err")"
 printf '%s\n' zeta alpha m_2 > "$CATF"
 rdr_run
 expect_eq "reader: names printed in file order, not sorted (D9)" "0:$(lines zeta alpha m_2)" \
@@ -2387,13 +2457,15 @@ for c in missing unreadable empty blank $D9_CASES; do
     cat "$TMP/r_out" "$TMP/r_err" >"$TMP/r_all"
     D9P="$(d9_problems "$TMP/r_all" "$RC" "$c")"
     [[ ! -s "$TMP/r_out" ]] || D9P="$D9P stdout-not-empty"
+    [[ "$(grep -c '^\[ERROR\] ' "$TMP/r_err")" == 1 ]] || D9P="$D9P not-one-error-line"
+    [[ "$RC" == 1 ]] || D9P="$D9P exit-not-1"
     { echo "problems: $D9P"; echo "--- stdout"; cat "$TMP/r_out"; echo "--- stderr"; cat "$TMP/r_err"; } >"$OUT"
     if [[ -z "$D9P" ]]; then
         report ok "reader: list refused ($c): non-zero exit, nothing on stdout, file named, no content (D9)"
     else
         report fail "reader: list refused ($c): non-zero exit, nothing on stdout, file named, no content (D9)"
     fi
-    rm -rf "$CATF"
+    rm -rf "$CATF" "${CATF%.conf}.txt"
     cp "$TMP/cats.orig" "$CATF"
 done
 
@@ -2401,8 +2473,8 @@ done
 # Upload Lists (I1, I2, I5)
 # ============================================================
 # common/scripts/upload_list.sh is the only reader of the two lists
-# common/scripts/upload_imports.txt and upload_releases.txt (one IP
-# name per line, blank lines skipped, like hdl_categories.txt). A
+# common/scripts/upload_imports.conf and upload_releases.conf (one IP
+# name per line, blank lines skipped, like hdl_categories.conf). A
 # refused list: non-zero exit, nothing on stdout, a message naming
 # the file, never the content of a line. Only the copies in a
 # temporary workspace are changed.
@@ -2413,8 +2485,8 @@ ULR="$WSUL/common/scripts/upload_list.sh"
 # ul_file <imports|releases>: the list file of the temporary workspace.
 ul_file() {
     case "$1" in
-        imports) echo "$WSUL/common/scripts/upload_imports.txt" ;;
-        *) echo "$WSUL/common/scripts/upload_releases.txt" ;;
+        imports) echo "$WSUL/common/scripts/upload_imports.conf" ;;
+        *) echo "$WSUL/common/scripts/upload_releases.conf" ;;
     esac
 }
 # ul_run <arguments...>: run the reader from another directory; RC,
@@ -2427,7 +2499,7 @@ for L in imports releases; do
     expect_eq "upload list $FN: shipped as a regular file, not a symbolic link (I1)" "yes" \
         "$([[ -f "$RTL_ROOT/common/scripts/$FN" && ! -L "$RTL_ROOT/common/scripts/$FN" ]] && echo yes || echo no)"
     expect_eq "upload list $FN: the shipped list holds no name (A1)" "" \
-        "$(grep -v '^[[:space:]]*$' "$RTL_ROOT/common/scripts/$FN")"
+        "$(grep -vE '^[[:space:]]*(#|$)' "$RTL_ROOT/common/scripts/$FN")"
     ul_run "$L"
     expect_eq "upload list $FN: the shipped list: exit 0, no output (A1, I2)" "0::" \
         "$RC:$(cat "$TMP/ul_out"):$(cat "$TMP/ul_err")"
@@ -2443,12 +2515,62 @@ for L in imports releases; do
     ul_run "$L"
     expect_eq "upload list $FN: lower case letter, then a-z 0-9 _ accepted (I1 boundary)" \
         "0:$(lines a a1 a_b z9_)" "$RC:$(cat "$TMP/ul_out")"
+    # F2: the text from the first # of a line to its end is a comment,
+    # dropped with the blanks before it; what is left is a name or
+    # nothing.
+    printf '%s\n' '# qzxv head' 't_ip   # qzxv note' '' '   # qzxv' 'spi#qzxv # again' '#' \
+        "m_2$(printf '\t')# qzxv" >"$F"
+    ul_run "$L"
+    expect_eq "upload list $FN: comments dropped: a whole line, after a name (with blanks, a tab, or none), # alone (F2)" \
+        "0:$(lines t_ip spi m_2):" "$RC:$(cat "$TMP/ul_out"):$(cat "$TMP/ul_err")"
+    printf 't_ip\n# qzxv last line without newline' >"$F"
+    ul_run "$L"
+    expect_eq "upload list $FN: a comment as the last line without a newline (F2)" \
+        "0:t_ip:" "$RC:$(cat "$TMP/ul_out"):$(cat "$TMP/ul_err")"
+    printf '%s\n' '# qzxv only' '   # qzxv' '#' >"$F"
+    ul_run "$L"
+    expect_eq "upload list $FN: comments only: exit 0, no name (F2)" "0::" \
+        "$RC:$(cat "$TMP/ul_out"):$(cat "$TMP/ul_err")"
+    { printf 'm_2'; printf '%996s' ''; printf '#\n'; printf '%1000s\n' ''; } >"$F"
+    ul_run "$L"
+    expect_eq "upload list $FN: lines of exactly 1000 characters are read (boundary, SR-9704)" "0:m_2:" \
+        "$RC:$(cat "$TMP/ul_out"):$(cat "$TMP/ul_err")"
+    expect_eq "upload list $FN: the shipped list starts with a comment header (F3)" "#" \
+        "$(head -c 1 "$RTL_ROOT/common/scripts/$FN")"
     # Refused lists. Every bad line holds the marker qzxv (any letter
-    # case), which must never be printed.
-    for c in link dir missing upper star qmark bracket bang lslash tslash space dash dot crlf dup comment \
+    # case), which must never be printed. The hash_* cases: a comment
+    # changes nothing about what is refused before it (F2). The
+    # former* cases: the list is good, and the file of its former
+    # name (.txt) exists beside it (F4).
+    FORMER="${F%.conf}.txt"
+    for c in link dir missing upper star qmark bracket bang lslash tslash space dash dot crlf dup \
+        hash_space hash_lead hash_cr hash_dup hash_reserved hash_nul hash_upper \
+        byte_cr byte_esc byte_vt byte_utf8 byte_del long_line long_blank \
+        former former_empty former_link former_dir \
         digit lunder nul common private import ai src hdl v_src vhd_src include enc instance rtl_common; do
-        rm -rf "$F"
+        rm -rf "$F" "$FORMER"
         case "$c" in
+            hash_space) printf '%s\n' t_ip 'qzxv x # note' >"$F" ;;
+            hash_lead) printf '%s\n' t_ip ' qzxv # note' >"$F" ;;
+            hash_cr) printf '%s\n' t_ip >"$F"; printf 'qzxv_cr\r # note\n' >>"$F" ;;
+            hash_dup) printf '%s\n' 'qzxv_dup # one' t_ip 'qzxv_dup#two' >"$F" ;;
+            hash_reserved) printf '%s\n' t_ip 'common # qzxv' >"$F" ;;
+            hash_nul) printf 't_ip\n# qzxv\000x\n' >"$F" ;;
+            hash_upper) printf '%s\n' t_ip 'QZXV_UP # note' >"$F" ;;
+            # SR-9701: a comment holds printable ASCII and tabs only, so
+            # that no viewer shows a list other than the one that is read.
+            byte_cr) printf 't_ip\nqzxv # note\r\n' >"$F" ;;
+            byte_esc) printf 't_ip\n# qzxv \033[2K\n' >"$F" ;;
+            byte_vt) printf 't_ip\n# note\013qzxv\n' >"$F" ;;
+            byte_utf8) printf 't_ip\n# qzxv \303\251\n' >"$F" ;;
+            byte_del) printf 't_ip\n# qzxv \177\n' >"$F" ;;
+            # SR-9704: no line of more than 1000 characters.
+            long_line) { printf 't_ip\nqzxv'; printf '%996s' ''; printf '#\n'; } >"$F" ;;
+            long_blank) { printf 't_ip\n'; printf '%1001s\n' ''; } >"$F" ;;
+            former) printf '%s\n' t_ip >"$F"; printf '%s\n' qzxv_former >"$FORMER" ;;
+            former_empty) printf '%s\n' t_ip >"$F"; : >"$FORMER" ;;
+            former_link) printf '%s\n' t_ip >"$F"; ln -s "$TMP/qzxv_no_such_file" "$FORMER" ;;
+            former_dir) printf '%s\n' t_ip >"$F"; mkdir "$FORMER" ;;
             link) printf '%s\n' t_ip qzxv_link >"$TMP/ul_target"; ln -s "$TMP/ul_target" "$F" ;;
             dir) mkdir "$F"; printf '%s\n' t_ip >"$F/x" ;;
             missing) ;;
@@ -2464,7 +2586,6 @@ for L in imports releases; do
             dot) printf '%s\n' t_ip 'qzxv.x' >"$F" ;;
             crlf) printf '%s\n' t_ip >"$F"; printf 'qzxv_cr\r\n' >>"$F" ;;
             dup) printf '%s\n' qzxv_dup t_ip qzxv_dup >"$F" ;;
-            comment) printf '%s\n' '# qzxv' t_ip >"$F" ;;
             digit) printf '%s\n' t_ip 9qzxv >"$F" ;;
             lunder) printf '%s\n' t_ip _qzxv >"$F" ;;
             nul) printf 't_ip\nqzxv\000x\n' >"$F" ;;
@@ -2477,6 +2598,11 @@ for L in imports releases; do
         grep -qF "$FN" "$TMP/ul_err" || P="$P list-file-not-named"
         if cat "$TMP/ul_out" "$TMP/ul_err" | grep -qi 'qzxv'; then P="$P content-printed"; fi
         if grep -qF "'$c'" "$TMP/ul_err"; then P="$P reserved-name-printed"; fi
+        [[ "$(grep -c '^\[ERROR\] ' "$TMP/ul_err")" == 1 ]] || P="$P not-one-error-line"
+        case "$c" in
+            former*) grep -qF "${FN%.conf}.txt" "$TMP/ul_err" || P="$P former-file-not-named"
+                [[ "$RC" == 1 ]] || P="$P exit-not-1" ;;
+        esac
         { echo "problems: $P"; echo "--- stdout"; cat "$TMP/ul_out"; echo "--- stderr"; cat "$TMP/ul_err"; } >"$OUT"
         if [[ -z "$P" ]]; then
             report ok "upload list $FN refused ($c): non-zero exit, nothing on stdout, file named, no content (I1, I2, R4)"
@@ -2484,7 +2610,7 @@ for L in imports releases; do
             report fail "upload list $FN refused ($c): non-zero exit, nothing on stdout, file named, no content (I1, I2, R4)"
         fi
     done
-    rm -rf "$F"
+    rm -rf "$F" "$FORMER"
     cp "$TMP/ul_orig" "$F"
 done
 # The optional file argument: the reader checks and prints that file
@@ -2498,6 +2624,15 @@ ul_run releases "$TMP/ul_given_bad.txt"
 expect_eq "upload list reader with a refused file argument: non-zero exit, nothing on stdout, file named, no content (I2, R4)" \
     "fail:::yes:no" "$([[ "$RC" != 0 ]] && echo fail || echo ok)::$(cat "$TMP/ul_out"):$(grep -qF ul_given_bad.txt \
         "$TMP/ul_err" && echo yes || echo no):$(grep -qi qzxv "$TMP/ul_err" && echo yes || echo no)"
+# F4 speaks of the list itself: a former file beside it does not
+# stop the check of a copy given as the file argument.
+printf '%s\n' qzxv_former >"$WSUL/common/scripts/upload_imports.txt"
+ul_run imports "$TMP/ul_given.txt"
+expect_eq "upload list reader with a file argument: a former file beside the list does not stop the check of the copy (F4)" \
+    "0:$(lines t_fa spi_x)" "$RC:$(cat "$TMP/ul_out")"
+ul_run imports
+expect_eq "  the list itself is refused meanwhile (F4)" "fail:" "$([[ "$RC" != 0 ]] && echo fail || echo ok):$(cat "$TMP/ul_out")"
+rm -f "$WSUL/common/scripts/upload_imports.txt"
 # ul_usage: non-zero exit, nothing on stdout, an [ERROR] line on
 # stderr (not a shell error about a missing reader).
 ul_usage() {
@@ -2515,16 +2650,16 @@ for a in other ips IMPORTS; do
         "fail::1" "$(ul_usage)"
 done
 
-# The local list (common/scripts/local_projects.txt, list name
+# The local list (common/scripts/local_projects.conf, list name
 # locals): project names, which may hold upper case letters and may
 # be a reserved name of the source tree; the other rules are those
 # of the two IP lists.
-ULL="$WSUL/common/scripts/local_projects.txt"
+ULL="$WSUL/common/scripts/local_projects.conf"
 expect_eq "local list: shipped as a regular file, not a symbolic link" "yes" \
-    "$([[ -f "$RTL_ROOT/common/scripts/local_projects.txt" && ! -L "$RTL_ROOT/common/scripts/local_projects.txt" ]] &&
+    "$([[ -f "$RTL_ROOT/common/scripts/local_projects.conf" && ! -L "$RTL_ROOT/common/scripts/local_projects.conf" ]] &&
         echo yes || echo no)"
 expect_eq "local list: the shipped list holds no name" "" \
-    "$(grep -v '^[[:space:]]*$' "$RTL_ROOT/common/scripts/local_projects.txt")"
+    "$(grep -vE '^[[:space:]]*(#|$)' "$RTL_ROOT/common/scripts/local_projects.conf")"
 ul_run locals
 expect_eq "local list: the shipped list: exit 0, no output" "0::" \
     "$RC:$(cat "$TMP/ul_out"):$(cat "$TMP/ul_err")"
@@ -2542,7 +2677,7 @@ ul_local_refused() {
     ul_run locals
     expect_eq "local list refused: $name" "fail::1:yes:no" \
         "$([[ "$RC" != 0 ]] && echo fail || echo ok):$(cat "$TMP/ul_out"):$(grep -c '^\[ERROR\] ' "$TMP/ul_err"):$(grep -qF \
-            common/scripts/local_projects.txt "$TMP/ul_err" && echo yes || echo no):$(grep -qi qzxv "$TMP/ul_err" &&
+            common/scripts/local_projects.conf "$TMP/ul_err" && echo yes || echo no):$(grep -qi qzxv "$TMP/ul_err" &&
             echo yes || echo no)"
 }
 ul_local_refused "a name that starts with a digit" ok_name 1qzxv
@@ -2553,7 +2688,40 @@ ul_local_refused "a name with a wildcard" 'qzxv*'
 ul_local_refused "a name with a space" 'qzxv b'
 ul_local_refused "a name with a trailing space" 'qzxv '
 ul_local_refused "a name with a leading '!'" '!qzxv'
-ul_local_refused "a comment line" '# qzxv'
+ul_local_refused "a name with a space before a comment" 'qzxv b # note'
+ul_local_refused "a name after a blank, before a comment" ' qzxv # note'
+ul_local_refused "a name twice, once before a comment" 'qzxv # one' other qzxv
+printf 'ok_name # qzxv\r\n' >"$ULL"
+ul_run locals
+expect_eq "local list refused: a carriage return inside a comment (SR-9701)" "fail::1:no" \
+    "$([[ "$RC" != 0 ]] && echo fail || echo ok):$(cat "$TMP/ul_out"):$(grep -c '^\[ERROR\] ' "$TMP/ul_err"):$(grep -qi qzxv \
+        "$TMP/ul_err" && echo yes || echo no)"
+printf '# note\r\013qzxv\n' >"$ULL"
+ul_run locals
+expect_eq "local list refused: a name shown only through control characters in a comment (SR-9701)" "fail::1:no" \
+    "$([[ "$RC" != 0 ]] && echo fail || echo ok):$(cat "$TMP/ul_out"):$(grep -c '^\[ERROR\] ' "$TMP/ul_err"):$(grep -qi qzxv \
+        "$TMP/ul_err" && echo yes || echo no)"
+printf '%s\n' '# qzxv head' 'T_Loc   # qzxv note' '' '   # qzxv' 'kv260#qzxv' '#' >"$ULL"
+ul_run locals
+expect_eq "local list: comments dropped: a whole line, after a name, # alone (F2)" "0:$(lines T_Loc kv260):" \
+    "$RC:$(cat "$TMP/ul_out"):$(cat "$TMP/ul_err")"
+for c in file empty link dir; do
+    printf '%s\n' ok_name >"$ULL"
+    case "$c" in
+        file) printf '%s\n' qzxv_former >"${ULL%.conf}.txt" ;;
+        empty) : >"${ULL%.conf}.txt" ;;
+        link) ln -s "$TMP/qzxv_no_such_file" "${ULL%.conf}.txt" ;;
+        dir) mkdir "${ULL%.conf}.txt" ;;
+    esac
+    ul_run locals
+    expect_eq "local list refused: the former file local_projects.txt beside it ($c): nothing on stdout, one [ERROR] line, both files named, no content (F4)" \
+        "1::1:yes:yes:no" \
+        "$RC:$(cat "$TMP/ul_out"):$(grep -c '^\[ERROR\] ' "$TMP/ul_err"):$(grep -qF \
+            common/scripts/local_projects.conf "$TMP/ul_err" && echo yes || echo no):$(grep -qF \
+            common/scripts/local_projects.txt "$TMP/ul_err" && echo yes || echo no):$(grep -qi qzxv "$TMP/ul_err" &&
+            echo yes || echo no)"
+    rm -rf "${ULL%.conf}.txt"
+done
 ul_local_refused "a name twice" qzxv other qzxv
 printf 'qzxv\r\n' >"$ULL"
 ul_run locals
@@ -2561,7 +2729,7 @@ expect_eq "local list refused: a carriage return" "fail:" "$([[ "$RC" != 0 ]] &&
 rm -f "$ULL"
 ul_run locals
 expect_eq "local list refused: missing file" "fail:" "$([[ "$RC" != 0 ]] && echo fail || echo ok):$(cat "$TMP/ul_out")"
-ln -s upload_imports.txt "$ULL"
+ln -s upload_imports.conf "$ULL"
 ul_run locals
 expect_eq "local list refused: a symbolic link" "fail:" "$([[ "$RC" != 0 ]] && echo fail || echo ok):$(cat "$TMP/ul_out")"
 rm -f "$ULL"
@@ -2603,8 +2771,8 @@ expect_file "  project created below import/cpu/ (upload rules R1)" "$WSUL/ip_pr
 
 WSS="$TMP/ws_shared"
 m5_ws "$WSS" yes
-: >"$WSS/common/scripts/upload_imports.txt"
-: >"$WSS/common/scripts/upload_releases.txt"
+: >"$WSS/common/scripts/upload_imports.conf"
+: >"$WSS/common/scripts/upload_releases.conf"
 SHP="$WSS/ip_projects"
 # sh_src_added <earlier file list of src/>: files added below src/.
 sh_src_added() {

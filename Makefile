@@ -73,7 +73,7 @@ help:
 	@echo "                            src/hdl/<kind>/vhd_src/<category>/<name>/,"
 	@echo "                            and src/fw/<kind>/<category>/<name>/"
 	@echo "                            {common,standalone}/"
-	@echo "                            (categories: common/scripts/hdl_categories.txt;"
+	@echo "                            (categories: common/scripts/hdl_categories.conf;"
 	@echo "                            kinds: private (default), import, ai;"
 	@echo "                            default part: xc7z020clg484-1)"
 	@echo "                            NAME=common: shared project of the category,"
@@ -125,9 +125,9 @@ help:
 	@echo " make git-changes         : Show branch and working tree changes"
 	@echo " make git-commit MSG=\"..\" : Stage all changes and commit (develop only)"
 	@echo " make git-upload-list     : Rewrite the .gitignore upload list block from"
-	@echo "                            common/scripts/upload_imports.txt (imported"
-	@echo "                            IPs), upload_releases.txt (released IP) and"
-	@echo "                            local_projects.txt (local system projects);"
+	@echo "                            common/scripts/upload_imports.conf (imported"
+	@echo "                            IPs), upload_releases.conf (released IP) and"
+	@echo "                            local_projects.conf (local system projects);"
 	@echo "                            private: HDL never, project and drivers always;"
 	@echo "                            ai: everything; import: only if listed"
 	@echo " make git-push            : Push the development branch (develop only)"
@@ -147,7 +147,7 @@ help:
 
 # LOCAL comes from the command line only, like CATEGORY and KIND of
 # make ip (same limit): LOCAL=1 keeps the project local (its name
-# goes into common/scripts/local_projects.txt).
+# goes into common/scripts/local_projects.conf).
 project:
 	@$(if $(filter environment,$(firstword $(origin LOCAL))),$(error LOCAL comes from the environment: make project takes LOCAL from its command line only; unset LOCAL in the shell or give LOCAL=1 on the make command line))
 	@"$(SCRIPT_DIR)/create_project.sh" project "$$NAME" "$$BOARD" "" "" "$$LOCAL"
@@ -432,8 +432,8 @@ git-commit: git-guard
 	@$(GIT_WORKFLOW) commit "$$MSG"
 
 # Rewrite the upload list block of the root .gitignore from
-# common/scripts/upload_imports.txt, upload_releases.txt and
-# local_projects.txt.
+# common/scripts/upload_imports.conf, upload_releases.conf and
+# local_projects.conf.
 git-upload-list: git-guard
 	@$(GIT_WORKFLOW) upload-list
 

@@ -27,7 +27,7 @@ make test-ip-private                          # IP move regression test
   `src/hdl/<kind>/vhd_src/<category>/<ip_name>/`,
   `src/fw/<kind>/<category>/<ip_name>/common/`, and
   `src/fw/<kind>/<category>/<ip_name>/standalone/`. `CATEGORY` is required and
-  is one of the names in `common/scripts/hdl_categories.txt`;
+  is one of the names in `common/scripts/hdl_categories.conf`;
   `KIND` is `private` (default), `import`, or `ai`. Both are
   taken from the `make` command line only: a `KIND` or
   `CATEGORY` value that `make` takes from the environment is
@@ -457,7 +457,7 @@ make test-private-root   # private_root.sh regression test
   assistant, for evaluation). Below a kind come the language
   directory (`v_src/`, `vhd_src/`), the category, and the IP
   name. The categories are the names in
-  `common/scripts/hdl_categories.txt` (now `cpu`, `bus`,
+  `common/scripts/hdl_categories.conf` (now `cpu`, `bus`,
   `peripheral`, `mem`; rules for the list:
   `common/rules/DESIGN_RULES.md`, Source Tree). `common` at
   the place of a category holds code shared by several IPs,
@@ -641,24 +641,38 @@ make test-private-root   # private_root.sh regression test
   these paths. A path below `ip_projects/` or `src/fw/` outside
   `<kind>/<category>/<ip_name>/` is ignored and refused by
   `make git-commit`, which also refuses a category that is not
-  in `common/scripts/hdl_categories.txt` (the `.gitignore`
+  in `common/scripts/hdl_categories.conf` (the `.gitignore`
   does not check the category).
 - Upload lists, three tracked files:
-  - `common/scripts/upload_imports.txt`: the imported IPs
+  - `common/scripts/upload_imports.conf`: the imported IPs
     whose HDL, IP project, and drivers are uploaded. A
     `private` or `ai` IP named there is not affected.
-  - `common/scripts/upload_releases.txt`: the IPs whose
+  - `common/scripts/upload_releases.conf`: the IPs whose
     release directories are uploaded.
-  - `common/scripts/local_projects.txt`: the system projects
+  - `common/scripts/local_projects.conf`: the system projects
     that stay local (see Local system projects below). This
     list closes what the other two open: a name in it is not
     uploaded.
 
-  All start empty. In the local list, one project name per
-  line (a letter, then `A-Z`, `a-z`, `0-9`, `_`; the names of
-  the tree are allowed). In the first two, one IP name per line (a lower case
-  letter, then `a-z`, `0-9`, `_`). In every list blank lines
-  are skipped, and there are no comments. The name form of
+  All start without a name. In the local list, one project
+  name per line (a letter, then `A-Z`, `a-z`, `0-9`, `_`;
+  the names of the tree are allowed). In the first two, one
+  IP name per line (a lower case
+  letter, then `a-z`, `0-9`, `_`). In every list (the
+  category list included) the text from the first `#` of a
+  line to its end is a comment, dropped with the spaces and
+  tabs before it, and blank lines are skipped. A list file,
+  its comments included, holds only printable ASCII
+  characters, tabs, and line feeds, and no line of more
+  than 1000 characters: a control character in a comment
+  could show a person another list than the one that is
+  read. A name turned into a comment is a name removed.
+  The lists
+  were named `<name>.txt` before: while such a file exists
+  beside a list, its reader refuses the list (the names in
+  the former file would be ignored without a word): move
+  them to the `.conf` file and remove the former one. The
+  name form of
   the IP lists is not that of
   `make ip`, which also accepts names the lists cannot hold
   (for example upper case letters, non-ASCII letters where
@@ -684,7 +698,10 @@ make test-private-root   # private_root.sh regression test
   After changing a list, run `make git-upload-list`: it
   rewrites only the generated block between the two marker
   lines of the root `.gitignore` (section IP Projects,
-  Drivers, and Released IP) and refuses a refused list. Then
+  Drivers, and Released IP) and refuses a refused list. For
+  each system project whose lines leave the block (its name
+  is no longer in the local list) it prints a `[WARNING]`
+  line: the next commit uploads that project. Then
   commit the list, the `.gitignore`, and the files with
   `make git-commit`, which prints the names that the commit
   adds to or removes from a list, and the lines that it adds
@@ -706,7 +723,7 @@ make test-private-root   # private_root.sh regression test
       src/fw/import/<category>/<ip_name>
   ```
 - Local system projects: a system project named in
-  `common/scripts/local_projects.txt` (one project name per
+  `common/scripts/local_projects.conf` (one project name per
   line: a letter, then letters, digits, `_`; the match is
   exact) is not uploaded: `make git-upload-list` writes
   `/projects/<name>` and `/src/app/<name>` into the
@@ -742,7 +759,8 @@ make test-private-root   # private_root.sh regression test
   is uploaded like every other project: add the name, run
   `make git-upload-list`, and untrack what is tracked
   (`git rm -r --cached --ignore-unmatch -- projects/<name> src/app/<name>`).
-  Removing a name uploads the project with the next commit;
+  Removing a name (also by turning its line into a comment)
+  uploads the project with the next commit;
   it needs the same approval as a name added to the other
   two lists. A local project exists only in the working tree
   where it was created, and `TREE.md` does not list it.
@@ -949,7 +967,7 @@ make test-lint                # Lint regression test (workspace root)
   before Verilator runs when
   `HDL_KIND` is not `private`, `import`, or `ai`, when
   `HDL_CATEGORY` is not a name of
-  `common/scripts/hdl_categories.txt`, when one of them
+  `common/scripts/hdl_categories.conf`, when one of them
   comes from the environment, or when that list cannot be
   used. Apart from the `ai` refusal above, it does not compare
   them with the kind and the category in the path of the
@@ -1764,7 +1782,7 @@ make git-sync   # Fast-forward local main to origin/main
   `ip/hanaesori/` and `<ver>/`, only an empty `.gitkeep`);
   (10) `projects/<name>` or `src/app/<name>` of a system
   project of the local list, and every path below. In rules 7 and 8
-  `<category>` is a name of `common/scripts/hdl_categories.txt`.
+  `<category>` is a name of `common/scripts/hdl_categories.conf`.
   Rules 7 and 9 compare the IP name exactly, and rules 7 to 9
   refuse these places in another letter case. Deleting or
   untracking such a path is allowed.

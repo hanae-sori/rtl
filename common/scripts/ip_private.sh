@@ -128,8 +128,8 @@ unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS \
     GIT_ICASE_PATHSPECS
 
 NL=$'\n'
-IMPORT_LIST="common/scripts/upload_imports.txt"
-RELEASE_LIST="common/scripts/upload_releases.txt"
+IMPORT_LIST="common/scripts/upload_imports.conf"
+RELEASE_LIST="common/scripts/upload_releases.conf"
 
 refuse() { echo "[ERROR] $*; nothing was changed."; exit 1; }
 
@@ -159,10 +159,10 @@ RTL_ROOT="$(cd -P -- "$SCRIPT_DIR/../.." && pwd -P)" ||
     refuse "Cannot resolve the workspace root"
 
 # Categories: the names that common/scripts/hdl_categories.sh, the
-# only reader of common/scripts/hdl_categories.txt, accepts.
+# only reader of common/scripts/hdl_categories.conf, accepts.
 CATEGORIES=()
 list="$("$SCRIPT_DIR/hdl_categories.sh")" ||
-    refuse "The category list is refused (see above): common/scripts/hdl_categories.txt"
+    refuse "The category list is refused (see above): common/scripts/hdl_categories.conf"
 while IFS= read -r line; do
     CATEGORIES+=("$line")
 done <<< "$list"
@@ -220,7 +220,7 @@ case "$KIND" in
     *) refuse "The project $hit/ lies below a first level that is not a kind (private, import, ai)" ;;
 esac
 is_category "$CATEGORY" ||
-    refuse "The project $hit/ lies below a category that is not in common/scripts/hdl_categories.txt"
+    refuse "The project $hit/ lies below a category that is not in common/scripts/hdl_categories.conf"
 
 PRIVATE_ROOT="$("$SCRIPT_DIR/private_root.sh")" ||
     refuse "Cannot tell the working tree that holds src/hdl/private/ (see above)"

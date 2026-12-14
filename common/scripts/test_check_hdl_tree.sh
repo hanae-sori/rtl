@@ -18,7 +18,7 @@ set -uo pipefail
 #   <kind>/vhd_src/<category>/<ip_name>/**, and the shared code
 #   private/v_src/common/** and private/vhd_src/common/** (D8:
 #   not below import/ or ai/); kind private, import, or ai;
-#   category one of the names in common/scripts/hdl_categories.txt
+#   category one of the names in common/scripts/hdl_categories.conf
 #   (B1, B2, B4, A6);
 # - projects/<project>/src/hdl: enc/v_src/**, enc/vhd_src/**,
 #   instance/v_src/**, instance/vhd_src/**;
@@ -332,14 +332,14 @@ expect_rc "make check-hdl-tree with category common in every kind: exit 0 (C7, I
 # ============================================================
 # Category List (one place, B2)
 # ============================================================
-# The categories are read from common/scripts/hdl_categories.txt
+# The categories are read from common/scripts/hdl_categories.conf
 # (one name per line). Only the copy in the temporary workspace
 # is changed.
 
-CATS="$WS/common/scripts/hdl_categories.txt"
+CATS="$WS/common/scripts/hdl_categories.conf"
 cp "$CATS" "$TMP/cats.orig" 2>/dev/null || : > "$TMP/cats.orig"
-expect_eq "category list: hdl_categories.txt holds exactly cpu, bus, peripheral, mem (B2)" \
-    "$(printf '%s\n' bus cpu mem peripheral)" "$(grep -v '^[[:space:]]*$' "$TMP/cats.orig" | LC_ALL=C sort)"
+expect_eq "category list: hdl_categories.conf holds exactly cpu, bus, peripheral, mem (B2)" \
+    "$(printf '%s\n' bus cpu mem peripheral)" "$(grep -vE '^[[:space:]]*(#|$)' "$TMP/cats.orig" | LC_ALL=C sort)"
 
 # A scratch category added to the list is accepted (the check reads
 # the file); without it the same file is listed.
@@ -347,7 +347,7 @@ mk_file "$WH/ai/v_src/dsp/t_ip/d_top.sv"
 run_chk
 expect_out "category list: dsp not in the list, its file listed" \
     "MISPLACED: $WH/ai/v_src/dsp/t_ip/d_top.sv"$'\n'"$(summary_line 1)"
-{ grep . "$TMP/cats.orig"; echo dsp; } > "$CATS"
+{ grep '^[a-z]' "$TMP/cats.orig"; echo dsp; } > "$CATS"
 run_chk
 expect_rc "category list: dsp added to the list, exit 0 (one place, B2)" 0
 expect_out "category list: dsp added to the list, summary only (one place, B2)" "$(summary_line 0)"
@@ -388,7 +388,7 @@ d6_case() {
     local p
     run_chk
     p="$(refused_problems "$RUN" "$RC")"
-    grep -qF 'hdl_categories.txt' "$RUN" || p="$p list file not named"
+    grep -qF 'hdl_categories.conf' "$RUN" || p="$p list file not named"
     msg_run "expected exit 2, the list file named, no MISPLACED line, no summary line" "problems: $p"
     if [[ -z "$p" ]]; then
         report ok "category list $1: exit 2, file named, no MISPLACED line, no summary line (D6)"
@@ -400,7 +400,7 @@ rm -f "$CATS"
 d6_case missing
 make -C "$WS" --no-print-directory check-hdl-tree >"$RUN" 2>&1; RC=$?
 D6P="$(refused_problems "$RUN" "$RC")"
-grep -qF 'hdl_categories.txt' "$RUN" || D6P="$D6P list file not named"
+grep -qF 'hdl_categories.conf' "$RUN" || D6P="$D6P list file not named"
 msg_run "expected exit 2, the list file named, no MISPLACED line, no summary line" "problems: $D6P"
 if [[ -z "$D6P" ]]; then
     report ok "make check-hdl-tree, category list missing: exit 2, file named, no MISPLACED line, no summary line (D6)"
@@ -422,10 +422,29 @@ d6_case "with blank lines only"
 printf '  \n\t\n \t \n' > "$CATS"
 d6_case "with white-space-only lines"
 # shellcheck disable=SC2046
-printf '\n%s\n\n%s\n\n\n%s\n%s\n\n' $(grep . "$TMP/cats.orig") > "$CATS"
+printf '\n%s\n\n%s\n\n\n%s\n%s\n\n' $(grep '^[a-z]' "$TMP/cats.orig") > "$CATS"
 run_chk
 expect_rc "category list with blank lines among the names: exit 0 (D6)" 0
 expect_out "category list with blank lines among the names: summary only (D6)" "$(summary_line 0)"
+# F2: comments are dropped. F4: the file of the former name beside a
+# good list stops the check (its names would be ignored).
+printf '%s\n' '# a head' 'cpu   # a note' '' '   # indented' 'bus#x' '#' peripheral mem > "$CATS"
+run_chk
+expect_rc "category list with comments: exit 0 (F2)" 0
+expect_out "category list with comments: summary only (F2)" "$(summary_line 0)"
+cp "$TMP/cats.orig" "$CATS"
+for c in file link; do
+    case "$c" in
+        file) printf '%s\n' cpu bus peripheral mem dsp > "${CATS%.conf}.txt" ;;
+        link) ln -s "$TMP/no_such_file" "${CATS%.conf}.txt" ;;
+    esac
+    d6_case "good, the former file hdl_categories.txt beside it ($c, F4)"
+    expect_eq "  the message names the former file ($c, F4)" yes \
+        "$(grep -F '[ERROR]' "$RUN" | grep -qF 'common/scripts/hdl_categories.txt' && echo yes || echo no)"
+    rm -f "${CATS%.conf}.txt"
+done
+run_chk
+expect_rc "category list after the former file was removed: exit 0 (F4)" 0
 cp "$TMP/cats.orig" "$CATS"
 
 # D9: refused lists. d9_list <file> <case> writes the list file for
@@ -454,7 +473,7 @@ d9_list() {
 # one refused run, none when the output is empty.
 d9_problems() {
     [[ "$2" != 0 ]] || echo "exit 0"
-    grep -qF 'hdl_categories.txt' "$1" || echo "list file not named"
+    grep -qF 'hdl_categories.conf' "$1" || echo "list file not named"
     if grep -qi 'qzxv' "$1"; then echo "content of the list printed"; fi
     if grep -qF "'$3'" "$1"; then echo "reserved name '$3' printed"; fi
 }

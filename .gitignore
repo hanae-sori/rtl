@@ -155,14 +155,14 @@
 /ip_projects/rtl_common/
 
 # Upload Lists: the lines between the marker lines track again,
-# for each IP of the import list common/scripts/upload_imports.txt,
+# for each IP of the import list common/scripts/upload_imports.conf,
 # its src/hdl/import/{v_src,vhd_src}/<category>/<ip_name>/,
 # ip_projects/import/<category>/<ip_name>/ and
 # src/fw/import/<category>/<ip_name>/, and for each IP of the
-# release list common/scripts/upload_releases.txt, its release
+# release list common/scripts/upload_releases.conf, its release
 # directories ip/hanaesori/<ver>/<ip_name>_v<major>_<minor>/; and
 # they ignore, for each system project of the local list
-# common/scripts/local_projects.txt, its projects/<name> and
+# common/scripts/local_projects.conf, its projects/<name> and
 # src/app/<name> as a whole (no later line opens a path below
 # them). The block is generated: make git-upload-list rewrites it
 # from the lists, and make git-commit refuses a block that differs
