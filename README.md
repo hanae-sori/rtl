@@ -258,8 +258,9 @@ make test-private-root   # private_root.sh regression test
   code is NOT IMPLEMENTED: check by hand what you put into
   a release that is listed, and never list an IP whose
   release holds plain sources.
-  `make git-commit` is the second barrier (see Git Workflow,
-  Rules enforced).
+  The commit checks (`make git-commit` and the pre-commit
+  hook) are the second barrier (see Git Workflow, Rules
+  enforced).
 - Private code in a linked worktree: `src/hdl/private/` is
   not in the repository, so it exists in one working tree
   only, the main checkout (the main working tree of the
@@ -387,10 +388,12 @@ make test-private-root   # private_root.sh regression test
   to or removes from the root `.gitignore` outside the
   generated block, and the lines that diff shows at a new
   place there (moved; without their position, and of two
-  swapped neighbours only one). Removing a name does not
-  untrack files that are already tracked; untrack them (for
-  a release, its release directories instead) and commit
-  with `make git-commit`:
+  swapped neighbours only one). The pre-commit hook prints
+  the same notice, on stderr, for a direct `git commit`
+  (`make git-commit` prints it once). Removing a name does
+  not untrack files that are already tracked; untrack them
+  (for a release, its release directories instead) and
+  commit with `make git-commit`:
 
   ```bash
   git rm -r --cached --ignore-unmatch -- \
@@ -449,17 +452,46 @@ make test-private-root   # private_root.sh regression test
     every `src/hdl` rule in the root
     `.gitignore`, add no `!` lines to other `.gitignore`
     files, and put no `.gitignore` below a `src/hdl`.
-  - `git add -f` overrides the `.gitignore` files.
-    `make git-commit` still refuses the paths of its rules
-    1 to 10 and the files that must not be tracked; other
-    ignored files (build and simulation outputs, the lint
-    summaries of IP projects) are committed when
-    force-added.
-  - A direct `git commit` (also from an IDE) skips
-    `make git-commit`, and nothing checks the commits at push
-    time (NOT IMPLEMENTED): commit with `make git-commit`
-    only. Only the `.gitignore` then keeps hand-written code,
-    unlisted imported IPs, and unlisted releases out.
+  - `git add -f` overrides the `.gitignore` files. The
+    commit checks still refuse the paths of rules 1 to 10
+    and the files that must not be tracked; other ignored
+    files (build and simulation outputs, the lint summaries
+    of IP projects) are committed when force-added.
+  - A direct `git commit` (also from an IDE that runs the git
+    command line: NOT TESTED) is checked only while the hooks
+    are active (`make git-hooks-install`, once per clone; see
+    Git Workflow). git skips a hook file that is missing or
+    not executable (for example one checked out without the
+    executable bit) and shows at most a hint; the other hook
+    then refuses the commit, but when neither runs nothing is
+    checked. No hook runs for `git commit --no-verify`. The
+    hooks of this working tree do not run (git runs those of
+    the other directory, if any) for
+    `git -c core.hooksPath=<dir> commit`, for the same setting
+    given through the environment (`GIT_CONFIG_PARAMETERS`,
+    `GIT_CONFIG_COUNT` with `GIT_CONFIG_KEY_<n>` and
+    `GIT_CONFIG_VALUE_<n>`, `--config-env`), and, as
+    `core.hooksPath` is relative to the working tree of the
+    command, for `--work-tree`, `GIT_WORK_TREE`, or
+    `core.worktree` in the repository configuration naming
+    another directory and for `--git-dir` or `GIT_DIR` naming
+    this repository from another directory. Measured:
+    `--no-verify`, `-c core.hooksPath`, `--work-tree`, and
+    `GIT_DIR`; the other forms are NOT TESTED. Measured with
+    git 2.34.1: `git commit` runs both hooks; the commits made by
+    `git merge` are checked for the message only (a
+    pre-merge-commit hook is NOT IMPLEMENTED); the commits
+    made by `git cherry-pick`, `git revert`, `git am`, and
+    `git rebase` run neither pre-commit nor commit-msg, so
+    they are not checked (measured forms:
+    `git revert --no-edit`, `git cherry-pick` and
+    `git rebase` without an editor). Any command other than
+    `git commit` and `git merge` that creates commits
+    (plumbing such as `git commit-tree`, `git stash`, the
+    sequencer) is not checked. Nothing checks the commits at
+    push time (NOT IMPLEMENTED). For such a commit only the
+    `.gitignore` keeps hand-written code, unlisted imported
+    IPs, and unlisted releases out.
   - A file put into a tracked place by mistake (a readable
     language directory, a testbench, a document, an uploaded
     IP project or driver directory) is tracked: no check
@@ -470,11 +502,38 @@ make test-private-root   # private_root.sh regression test
     `KIND=ai` also its HDL.
   - Removing a name from a list does not untrack the files
     that are already tracked (see Upload lists).
-  - `make git-commit` checks the root `.gitignore` in the
-    working tree; that the staged one holds the same bytes is
-    not checked (NOT IMPLEMENTED): index flags such as
-    assume-unchanged or skip-worktree, or a change during the
-    commit, can make them differ.
+  - The checks read the root `.gitignore`, the upload lists,
+    and the category list in the working tree, through their
+    readers. The pre-commit hook refuses a commit whose index
+    does not hold the same bytes for each of these files,
+    also where index flags such as assume-unchanged or
+    skip-worktree hide the difference (stage it or restore
+    it). Without the hooks, `make git-commit` stages them with
+    `git add -A` and compares nothing (index flags can make
+    them differ); a change of these files while the checks
+    run is not detected.
+  - The hooks and the checks they run
+    (`common/scripts/git_workflow.sh`, `upload_list.sh`,
+    `hdl_categories.sh`) are files of the working tree, and
+    the programs they run (`bash`, `git`, `grep`, `sed`, `awk`,
+    `sort`, `diff`, `tr`, and others) are those found on the
+    `PATH` of the caller: a local edit of the files, or another
+    program of such a name on that `PATH`, is equal to
+    `--no-verify`, and a change of the files that is committed
+    consistently (the same bytes in the index and the working
+    tree) is accepted and reaches every later checkout. Review
+    every change below `common/hooks/` and of these three
+    scripts. `make git-hooks-status` does not detect such an
+    edit: ACTIVE means only that the three hook files are
+    executable regular files and that `core.hooksPath` is
+    `common/hooks`.
+  - The letter-case rule (Rules enforced) compares ASCII
+    letters only and is NOT TESTED on a file system that
+    ignores letter case.
+  - The pre-commit hook checks an intent-to-add entry
+    (`git add -N`) like a staged path, although git does not
+    put it into the commit: one at a path that must not be
+    tracked refuses the commit until it is unstaged.
 - Board directories (`boards/`) are not a place for HDL:
   `make git-commit` refuses HDL files there.
 - `make check-hdl-tree` scans the workspace `src/hdl`,
@@ -1202,8 +1261,9 @@ make test-rtl-header   # Header tool regression test
   trailing `*/`, and so is a code line such as a case item
   `ENGINEER: ...`. Other forms (`Engineer - name`, a comment
   after code, non-ASCII separators) are not detected. It is
-  not a general personal-data scan, and a direct
-  `git commit` does not run it.
+  not a general personal-data scan. The pre-commit hook runs
+  the same check on the staged content of a direct
+  `git commit` (see Git Workflow, Rules enforced).
 - Run it from the workspace root. A relative `FILE` is
   relative to the current directory (the workspace root when
   you run make from it). `make -C <dir>` prints
@@ -1241,9 +1301,16 @@ list (see Source Tree, Upload by kind).
 git clone git@github.com:hanae-sori/rtl.git
 cd rtl
 
-make git-hooks-install   # Activate main protection hooks
+make git-hooks-install   # Activate the hooks (main protection, commit checks)
 make git-hooks-status    # Expect "Hook Status: ACTIVE"
 ```
+
+The hooks (`common/hooks/`: `pre-commit`, `commit-msg`,
+`pre-push`) are activated through `core.hooksPath` in the
+repository configuration: once per clone. Linked worktrees
+share that setting, and each working tree runs the hooks of
+its own checkout (a working tree on an older commit runs the
+older hooks).
 
 Clone the repository anew: never move a checkout of an
 earlier repository of this workspace onto this history in
@@ -1288,9 +1355,76 @@ make git-sync   # Fast-forward local main to origin/main
   also one named after an IP project.
 - Commit messages must start with `feat`, `fix`,
   `refactor`, `test`, `docs`, `build`, `chore`, or `perf`
-  followed by `: `.
+  followed by `: `. The commit-msg hook checks the subject of
+  every commit that runs it (`git commit`, `git merge`; see
+  the limits under Source Tree), merge messages included: the
+  first line of the message that is not blank must follow
+  the convention (blank: space, tab, and CR only, bytewise in
+  any locale). Comment lines count as text: a message
+  whose first line that is not blank is a comment line is
+  refused, also where the editor would have removed it, and
+  with `core.commentChar` set to a letter a subject that git
+  removes as a comment line passes the hook (limit).
+- The commit checks below are one implementation
+  (`common/scripts/git_workflow.sh`), run twice: by
+  `make git-commit` on the working tree before it stages all
+  changes (`git add -A`), and by the pre-commit hook on what
+  the commit will hold: the paths that differ between HEAD
+  and the index that git gives the hook (also for
+  `git commit -a` and `git commit <path>`), with their staged
+  content, never the working-tree file. A refusal prints the
+  same message in both. The hook also refuses a commit when
+  the index does not hold the root `.gitignore`, an upload
+  list, the category list, the checks themselves
+  (`common/scripts/git_workflow.sh`, `upload_list.sh`,
+  `hdl_categories.sh`), or a hook file with the same bytes as
+  the working tree (the checks and the hook files as regular
+  files in both: a symbolic link is refused, also one in
+  both; `make git-commit` refuses such a link of the working
+  tree before it stages anything), so that the commit
+  carries what the checks read and the checks that ran
+  (the cost: a direct
+  commit is refused while one of these files has changes
+  that are not staged), when an attribute in the index gives
+  the root `.gitignore` a `filter` or a
+  `working-tree-encoding`, and
+  when the checks cannot run (the script is missing or not
+  executable, a staged path or file cannot be read). A commit
+  with nothing staged against HEAD (`--allow-empty`, a
+  message-only amend) has nothing to check. The rule that a
+  commit is made on `develop/develop_YYYYMMDD` stays in
+  `make git-commit`; the hook refuses `main` only, in any
+  letter case: a branch named `Main` or `MAIN` is refused
+  also where it is another branch (on a file system that
+  ignores letter case it is the ref of `main`; NOT TESTED on
+  macOS).
 - `git-commit` refuses files that must not be tracked,
-  such as `local/`, license, key, and log files.
+  such as `local/`, license, key, and log files, also when
+  the commit deletes one: a tracked file of this kind cannot
+  be untracked by a checked commit, with `make git-commit`
+  or with the hook (limit, as before).
+- `git-commit` refuses a commit that deletes a hook file
+  (`common/hooks/pre-commit`, `commit-msg`, `pre-push`) or
+  changes one into anything other than an executable regular
+  file: git skips a hook that is not executable, and the
+  commit would carry that mode to every later checkout.
+  `make git-commit` and each hook that runs also refuse a
+  commit while one of these files in the working tree is
+  missing, not a regular file, or not executable (restore
+  the file or run `make git-hooks-install`, which only sets
+  the executable bit and refuses a hook file that is missing
+  or not a regular file). `make git-hooks-status` shows a
+  hook file that is missing, not a regular file (a symbolic
+  link included; for these two it says to restore the file),
+  or not executable, by the same test.
+- `git-commit` refuses a path that the commit adds or changes
+  and that differs only in ASCII letter case from the root
+  `.gitignore`, an upload list, the category list, one of the
+  three scripts, or a hook file (for example
+  `common/scripts/GIT_WORKFLOW.sh` or
+  `common/hooks/Pre-commit`): a file system that ignores
+  letter case takes it for that file. Deleting such a path is
+  allowed.
 - `git-commit` refuses paths outside the allowed places
   among the paths that the commit adds or changes, also when
   they were added with `git add -f`, and commits nothing
@@ -1301,7 +1435,9 @@ make git-sync   # Fast-forward local main to origin/main
   at any depth and in any letter case; `ip/hanaesori/` is
   exempt); (2) a
   `.gitignore` below a `src/hdl/`, and any `.gitignore`
-  other than the root one that holds a `!` line; (3) a file
+  other than the root one that holds a `!` line (one that is
+  not a regular file, a symbolic link for example, counts as
+  one); (3) a file
   with an HDL extension outside those places,
   `src/tb/common/`, a project's `src/tb/` (an IP project's at
   `ip_projects/<kind>/<category>/<ip_name>/src/tb/`), and
@@ -1348,11 +1484,20 @@ make git-sync   # Fast-forward local main to origin/main
   and when it changes the root `.gitignore` outside the
   generated block, the lines added and removed there and the
   lines that moved (see Upload lists; a notice, not a
-  refusal).
+  refusal). Both print this notice: `make git-commit` before
+  it commits, and the pre-commit hook, on stderr, for a
+  direct `git commit` (not again for the commit of
+  `make git-commit`, which passes the digest of its staged
+  paths to its hook in `RTL_GIT_NOTICES_SHOWN`: an internal
+  variable, not an interface; another value prints the
+  notice, and no value skips a check).
 - `git-commit` refuses HDL files with an `Engineer` line
   that is not `<engineer>`
   (detected forms and limits: see RTL File Headers).
-- Do not bypass the hooks with `--no-verify`.
+- Do not bypass the hooks with `--no-verify` or the other
+  forms that run the hooks of another directory or none (they
+  skip the commit checks of the hooks; the list: Source
+  Tree, limits).
 
 ### Regression test
 

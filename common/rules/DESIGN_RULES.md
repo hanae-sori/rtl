@@ -199,7 +199,20 @@ Upload lists below).
   `ip/hanaesori/`), the paths of the upload rules below, and
   files with an HDL extension below
   `ip/hanaesori/` that hold no `protect begin_protected`
-  line; a direct `git commit` skips these checks. That last
+  line; the pre-commit hook runs the same checks on what a
+  direct `git commit` will hold, while the hooks are active
+  (`make git-hooks-install`; `--no-verify` skips them, and
+  for `git -c core.hooksPath=<dir>` (also that setting given
+  through the environment), `--work-tree` or
+  `GIT_WORK_TREE` naming another directory, and `--git-dir`
+  or `GIT_DIR` naming the repository from another directory
+  the hooks of this working tree do not run (git runs those
+  of the other directory, if any); the
+  commits of `git merge` are checked for the message only,
+  and those of `git cherry-pick`, `git revert`, `git am`,
+  and `git rebase` run neither pre-commit nor commit-msg, so
+  they are not checked; see `README.md`, Source Tree).
+  The protected-block
   check is weak: plain code beside a protected block and
   files of other types are not detected, and it refuses a
   plain wrapper (`<top>_wrapper.v`) in a released IP.
@@ -551,7 +564,9 @@ field: the module, its ports, and `docs/` describe it.
   an ASCII colon does not hold exactly `<engineer>`. Other
   forms (such as `Engineer - name`, a comment after code, or
   a non-ASCII colon) are not detected, other text is not
-  checked, and a direct `git commit` skips the check. Ask the
+  checked, and a direct `git commit` is checked only by the
+  pre-commit hook (hooks active; not for `--no-verify` and
+  the other forms named under Source Tree). Ask the
   user when `RTL_ENGINEER` is not set. Never write a personal
   name into workspace documents.
 - `Create Date`: YYYY-MM-DD, the date the file was first

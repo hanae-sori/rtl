@@ -553,11 +553,14 @@ chk_restore
 
 # Tracked files with a real name, committed without make
 # git-commit (e.g. from before the check existed).
+# Fixture commits that model a state committed without the checks
+# (before a check existed, or directly) skip the hooks on purpose
+# (--no-verify); only in this test repository, never in a real one.
 for f in legacy_a legacy_b legacy_c; do
     hdl "$CHK/$f.sv" "// Engineer     : $REAL_NAME"
 done
 w add "$CHK"
-w commit -qm "chore: legacy headers"
+w commit --no-verify -qm "chore: legacy headers"
 CHK_BASE="$(w rev-parse HEAD)"
 
 echo "// change" >>"$WORK/$CHK/legacy_a.sv"
@@ -1026,7 +1029,7 @@ trk_restore
 # may be moved to the new layout.
 mk_src "$H/import/t_old/v_src/o.v" "$PH0"
 w add -f -- "$H/import/t_old/v_src/o.v"
-w commit -qm "chore: earlier layout file from before the change"
+w commit --no-verify -qm "chore: earlier layout file from before the change"
 MIG_B="$(w rev-parse HEAD)"
 echo "// change" >>"$WORK/$H/import/t_old/v_src/o.v"
 expect_fail "git-commit refuses a change of a tracked earlier-layout file (rule 1, A5)" \
@@ -1524,7 +1527,7 @@ prot_restore
 # src/hdl/private/.gitkeep (committed here without git-commit).
 mk_keep $H/private/.gitkeep
 w add -f -- $H/private/.gitkeep
-w commit -qm "chore: earlier skeleton with src/hdl/private/.gitkeep"
+w commit --no-verify -qm "chore: earlier skeleton with src/hdl/private/.gitkeep"
 MIG_BASE="$(w rev-parse HEAD)"
 mk_src docs/mig.md "mig"
 expect_ok "git-commit accepts a commit that leaves the tracked src/hdl/private/.gitkeep unchanged (R2)" \
@@ -1755,7 +1758,8 @@ AS_ONE="$(printf '%s\n' "$AS_FILES" | sed -n 1p)"
 if [[ -n "$AS_ONE" ]]; then
     mk_src "docs/$AS_ONE" "x"
     w add -f -- "docs/$AS_ONE"
-    w commit -qm "chore: local assistant file from before the check"
+    # Committed without the checks (--no-verify: see the legacy headers).
+    w commit --no-verify -qm "chore: local assistant file from before the check"
     AS_BASE="$(w rev-parse HEAD)"
     echo "change" >>"$WORK/docs/$AS_ONE"
     PROT_RULE=4
@@ -1946,7 +1950,7 @@ for p in $H/private/t/v_src/tr1.sv $H/private/t/.gitignore src/rtl/tr3.v \
     mk_src "$p" "$PH"
     w add -f -- "$p"
 done
-w commit -qm "chore: protected files from before the check"
+w commit --no-verify -qm "chore: protected files from before the check"
 PROT_BASE="$(w rev-parse HEAD)"
 for p in $H/private/t/v_src/tr1.sv $H/private/t/.gitignore src/rtl/tr3.v \
     ip_projects/rtl_common/hdl/tr5.svh; do
@@ -1977,7 +1981,8 @@ prot_restore
 # its removal and is accepted.
 hdl $H/private/t/v_src/rn.sv "// Engineer     : $REAL_NAME"
 w add -f -- $H/private/t/v_src/rn.sv
-w commit -qm "chore: protected file with a real name from before the check"
+# Committed without the checks (--no-verify: see the legacy headers).
+w commit --no-verify -qm "chore: protected file with a real name from before the check"
 w rm -q --cached -- $H/private/t/v_src/rn.sv
 expect_ok "git-commit accepts untracking a protected file with a real name (CR2-003)" \
     commit_accepted "chore: untrack protected file"
@@ -2284,7 +2289,7 @@ upl_restore
 cp "$WORK/$UPL_IMP" "$TMP/upl_imp_ok"
 printf '%s\n' BAD_NAME >>"$WORK/$UPL_IMP"
 w add -- "$UPL_IMP"
-w commit -qm "chore: refused import list from before the check"
+w commit --no-verify -qm "chore: refused import list from before the check"
 cp "$TMP/upl_imp_ok" "$WORK/$UPL_IMP"
 printf '%s\n' zz >>"$WORK/$UPL_IMP"
 mk git-upload-list >"$OUT" 2>&1
@@ -2301,7 +2306,7 @@ upl_restore
 # (3) HEAD has no release list (removed without git-commit): the
 # commit that adds it counts every name as added, without a WARNING.
 w rm -q --cached -- "$UPL_REL"
-w commit -qm "chore: release list untracked before the check"
+w commit --no-verify -qm "chore: release list untracked before the check"
 expect_ok "git-commit accepts adding a list file that HEAD does not have (I4)" \
     commit_accepted "chore: release list added"
 cp "$OUT" "$TMP/upl_headnone.txt"
@@ -2901,7 +2906,7 @@ ip/hanaesori/2023_1/bar_v1_0/component.xml"
 while IFS= read -r p; do upl_mk "$p"; w add -f -- "$p"; done <<EOF
 $UPL_OLD
 EOF
-w commit -qm "chore: paths from before the upload rules"
+w commit --no-verify -qm "chore: paths from before the upload rules"
 UPL_OLD_BASE="$(w rev-parse HEAD)"
 while IFS= read -r p; do
     case "$p" in
@@ -3124,7 +3129,7 @@ done
 # the root .gitignore, not "Nothing to commit".
 upl_gi_nul 1 1
 w add -- .gitignore
-w commit -qm "chore: ignore file with a NUL byte committed directly"
+w commit --no-verify -qm "chore: ignore file with a NUL byte committed directly"
 expect_eq "fixture: nothing to commit, the root .gitignore at HEAD holds a NUL byte" ":1" \
     "$(w status --porcelain):$(upl_nul_count "$WORK/.gitignore")"
 expect_fail "git-commit with nothing to commit refuses a root .gitignore with a NUL byte (R4, review SR-010, CR-013)" \
@@ -3237,7 +3242,8 @@ for c in enc filter enc_head info; do
         "$(w check-attr "${a%%:*}" -- .gitignore)"
     if [[ "$c" == enc_head ]]; then
         w add -- .gitattributes
-        w commit -qm "chore: attribute committed directly"
+        # Committed without the checks (--no-verify: see the legacy headers).
+        w commit --no-verify -qm "chore: attribute committed directly"
         d="$d already at HEAD"
     fi
     mk_src docs/x.md "x"
@@ -3438,7 +3444,7 @@ upl_restore
 # HEAD without a root .gitignore (untracked directly): every
 # non-blank line outside the block counts as added.
 w rm -q --cached -- .gitignore
-w commit -qm "chore: ignore file untracked before the check"
+w commit --no-verify -qm "chore: ignore file untracked before the check"
 expect_ok "git-commit accepts adding the root .gitignore that HEAD does not have (review SR-008)" \
     commit_accepted "chore: ignore file added"
 cp "$OUT" "$TMP/upl_gi_out5.txt"
@@ -4296,6 +4302,1756 @@ cp "$OUT" "$SP_LOG"
 expect_ok "  NAME with C2 9B: no C2 9B printed" listing_c1_ok "$SP_LOG"
 expect_eq "on today's branch after the C2 9B NAME" "$TODAY_BRANCH" "$(w symbolic-ref --short HEAD)"
 expect_eq "workspace tree clean after the round-3 checks" "" "$(w status --porcelain)"
+
+# ============================================================
+# Commit Hooks: a Plain git commit Is Checked
+# ============================================================
+# Requirements H1-H7, decisions D1-D8. With
+# core.hooksPath = common/hooks, pre-commit refuses a commit on main
+# and runs the checks of make git-commit (one implementation,
+# git_workflow.sh) on what the commit will hold: the paths that differ
+# between HEAD and the index that git gives the hook (the temporary
+# index of git commit -a, git commit <path> and --include included).
+# Content checks read the staged content; a path that the commit
+# deletes is not refused for its place. D1: the root .gitignore, the
+# three upload lists, the category list, git_workflow.sh, its two list
+# readers and the hook files are in the index with the bytes of the
+# working tree (SR-6003). commit-msg refuses a subject outside the
+# commit convention (D4: no exceptions; the first line with a
+# character other than white space, comment lines included). A hook
+# file of the working tree that is missing or not executable makes the
+# other hook refuse (H7). git revert, cherry-pick, am and rebase run
+# neither hook (documented limit). The rows commit with git commit,
+# files staged by name; fixtures that stand for a commit made without
+# the checks use --no-verify. TMPDIR is still the sandbox of the
+# temporary-file rows.
+
+# Interface (git_workflow.sh and the hooks): messages.
+HK_M_MAIN='Direct commits on main are not allowed'
+HK_M_D1='stage it or restore it'
+HK_M_MSG='must start with'
+HK_M_FAIL='Refusing to commit: cannot find an executable common/scripts/git_workflow\.sh in this working tree'
+HK_M_FAIL_RUN='Refusing to commit: common/scripts/git_workflow\.sh of this working tree could not run or did not finish \(exit status [0-9]+\)'
+# H5: a staged object that cannot be read (%s the path, printf
+# format); the staged paths cannot be listed; a reader that cannot run.
+HK_M_READ='Refusing to commit: cannot read the staged file: %s'
+HK_M_LIST='Refusing to commit: cannot list the staged paths\.'
+HK_M_RDR_LIST='Refusing to commit: an upload list is refused'
+HK_M_RDR_CAT='Refusing to commit: the category list is refused'
+# hk_d1 <file>: the D1 line for <file> (ERE, dots escaped).
+hk_d1() {
+    printf 'Refusing to commit: %s differs between the index and the working tree; stage it or restore it\\.' \
+        "${1//./\\.}"
+}
+# hk_notreg <file>: a checker script or hook file that is not a regular
+# file in the index or the working tree (SR-6102; ERE, dots escaped).
+hk_notreg() {
+    printf 'Refusing to commit: %s is not a regular file in the index or in the working tree; restore the file\\.' \
+        "${1//./\\.}"
+}
+# The marker of make git-commit (the digest of its staged listing): a
+# value that is not that digest (CR-6102).
+HK_M_WRONG_MARK=0000000000000000000000000000000000000000
+# make git-hooks-install and git-hooks-status for a hook file that is
+# not a regular file or missing (CR-6103).
+HK_M_INST_LINK='Hook file common/hooks/pre-push is not a regular file; restore it\.'
+HK_M_INST_MISS='Hook not found: common/hooks/pre-push'
+# A path that equals a control file, a checker script or a hook file
+# except for ASCII letter case (SR-6201).
+HK_M_CASE='Refusing to commit paths that differ from a control file, a checker script, or a hook file only in letter case'
+HK_M_STATUS_LINK_ADV='^pre-push +: NOT a regular file \(restore the file\)$'
+HK_M_STATUS_MISS_ADV='^pre-push +: MISSING \(restore the file\)$'
+# A hook file of the working tree missing or not executable (printf
+# format, %s the hook name); a commit with a hook file deleted or
+# without the executable bit.
+HK_M_HOOKFILE='Refusing to commit: the hook file common/hooks/%s is missing, not a regular file, or not executable; restore the file or run make git-hooks-install\\.'
+HK_M_HOOKCOMMIT='Refusing to commit hook files that are deleted or not executable regular files'
+HK_M_MSGFILE='Refusing to commit: cannot read the commit message file.'
+# git-hooks-status for a hook file that is a symbolic link (CR-6005).
+HK_M_STATUS_LINK='^pre-push +: NOT a regular file'
+HK_M_ENG='rtl-header|DESIGN_RULES'
+HK_M_FORB='must not be tracked'
+# D2 in the index: the attribute message of git-commit with the
+# command for the index.
+HK_M_ATTR_IDX='an attribute gives the root \.gitignore a filter or a working-tree-encoding \(git check-attr --cached filter working-tree-encoding -- \.gitignore\)\.'
+# The commit convention (MSG_PATTERN of git_workflow.sh).
+HK_MSG_RE='^(feat|fix|refactor|test|docs|build|chore|perf)(\([^)]+\))?: .+'
+HK_LOC=common/scripts/local_projects.txt
+HK_CAT=common/scripts/hdl_categories.txt
+HK_LOG="$TMP/hk_log.txt"
+HK_PLAIN="$TMP/hk_plain.txt"
+HK_MK_LOG="$TMP/hk_mk_log.txt"
+HK_TB=src/tb/common/hk
+HK_REL=ip/hanaesori/2023_1/foo_v1_0
+# The first local assistant file name of the workspace .gitignore.
+HK_AS="$(printf '%s\n' "$AS_FILES" | sed -n 1p)"
+HK_N=0
+# The git command of the row: the test repository unless a row sets
+# another working tree, directory, or environment.
+HK_GIT=(git -C "$WORK")
+
+hg() { "${HK_GIT[@]}" "$@"; }
+# hk_idx: checksum of the index of the working tree of the row.
+hk_idx() { git -C "$(hg rev-parse --show-toplevel)" ls-files -s | cksum; }
+
+# hk_restore: drop the fixtures and return to HK_BASE on today's
+# branch of the test repository.
+hk_restore() {
+    HK_GIT=(git -C "$WORK")
+    w merge --abort >/dev/null 2>&1
+    w cherry-pick --abort >/dev/null 2>&1
+    w revert --abort >/dev/null 2>&1
+    w am --abort >/dev/null 2>&1
+    w rebase --abort >/dev/null 2>&1
+    rm -rf "$WORK/src" "$WORK/projects" "$WORK/ip_projects" "$WORK/ip" "$WORK/docs" "$WORK/rtl_common" \
+        "$WORK/.gitattributes" "$WORK/.git/info/attributes" "$WORK/local/hk_"*
+    w switch -q -f "$TODAY_BRANCH" >/dev/null 2>&1
+    w reset -q --hard "$HK_BASE"
+}
+
+# hk_stage: change docs/hk/msg.md and stage it (a commit that the
+# content checks accept).
+hk_stage() {
+    HK_N=$((HK_N+1))
+    mkdir -p "$WORK/docs/hk"
+    printf '%s\n' "change $HK_N" >>"$WORK/docs/hk/msg.md"
+    w add -- docs/hk/msg.md
+}
+
+# hk_refused_cmd <pattern> <git arguments...>: the git command fails
+# with output matching <pattern> (ERE); HEAD is unchanged.
+hk_refused_cmd() {
+    local pattern="$1" head rc=0
+    shift
+    head="$(hg rev-parse -q --verify HEAD)"
+    if hg "$@" >"$HK_LOG" 2>&1; then echo "unexpected success"; rc=1; fi
+    cat "$HK_LOG"
+    grep -qE -- "$pattern" "$HK_LOG" || { echo "message '$pattern' not found"; rc=1; }
+    [[ "$(hg rev-parse -q --verify HEAD)" == "$head" ]] || { echo "HEAD changed"; rc=1; }
+    return $rc
+}
+
+# hk_refused <pattern> <git commit arguments...>: git commit fails with
+# output matching <pattern> (ERE); HEAD and the index are unchanged.
+hk_refused() {
+    local pattern="$1" idx rc=0
+    shift
+    idx="$(hk_idx)"
+    hk_refused_cmd "$pattern" commit "$@" || rc=1
+    [[ "$(hk_idx)" == "$idx" ]] || { echo "index changed"; rc=1; }
+    return $rc
+}
+
+# hk_safe_listed <log> <line start>: a line of <log> starts with
+# <line start>; no raw ESC, CR or C2 9B in <log>.
+hk_safe_listed() {
+    grep -qF -- "$2" "$1" || { echo "no line starts with [$2]"; return 1; }
+    listing_c1_ok "$1"
+}
+
+# hk_ok_as <subject> <git commit arguments...>: git commit makes one
+# commit on HEAD whose subject is <subject>.
+hk_ok_as() { local s="$1"; shift; hk_ok_cmd "$s" commit "$@"; }
+
+# hk_ok_cmd <subject> <git arguments...>: the git command succeeds and
+# makes exactly one new commit on HEAD with <subject>.
+hk_ok_cmd() {
+    local subject="$1" head
+    shift
+    head="$(hg rev-parse -q --verify HEAD)"
+    hg "$@" >"$HK_LOG" 2>&1 || { cat "$HK_LOG"; echo "command failed"; return 1; }
+    cat "$HK_LOG"
+    [[ "$(hg rev-parse -q --verify HEAD^)" == "$head" ]] || { echo "not one new commit on HEAD"; return 1; }
+    [[ "$(hg log -1 --format=%s)" == "$subject" ]] || { echo "subject: $(hg log -1 --format=%s)"; return 1; }
+}
+
+# hk_accepted <subject> <git commit arguments...>: hk_ok_as with
+# -m <subject>.
+hk_accepted() { local s="$1"; shift; hk_ok_as "$s" -m "$s" "$@"; }
+
+# hk_files: paths of the last commit, raw, sorted.
+hk_files() {
+    hg diff-tree -r -z --root --no-commit-id --name-only --no-renames HEAD | tr '\0' '\n' | LC_ALL=C sort
+}
+
+# hk_rule_listed <log> <rule> <path...>: each path listed with <rule>.
+hk_rule_listed() {
+    local log="$1" rule="$2" p rc=0
+    shift 2
+    for p in "$@"; do
+        grep -qF -- "  $p: rule $rule, " "$log" || { echo "not listed with rule $rule: $p"; rc=1; }
+    done
+    return $rc
+}
+
+# hk_no_name <log> <path>: <path> named, the engineer name not printed.
+hk_no_name() {
+    grep -qF -- "$2" "$1" || { echo "path not named: $2"; return 1; }
+    not_in_log "$1" "$REAL_NAME"
+}
+
+# hk_make_refused <pattern>: make git-commit fails with output matching
+# <pattern> (HK_MK_LOG); HEAD and the index are unchanged.
+hk_make_refused() {
+    local head idx rc=0
+    head="$(w rev-parse HEAD)"
+    idx="$(w ls-files -s | cksum)"
+    if mk git-commit MSG="feat: hook parity" >"$HK_MK_LOG" 2>&1; then echo "unexpected success"; rc=1; fi
+    cat "$HK_MK_LOG"
+    grep -qE -- "$1" "$HK_MK_LOG" || { echo "message '$1' not found"; rc=1; }
+    [[ "$(w rev-parse HEAD)" == "$head" ]] || { echo "HEAD changed"; rc=1; }
+    [[ "$(w ls-files -s | cksum)" == "$idx" ]] || { echo "index changed"; rc=1; }
+    return $rc
+}
+
+# hk_same_lines <make log> <hook log>: every [ERROR] line and every
+# listing line ('  ...') of make git-commit is a line of the hook's
+# output (at least one [ERROR] line).
+hk_same_lines() {
+    local line rc=0 n=0
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        [[ "$line" == "[ERROR]"* ]] && n=$((n+1))
+        grep -qxF -- "$line" "$2" || { echo "not printed by the hook: [$line]"; rc=1; }
+    done <<EOF
+$(grep -E '^\[ERROR\]|^  ' "$1")
+EOF
+    (( n > 0 )) || { echo "no [ERROR] line from make git-commit"; rc=1; }
+    return $rc
+}
+
+# hk_par_make <pattern>: make git-commit refuses with <pattern>, and
+# the hook printed its [ERROR] and listing lines (HK_PLAIN).
+hk_par_make() { hk_make_refused "$1" && hk_same_lines "$HK_MK_LOG" "$HK_PLAIN"; }
+
+# hk_parity <name> <pattern> <path...>: with the paths staged by name
+# (git add -f) and nothing else changed, git commit is refused with
+# <pattern>; make git-commit refuses the same state with lines that the
+# hook printed as well (H1, H2, H4). Then hk_restore.
+hk_parity() {
+    local name="$1" pattern="$2" p
+    shift 2
+    for p in "$@"; do w add -f -- "$p"; done
+    expect_ok "$name" hk_refused "$pattern" -m "feat: hook parity"
+    cp "$HK_LOG" "$HK_PLAIN"
+    expect_ok "  make git-commit refuses the same state; its [ERROR] and listing lines printed by the hook (H1, H4)" \
+        hk_par_make "$pattern"
+    hk_restore
+}
+
+# hk_place <rule> <path...>: each path (created unless it exists: the
+# placeholder line for HDL, else one line) staged by name is refused
+# by git commit with the place message, as by make git-commit, and
+# listed with <rule>.
+hk_place() {
+    local rule="$1" p
+    shift
+    for p in "$@"; do
+        [[ -e "$WORK/$p" ]] && continue
+        case "$p" in
+            *.v|*.sv|*.vh|*.svh) mk_src "$p" "$PH" ;;
+            *) mk_src "$p" "dummy fixture text" ;;
+        esac
+    done
+    hk_parity "git commit refuses $* staged by name (rule $rule, H1, H2)" "$PROT_MSG" "$@"
+    expect_ok "  listed with rule $rule" hk_rule_listed "$HK_PLAIN" "$rule" "$@"
+}
+
+# hk_msg_inv <git commit arguments...>: commit-msg refuses the message,
+# or git records a subject of the convention; never a recorded subject
+# outside it (H3).
+hk_msg_inv() {
+    local head s
+    head="$(hg rev-parse HEAD)"
+    if hg commit "$@" >"$HK_LOG" 2>&1; then
+        cat "$HK_LOG"
+        s="$(hg log -1 --format=%s)"
+        [[ "$s" =~ $HK_MSG_RE ]] || { echo "recorded subject outside the convention: [$s]"; return 1; }
+    else
+        cat "$HK_LOG"
+        grep -qE -- "$HK_M_MSG" "$HK_LOG" || { echo "message '$HK_M_MSG' not found"; return 1; }
+        [[ "$(hg rev-parse HEAD)" == "$head" ]] || { echo "HEAD changed"; return 1; }
+    fi
+}
+
+expect_eq "hooks: fixture: today's branch, clean tree, core.hooksPath common/hooks" \
+    "$TODAY_BRANCH::common/hooks" \
+    "$(w symbolic-ref --short HEAD)::$(w status --porcelain)$(w config --get core.hooksPath)"
+expect_eq "hooks: common/hooks/commit-msg executable in the test repository (H3)" 100755 \
+    "$(w ls-files -s -- common/hooks/commit-msg | cut -d' ' -f1)"
+HK_BASE="$(w rev-parse HEAD)"
+
+# --- H1, H2: accepted counterparts (the base of the rows) ----------
+HK_OK="$HK_TB/t.sv
+docs/hk/notes.md
+docs/hk/.gitignore
+docs/hk/.env.example
+$HK_REL/hdl/hk_ok.v
+ip_projects/import/cpu/t/Makefile
+ip_projects/private/cpu/hk_ip/Makefile
+src/fw/private/cpu/hk_ip/common/hk_ip_regs.h
+$H/ai/v_src/cpu/hk_ai/a.sv
+$H/import/v_src/cpu/t/hk.v
+projects/hk_sys/Makefile"
+while IFS= read -r p; do
+    case "$p" in
+        *.v|*.sv) mk_src "$p" "$PH" ;;
+        */.gitignore) mk_src "$p" "x" ;;
+        *) mk_src "$p" "dummy fixture text" ;;
+    esac
+done <<EOF
+$HK_OK
+EOF
+printf '%s\n' '`pragma protect begin_protected' '`pragma protect end_protected' >>"$WORK/$HK_REL/hdl/hk_ok.v"
+HK_ADD_RC=0
+while IFS= read -r p; do w add -- "$p" || HK_ADD_RC=1; done <<EOF
+$HK_OK
+EOF
+expect_eq "fixture: files of the allowed places staged by name without -f (not ignored)" 0 "$HK_ADD_RC"
+expect_ok "git commit accepts files of the allowed places staged by name (H1, H2)" \
+    hk_accepted "feat: files of the allowed places"
+expect_eq "  committed exactly those files" "$(printf '%s\n' "$HK_OK" | LC_ALL=C sort)" "$(hk_files)"
+# Paths committed without the checks: a refused place (1), an HDL file
+# outside the HDL places (3), a real name.
+mk_src $H/hk/old.txt "old"
+mk_src docs/hk_old.v "$PH"
+hdl $HK_TB/legacy.sv "// Engineer     : $REAL_NAME"
+w add -f -- $H/hk/old.txt docs/hk_old.v $HK_TB/legacy.sv
+w commit -q --no-verify -m "chore: paths from before the hooks (fixture)"
+expect_eq "fixture: three paths committed without the checks" \
+    "$(printf '%s\n' docs/hk_old.v $H/hk/old.txt $HK_TB/legacy.sv | LC_ALL=C sort)" "$(hk_files)"
+# The local list gets hk_loc (rule 10); list and block staged together.
+printf '%s\n' hk_loc >>"$WORK/$HK_LOC"
+expect_ok "fixture: hk_loc added to the local list (make git-upload-list)" mk git-upload-list
+w add -- "$HK_LOC" .gitignore
+expect_ok "git commit accepts a local list change with its generated block, both staged (D1 equal)" \
+    hk_accepted "chore: hk_loc stays local"
+HK_BASE="$(w rev-parse HEAD)"
+expect_eq "fixture: ip_projects/.gitkeep tracked and empty" "ip_projects/.gitkeep:0" \
+    "$(w ls-files -- ip_projects/.gitkeep):$(wc -c <"$WORK/ip_projects/.gitkeep" | tr -d ' ')"
+
+# --- H1, H2: every refusal of make git-commit from git commit -------
+mk_src local/hk_env.sh "secret"
+hk_parity "git commit refuses a force-added local/ file (forbidden name, H1)" "$HK_M_FORB" local/hk_env.sh
+mk_src docs/hk.key "secret"
+hk_parity "git commit refuses a force-added .key file (forbidden name, H1)" "$HK_M_FORB" docs/hk.key
+hdl $HK_TB/real.sv "// Engineer     : $REAL_NAME"
+hk_parity "git commit refuses a real name in the Engineer line (H1)" "$HK_M_ENG" $HK_TB/real.sv
+expect_ok "  the path named, the name not printed (H1, no leak)" hk_no_name "$HK_PLAIN" $HK_TB/real.sv
+hk_place 1 $H/hk/notes.txt
+mk_src docs/hk2/.gitignore '!x'
+hk_place 2 docs/hk2/.gitignore
+hk_place 3 docs/hk_top.v
+if [[ -n "$HK_AS" ]]; then
+    hk_place 4 "docs/$HK_AS"
+else
+    echo "[NOT TESTED] hooks: rule 4: no local assistant file name in the workspace .gitignore."
+fi
+hk_place 5 rtl_common/hdl/hk.txt
+hk_place 6 $HK_REL/hdl/hk.v
+hk_place 7 ip_projects/import/cpu/hk_unl/Makefile
+hk_place 8 ip_projects/private/dsp/hk_ip/Makefile
+mk_src src/fw/.gitkeep "not empty"
+hk_place 8 src/fw/.gitkeep
+hk_place 9 ip/hanaesori/2023_1/bar_v1_0/component.xml
+hk_place 10 projects/hk_loc/Makefile src/app/hk_loc/main.c
+# Whole-commit refusals (the state of the control files is staged, so
+# D1 holds and only the check of make git-commit can refuse).
+upl_gi_nul 1 1
+hk_parity "git commit refuses a staged root .gitignore with a NUL byte (whole commit, H1)" \
+    "Refusing to commit: $UPL_M_NUL" .gitignore
+cp "$WORK/.gitignore" "$TMP/hk_gi_target"
+rm -f "$WORK/.gitignore"
+ln -s "$TMP/hk_gi_target" "$WORK/.gitignore"
+hk_parity "git commit refuses a staged root .gitignore that is a symbolic link (whole commit, H1)" \
+    "Refusing to commit: $UPL_M_GI" .gitignore
+printf '%s\n' '.gitignore filter=tidy' >"$WORK/.gitattributes"
+mk_src docs/hk/attr.md "attr"
+hk_parity "git commit refuses while .gitattributes of the working tree gives the root .gitignore a filter (whole commit, H1, D2)" \
+    "Refusing to commit: $UPL_M_ATTR" docs/hk/attr.md
+for f in "$UPL_IMP" "$UPL_REL" "$HK_LOC"; do
+    printf '%s\n' 9hk >>"$WORK/$f"
+    hk_parity "git commit refuses a staged $(basename "$f") that its reader refuses (whole commit, H1)" \
+        "$UPL_M_LIST" "$f"
+done
+printf '%s\n' DSP >>"$WORK/$HK_CAT"
+hk_parity "git commit refuses a staged category list that its reader refuses (whole commit, H1)" \
+    'the category list is refused' "$HK_CAT"
+printf '%s\n' hk_new >>"$WORK/$UPL_IMP"
+hk_parity "git commit refuses a staged import list whose block is not rewritten (whole commit, H1)" \
+    "$UPL_M_BLOCK" "$UPL_IMP"
+# CR-6002: a symbolic link at a content-check place (a nested
+# .gitignore, rule 2; HDL below a listed release, rule 6) is refused by
+# git commit and by make git-commit before it stages, with the same
+# lines. hk_link_rows <rule> <path> <target content>
+hk_link_rows() {
+    local rule="$1" path="$2"
+    printf '%s\n' "$3" >"$TMP/hk_link_target"
+    mkdir -p "$(dirname "$WORK/$path")"
+    ln -s "$TMP/hk_link_target" "$WORK/$path"
+    w add -f -- "$path"
+    expect_ok "CR-6002: git commit refuses a symbolic link at $path (rule $rule)" \
+        hk_refused "$PROT_MSG" -m "feat: link"
+    expect_ok "  listed with rule $rule" hk_rule_listed "$HK_LOG" "$rule" "$path"
+    cp "$HK_LOG" "$HK_PLAIN"
+    w rm -q --cached -- "$path"
+    expect_ok "  make git-commit refuses it before it stages (index unchanged), with the lines of the hook" \
+        hk_par_make "$PROT_MSG"
+    expect_ok "  make git-commit refused before its own commit" not_in_log "$HK_MK_LOG" "Committing on"
+    hk_restore
+    rm -f "$TMP/hk_link_target"
+}
+hk_link_rows 2 docs/hk_l/.gitignore '# no negation line'
+hk_link_rows 6 "$HK_REL/hk_l.v" '`pragma protect begin_protected'
+# CR-6001 (documented limit, today's behaviour pinned): a tracked
+# forbidden file cannot be untracked by a checked commit.
+mk_src local/hk_tracked.txt "secret"
+w add -f -- local/hk_tracked.txt
+w commit --no-verify -q -m "chore: forbidden file committed without the checks (fixture)"
+w rm -q --cached -- local/hk_tracked.txt
+expect_ok "CR-6001: git commit that untracks a tracked forbidden file refused (documented limit)" \
+    hk_refused "$HK_M_FORB" -m "chore: untrack forbidden file"
+expect_ok "CR-6001: make git-commit refuses the same untracking (documented limit)" \
+    hk_make_refused "$HK_M_FORB"
+hk_restore
+# SR-6004: a plain commit of a list change or of a root .gitignore line
+# outside the block prints the notice of make git-commit, once; make
+# git-commit prints it once. hk_count <log> <line>: lines equal to <line>
+# (an [INFO] prefix removed first).
+hk_count() { sed 's/^\[INFO\] //' "$1" | grep -cxF -- "$2"; }
+printf '%s\n' hknotice >>"$WORK/$UPL_IMP"
+mk git-upload-list >/dev/null
+w add -- "$UPL_IMP" .gitignore
+expect_ok "SR-6004: git commit of a name added to the import list accepted" hk_accepted "chore: list name"
+expect_eq "  the notice of the list printed once, with the added name" "1:1" \
+    "$(hk_count "$HK_LOG" "This commit changes the upload list $UPL_IMP:"):$(hk_count "$HK_LOG" "  added: hknotice")"
+hk_restore
+printf '%s\n' '# hk notice line' >>"$WORK/.gitignore"
+w add -- .gitignore
+expect_ok "SR-6004: git commit of a root .gitignore line outside the block accepted" hk_accepted "chore: ignore note"
+expect_eq "  the notice of the root .gitignore printed once, with the line" "1:1" \
+    "$(hk_count "$HK_LOG" "$UPL_GI_HDR"):$(hk_count "$HK_LOG" "  added: # hk notice line")"
+hk_restore
+printf '%s\n' hknotice >>"$WORK/$UPL_IMP"
+mk git-upload-list >/dev/null
+# hk_mk_ok <message>: make git-commit commits; its output in HK_MK_LOG.
+hk_mk_ok() { mk git-commit MSG="$1" >"$HK_MK_LOG" 2>&1 || { cat "$HK_MK_LOG"; return 1; }; }
+expect_ok "SR-6004: make git-commit of a name added to the import list" hk_mk_ok "chore: list name by make"
+expect_eq "  the notice of the list printed once, not again by the hook" "1:1" \
+    "$(hk_count "$HK_MK_LOG" "This commit changes the upload list $UPL_IMP:"):$(hk_count "$HK_MK_LOG" "  added: hknotice")"
+hk_restore
+# CR-6102: the marker of make git-commit belongs to its own commit: set
+# by the caller of a plain commit (the old value 1, or a wrong digest)
+# it skips no check and does not silence the notice.
+for hk_mv in 1 "$HK_M_WRONG_MARK"; do
+    mk_src local/hk_mark.txt "secret"
+    w add -f -- local/hk_mark.txt
+    HK_GIT=(env RTL_GIT_NOTICES_SHOWN="$hk_mv" git -C "$WORK")
+    expect_ok "CR-6102: git commit with RTL_GIT_NOTICES_SHOWN=$hk_mv refuses a staged forbidden file" \
+        hk_refused "$HK_M_FORB" -m "chore: marker set"
+    hk_restore
+    printf '%s\n' hknotice >>"$WORK/$UPL_IMP"
+    mk git-upload-list >/dev/null
+    w add -- "$UPL_IMP" .gitignore
+    HK_GIT=(env RTL_GIT_NOTICES_SHOWN="$hk_mv" git -C "$WORK")
+    expect_ok "CR-6102: git commit of a list name with RTL_GIT_NOTICES_SHOWN=$hk_mv accepted" \
+        hk_accepted "chore: list name, marker set"
+    expect_eq "  the notice of the list printed once all the same" "1:1" \
+        "$(hk_count "$HK_LOG" "This commit changes the upload list $UPL_IMP:"):$(hk_count "$HK_LOG" "  added: hknotice")"
+    hk_restore
+done
+# The marker equal to the digest of the staged listing, as make
+# git-commit sets it: the hook prints no notice, and it still refuses a
+# staged forbidden file. hk_mark: that digest for the index.
+hk_mark() {
+    w diff-index --cached --raw -z --no-abbrev --no-renames --ignore-submodules=none HEAD -- |
+        w hash-object --no-filters --stdin
+}
+printf '%s\n' hknotice >>"$WORK/$UPL_IMP"
+mk git-upload-list >/dev/null
+w add -- "$UPL_IMP" .gitignore
+HK_GIT=(env RTL_GIT_NOTICES_SHOWN="$(hk_mark)" git -C "$WORK")
+expect_ok "CR-6102: git commit of a list name with the marker equal to the digest of its staged paths accepted" \
+    hk_accepted "chore: list name, marker equal"
+expect_eq "  no notice from the hook" "0:0" \
+    "$(hk_count "$HK_LOG" "This commit changes the upload list $UPL_IMP:"):$(hk_count "$HK_LOG" "  added: hknotice")"
+hk_restore
+mk_src local/hk_mark.txt "secret"
+w add -f -- local/hk_mark.txt
+HK_GIT=(env RTL_GIT_NOTICES_SHOWN="$(hk_mark)" git -C "$WORK")
+expect_ok "CR-6102: git commit with the marker equal to the digest of its staged paths refuses a staged forbidden file" \
+    hk_refused "$HK_M_FORB" -m "chore: marker equal"
+hk_restore
+
+# --- H2: the staged content decides ---------------------------------
+hdl $HK_TB/t.sv "// Engineer     : $REAL_NAME"
+hdl $HK_TB/wt.sv "// Engineer     : $REAL_NAME"
+mk_src local/hk_wt.key "secret"
+mk_src $H/hk/wt.txt "not staged"
+mk_src docs/hk/s1.md "s1"
+w add -- docs/hk/s1.md
+expect_ok "git commit accepts a staged file while violations exist only in the working tree (H2)" \
+    hk_accepted "docs: staged file only"
+expect_eq "  committed exactly the staged file" docs/hk/s1.md "$(hk_files)"
+hk_restore
+hdl $HK_TB/s2.sv "// Engineer     : $REAL_NAME"
+w add -- $HK_TB/s2.sv
+hdl $HK_TB/s2.sv "$PH"
+expect_ok "git commit refuses a staged real name that the working tree no longer has (H2)" \
+    hk_refused "$HK_M_ENG" -m "feat: staged name"
+expect_ok "  the path named, the name not printed" hk_no_name "$HK_LOG" $HK_TB/s2.sv
+hk_restore
+mk_src local/hk_s2.txt "secret"
+w add -f -- local/hk_s2.txt
+rm -f "$WORK/local/hk_s2.txt"
+expect_ok "git commit refuses a staged forbidden file deleted from the working tree (H2)" \
+    hk_refused "$HK_M_FORB" -m "feat: staged forbidden file"
+hk_restore
+mk_src $H/hk/gone.txt "gone"
+w add -f -- $H/hk/gone.txt
+rm -f "$WORK/$H/hk/gone.txt"
+expect_ok "git commit refuses a staged path of a refused place deleted from the working tree (rule 1, H2)" \
+    hk_refused "$PROT_MSG" -m "feat: staged place"
+expect_ok "  listed with rule 1" hk_rule_listed "$HK_LOG" 1 $H/hk/gone.txt
+hk_restore
+mk_src $HK_REL/hdl/hk_s2.v "$PH"
+w add -- $HK_REL/hdl/hk_s2.v
+printf '%s\n' '`pragma protect begin_protected' >>"$WORK/$HK_REL/hdl/hk_s2.v"
+expect_ok "git commit refuses a staged release HDL file without the protected block that only the working tree has (rule 6, H2)" \
+    hk_refused "$PROT_MSG" -m "feat: staged unprotected"
+expect_ok "  listed with rule 6" hk_rule_listed "$HK_LOG" 6 $HK_REL/hdl/hk_s2.v
+hk_restore
+printf 'x\n' >"$WORK/ip_projects/.gitkeep"
+w add -- ip_projects/.gitkeep
+: >"$WORK/ip_projects/.gitkeep"
+expect_ok "git commit refuses a staged non-empty .gitkeep that the working tree has emptied (rule 8, H2)" \
+    hk_refused "$PROT_MSG" -m "feat: staged gitkeep"
+expect_ok "  listed with rule 8" hk_rule_listed "$HK_LOG" 8 ip_projects/.gitkeep
+hk_restore
+printf '%s\n' '!x' >"$WORK/docs/hk/.gitignore"
+w add -- docs/hk/.gitignore
+printf '%s\n' x >"$WORK/docs/hk/.gitignore"
+expect_ok "git commit refuses a staged negation line that the working tree no longer has (rule 2, H2)" \
+    hk_refused "$PROT_MSG" -m "feat: staged negation"
+expect_ok "  listed with rule 2" hk_rule_listed "$HK_LOG" 2 docs/hk/.gitignore
+hk_restore
+hdl $HK_TB/s3.sv "$PH"
+w add -- $HK_TB/s3.sv
+hdl $HK_TB/s3.sv "// Engineer     : $REAL_NAME"
+expect_ok "git commit accepts a staged placeholder while the working tree has a real name (H2)" \
+    hk_accepted "feat: staged placeholder"
+expect_eq "  the commit holds the staged content" "$(printf '%s\n' "$PH" '`timescale 1ns/1ps' 'module m; endmodule')" \
+    "$(w cat-file blob "HEAD:$HK_TB/s3.sv" 2>/dev/null)"
+hk_restore
+printf '%s\n' "$PH" '`pragma protect begin_protected' >"$WORK/$HK_REL/hdl/hk_s3.v"
+w add -- $HK_REL/hdl/hk_s3.v
+printf '%s\n' "$PH" >"$WORK/$HK_REL/hdl/hk_s3.v"
+expect_ok "git commit accepts a staged protected release HDL file while the working tree has no block (rule 6, H2)" \
+    hk_accepted "feat: staged protected"
+hk_restore
+printf '%s\n' y >"$WORK/docs/hk/.gitignore"
+w add -- docs/hk/.gitignore
+printf '%s\n' '!y' >"$WORK/docs/hk/.gitignore"
+expect_ok "git commit accepts a staged .gitignore without a negation line while the working tree has one (rule 2, H2)" \
+    hk_accepted "chore: staged ignore file"
+hk_restore
+
+# --- H2: ways to commit ---------------------------------------------
+hdl $HK_TB/t.sv "// Engineer     : $REAL_NAME"
+expect_ok "git commit -a refuses a real name of a tracked file changed in the working tree (temporary index, H2)" \
+    hk_refused "$HK_M_ENG" -a -m "feat: all"
+hk_restore
+hdl $HK_TB/t.sv "$PH"
+expect_ok "git commit -a accepts the placeholder (H2)" hk_accepted "feat: all with placeholder" -a
+expect_eq "  committed exactly that file" "$HK_TB/t.sv" "$(hk_files)"
+hk_restore
+rm -f "$WORK/$H/hk/old.txt"
+expect_ok "git commit -a accepts deleting a tracked path of a refused place (H2)" \
+    hk_accepted "refactor: remove old path" -a
+expect_eq "  the commit deletes exactly that path" "$(printf 'D\t%s' $H/hk/old.txt)" \
+    "$(w diff-tree -r --no-commit-id --name-status --no-renames HEAD)"
+hk_restore
+w rm -q -- docs/hk_old.v $HK_TB/legacy.sv
+expect_ok "git commit accepts staged deletions of an HDL file outside the HDL places and of a file with a real name (H2)" \
+    hk_accepted "refactor: remove legacy paths"
+expect_eq "  the commit deletes exactly those paths" \
+    "$(printf 'D\t%s\n' docs/hk_old.v $HK_TB/legacy.sv | LC_ALL=C sort)" \
+    "$(w diff-tree -r --no-commit-id --name-status --no-renames HEAD | LC_ALL=C sort)"
+hk_restore
+printf '%s\n' '// change' >>"$WORK/$HK_TB/legacy.sv"
+w add -- $HK_TB/legacy.sv
+expect_ok "git commit refuses a changed tracked file with a real name (H2)" \
+    hk_refused "$HK_M_ENG" -m "feat: legacy change"
+hk_restore
+chmod +x "$WORK/$HK_TB/legacy.sv"
+w add -- $HK_TB/legacy.sv
+expect_ok "git commit refuses a mode-only change of a tracked file with a real name (every path that differs, H2)" \
+    hk_refused "$HK_M_ENG" -m "feat: legacy mode"
+expect_ok "  make git-commit refuses it too (H4)" hk_make_refused "$HK_M_ENG"
+hk_restore
+w mv -- $HK_TB/legacy.sv $HK_TB/renamed.sv
+expect_ok "git commit refuses a renamed file with a real name (rename, H2)" \
+    hk_refused "$HK_M_ENG" -m "refactor: rename legacy"
+hk_restore
+mkdir -p "$WORK/docs"
+w mv -- $HK_TB/t.sv docs/hk_mv.v
+expect_ok "git commit refuses a rename into a refused place (rule 3, H2)" \
+    hk_refused "$PROT_MSG" -m "refactor: move into docs"
+expect_ok "  listed with rule 3" hk_rule_listed "$HK_LOG" 3 docs/hk_mv.v
+hk_restore
+w mv -- $H/hk/old.txt docs/hk/old.txt
+expect_ok "git commit accepts a rename out of a refused place into an allowed one (H2)" \
+    hk_accepted "refactor: move old path"
+hk_restore
+hdl $HK_TB/t.sv "// Engineer     : $REAL_NAME"
+mk_src docs/hk/w5.md "w5"
+w add -- docs/hk/w5.md
+expect_ok "git commit <path> refuses the working-tree content of <path> with a real name (temporary index, H2)" \
+    hk_refused "$HK_M_ENG" -m "feat: only path" -- $HK_TB/t.sv
+hk_restore
+mk_src local/hk_w6.txt "secret"
+w add -f -- local/hk_w6.txt
+printf '%s\n' more >>"$WORK/docs/hk/notes.md"
+expect_ok "git commit <path> accepts <path> while another staged path would be refused (H2)" \
+    hk_accepted "docs: only notes" -- docs/hk/notes.md
+expect_eq "  committed exactly <path>; the other path still staged" "docs/hk/notes.md|local/hk_w6.txt" \
+    "$(hk_files)|$(w diff --cached --name-only)"
+hk_restore
+mk_src local/hk_w7.txt "secret"
+w add -f -- local/hk_w7.txt
+printf '%s\n' more >>"$WORK/docs/hk/notes.md"
+expect_ok "git commit --include <path> refuses a forbidden file staged in the index (H2)" \
+    hk_refused "$HK_M_FORB" -i -m "docs: include notes" -- docs/hk/notes.md
+hk_restore
+mk_src docs/hk/w7.md "w7"
+w add -- docs/hk/w7.md
+printf '%s\n' more >>"$WORK/docs/hk/notes.md"
+expect_ok "git commit --include <path> accepts the index and <path> (H2)" \
+    hk_accepted "docs: include notes" -i -- docs/hk/notes.md
+expect_eq "  committed both" "$(printf '%s\n' docs/hk/notes.md docs/hk/w7.md)" "$(hk_files)"
+hk_restore
+mk_src local/hk_sub.txt "secret"
+w add -f -- local/hk_sub.txt
+HK_GIT=(git -C "$WORK/docs/hk")
+expect_ok "git commit from a subdirectory refuses a staged forbidden file (H2)" \
+    hk_refused "$HK_M_FORB" -m "feat: from a subdirectory"
+hk_restore
+mk_src docs/hk/sub.md "sub"
+w add -- docs/hk/sub.md
+HK_GIT=(git -C "$WORK/docs/hk")
+expect_ok "git commit from a subdirectory accepts a file of an allowed place (H2)" \
+    hk_accepted "docs: from a subdirectory"
+hk_restore
+mk_src local/hk_gd.txt "secret"
+w add -f -- local/hk_gd.txt
+HK_GIT=(git -C "$TMP" --git-dir="$WORK/.git" --work-tree="$WORK")
+expect_ok "git --git-dir --work-tree commit from outside the working tree refuses a staged forbidden file (H2)" \
+    hk_refused "$HK_M_FORB" -m "feat: git dir"
+hk_restore
+mk_src local/hk_lit.txt "secret"
+w add -f -- local/hk_lit.txt
+HK_GIT=(env GIT_LITERAL_PATHSPECS=1 git -C "$WORK")
+expect_ok "git commit with GIT_LITERAL_PATHSPECS=1 still refuses a staged forbidden file (H5: no variable switches a check off)" \
+    hk_refused "$HK_M_FORB" -m "feat: literal pathspecs"
+hk_restore
+mk_src $H/hk/icase.txt "icase"
+w add -f -- $H/hk/icase.txt
+HK_GIT=(env GIT_ICASE_PATHSPECS=1 GIT_GLOB_PATHSPECS=1 git -C "$WORK")
+expect_ok "git commit with GIT_ICASE_PATHSPECS=1 GIT_GLOB_PATHSPECS=1 still refuses a refused place (H5)" \
+    hk_refused "$PROT_MSG" -m "feat: icase pathspecs"
+hk_restore
+# A linked worktree of the test repository: its own index, files and
+# hooks (core.hooksPath is relative to the working tree).
+HK_WT="$TMP/hk_wt"
+expect_ok "fixture: linked worktree of the test repository" w worktree add -q -b hk_wt_branch "$HK_WT" "$HK_BASE"
+mkdir -p "$HK_WT/local"
+printf '%s\n' secret >"$HK_WT/local/hk_wt.txt"
+git -C "$HK_WT" add -f -- local/hk_wt.txt
+HK_GIT=(git -C "$HK_WT")
+expect_ok "git commit in a linked worktree refuses a staged forbidden file (H2)" \
+    hk_refused "$HK_M_FORB" -m "feat: linked worktree"
+expect_eq "  no temporary file of the hook left in the git dir of the worktree" "" \
+    "$(find "$WORK/.git/worktrees" -name 'rtl_git_*' 2>/dev/null)"
+git -C "$HK_WT" rm -q --cached -- local/hk_wt.txt
+rm -f "$HK_WT/local/hk_wt.txt"
+mkdir -p "$HK_WT/docs/hk"
+printf '%s\n' wt >"$HK_WT/docs/hk/wt.md"
+git -C "$HK_WT" add -- docs/hk/wt.md
+mk_src local/hk_main.txt "secret"
+w add -f -- local/hk_main.txt
+expect_ok "git commit in a linked worktree accepts its staged file while the main working tree stages a refused one (its index, H2)" \
+    hk_accepted "docs: linked worktree"
+hk_restore
+w worktree remove --force "$HK_WT"
+w branch -q -D hk_wt_branch
+# Amend (D6) and an empty commit (D6).
+mk_src docs/hk/am.md "am"
+w add -- docs/hk/am.md
+w commit -q --no-verify -m "docs: before amend"
+HK_AM="$(w rev-parse HEAD)"
+mk_src local/hk_am.txt "secret"
+w add -f -- local/hk_am.txt
+expect_ok "git commit --amend refuses a staged forbidden file (H2)" \
+    hk_refused "$HK_M_FORB" --amend -m "docs: amended"
+w rm -q --cached -- local/hk_am.txt
+rm -f "$WORK/local/hk_am.txt"
+# hk_amend_msg <subject>: git commit --amend with nothing staged
+# replaces HEAD by a commit with the same parent and tree.
+hk_amend_msg() {
+    w commit --amend -m "$1" >"$HK_LOG" 2>&1 || { cat "$HK_LOG"; echo "amend refused"; return 1; }
+    cat "$HK_LOG"
+    [[ "$(w rev-parse HEAD^):$(w rev-parse 'HEAD^{tree}')" == "$(w rev-parse "$HK_AM^"):$(w rev-parse "$HK_AM^{tree}")" ]] ||
+        { echo "parent or tree changed"; return 1; }
+    [[ "$(w log -1 --format=%s)" == "$1" ]] || { echo "subject: $(w log -1 --format=%s)"; return 1; }
+}
+expect_ok "git commit --amend with nothing staged changes the message only (D6)" hk_amend_msg "docs: after amend"
+expect_ok "git commit --amend refuses a subject outside the convention (D6, H3)" \
+    hk_refused "$HK_M_MSG" --amend -m "after amend"
+hk_restore
+expect_ok "git commit --allow-empty with nothing staged is accepted (D6)" \
+    hk_accepted "chore: empty commit" --allow-empty
+expect_eq "  the commit changes no path" "" "$(hk_files)"
+expect_ok "git commit --allow-empty refuses a subject outside the convention (D6, H3)" \
+    hk_refused "$HK_M_MSG" --allow-empty -m "empty commit"
+hk_restore
+# The first commit of a repository (D7): the staged paths against the
+# empty tree.
+HKF="$TMP/hk_first"
+rm -rf "$HKF"
+mkdir -p "$HKF"
+cp "$RTL_ROOT/Makefile" "$RTL_ROOT/.gitignore" "$HKF/"
+cp -R "$RTL_ROOT/common" "$HKF/"
+git -C "$HKF" init -q
+git -C "$HKF" symbolic-ref HEAD "refs/heads/$TODAY_BRANCH"
+expect_ok "fixture: make git-hooks-install in a repository without a commit" \
+    make -C "$HKF" --no-print-directory git-hooks-install
+git -C "$HKF" add -A
+mkdir -p "$HKF/local"
+printf '%s\n' secret >"$HKF/local/hk_first.txt"
+git -C "$HKF" add -f -- local/hk_first.txt
+HK_GIT=(git -C "$HKF")
+expect_ok "first commit of a repository refuses a staged forbidden file (against the empty tree, D7)" \
+    hk_refused "$HK_M_FORB" -m "chore: first commit"
+expect_eq "  no commit made" "" "$(git -C "$HKF" rev-parse -q --verify HEAD)"
+git -C "$HKF" rm -q --cached -- local/hk_first.txt
+git -C "$HKF" symbolic-ref HEAD refs/heads/main
+expect_ok "first commit on main refused (D3, D7)" hk_refused "$HK_M_MAIN" -m "chore: first commit"
+git -C "$HKF" symbolic-ref HEAD "refs/heads/$TODAY_BRANCH"
+expect_ok "first commit of the workspace files accepted (D7)" hk_accepted "chore: first commit"
+expect_eq "  one commit that holds every staged file" \
+    "1:$(git -C "$HKF" ls-files | wc -l | tr -d ' ')" \
+    "$(git -C "$HKF" rev-list --count HEAD):$(hk_files | wc -l | tr -d ' ')"
+HK_GIT=(git -C "$WORK")
+rm -rf "$HKF"
+# The marker of make git-commit on the first commit of a repository
+# (CR-6203 c): each notice printed once.
+mkdir -p "$HKF"
+cp "$RTL_ROOT/Makefile" "$RTL_ROOT/.gitignore" "$HKF/"
+cp -R "$RTL_ROOT/common" "$HKF/"
+git -C "$HKF" init -q
+git -C "$HKF" symbolic-ref HEAD "refs/heads/$TODAY_BRANCH"
+expect_ok "fixture: make git-hooks-install in a repository without a commit" \
+    make -C "$HKF" --no-print-directory git-hooks-install
+expect_ok "make git-commit makes the first commit of a repository (D7)" \
+    bash -c 'make -C "$1" --no-print-directory git-commit MSG="chore: first commit by make" >"$2" 2>&1 ||
+        { cat "$2"; exit 1; }' _ "$HKF" "$HK_MK_LOG"
+expect_eq "  each notice printed once: the three lists and the root .gitignore (CR-6203)" "1:1:1:1" \
+    "$(hk_count "$HK_MK_LOG" "This commit changes the upload list $UPL_IMP:"):$(hk_count "$HK_MK_LOG" "This commit changes the upload list $UPL_REL:"):$(hk_count "$HK_MK_LOG" "This commit changes the upload list $HK_LOC:"):$(hk_count "$HK_MK_LOG" "$UPL_GI_HDR")"
+rm -rf "$HKF"
+# A gitlink (submodule entry) is listed whatever the configuration says
+# (CR-6004 c): diff.ignoreSubmodules=all, and ignore = all for it in a
+# .gitmodules of the working tree (not staged), which the plumbing diff
+# honours.
+w update-index --add --cacheinfo "160000,$(w rev-parse HEAD),src/hdl/private/hk_sub"
+printf '%s\n' '[submodule "hk_sub"]' '	path = src/hdl/private/hk_sub' '	url = ./hk_sub' '	ignore = all' \
+    >"$WORK/.gitmodules"
+HK_GIT=(git -c diff.ignoreSubmodules=all -C "$WORK")
+expect_ok "a gitlink below src/hdl/private/ that the configuration ignores: git commit refused (rule 1)" \
+    hk_refused "$PROT_MSG" -m "chore: gitlink"
+expect_ok "  the gitlink listed with rule 1" hk_rule_listed "$HK_LOG" 1 src/hdl/private/hk_sub
+rm -f "$WORK/.gitmodules"
+hk_restore
+# An intent-to-add entry (git add -N) is checked like a staged path,
+# although git does not put it into the commit: one of a file that must
+# not be tracked refuses the commit until it is unstaged (documented
+# limit, fail closed); one at an allowed place is accepted and is not
+# in the commit (CR-6004 d).
+mk_src local/hk_ita.txt "secret"
+w add -f -N -- local/hk_ita.txt
+hk_stage
+expect_ok "an intent-to-add entry of a forbidden file: git commit refused (documented limit)" \
+    hk_refused "$HK_M_FORB" -m "docs: intent to add"
+expect_ok "  the unstage hint printed" grep -qF -- "$SR7_HINT" "$HK_LOG"
+w restore --staged -- local/hk_ita.txt
+expect_ok "  after git restore --staged of the entry: accepted" hk_accepted "docs: intent to add restored"
+expect_eq "  the commit does not hold it" docs/hk/msg.md "$(hk_files)"
+hk_restore
+mk_src local/hk_ita.txt "secret"
+w add -f -N -- local/hk_ita.txt
+hk_stage
+w reset -q -- local/hk_ita.txt
+expect_ok "  after git reset of the entry: accepted" hk_accepted "docs: intent to add reset"
+expect_eq "  the commit does not hold it" docs/hk/msg.md "$(hk_files)"
+hk_restore
+mk_src docs/hk/ita.md "intent"
+w add -N -- docs/hk/ita.md
+hk_stage
+expect_ok "an intent-to-add entry at an allowed place: git commit accepted (CR-6004 d)" \
+    hk_accepted "docs: intent to add allowed"
+expect_eq "  the commit does not hold it" docs/hk/msg.md "$(hk_files)"
+hk_restore
+# Replace refs do not change what the checks read (SR-6002).
+hdl "$HK_TB/rp.sv" "// Engineer     : $REAL_NAME"
+w add -- "$HK_TB/rp.sv"
+HK_RB="$(w rev-parse ":$HK_TB/rp.sv")"
+w replace "$HK_RB" "$(printf '%s\n' "$PH" | w hash-object -w --stdin)"
+expect_ok "SR-6002: a staged blob with a real name replaced by a clean blob (git replace): git commit refused" \
+    hk_refused "$HK_M_ENG" -m "feat: replaced blob"
+w replace -d "$HK_RB" >/dev/null
+hk_restore
+mk_src local/hk_rt.txt "secret"
+w add -f -- local/hk_rt.txt
+HK_RT="$(w rev-parse 'HEAD^{tree}')"
+w replace "$HK_RT" "$(w write-tree)"
+expect_ok "SR-6002: a replaced HEAD tree that holds the staged forbidden file: git commit --allow-empty refused" \
+    hk_refused "$HK_M_FORB" --allow-empty -m "feat: replaced tree"
+w replace -d "$HK_RT" >/dev/null
+hk_restore
+expect_eq "  no replace ref left" "" "$(w for-each-ref refs/replace)"
+# SR-6101: the same when the caller turns replace refs on with
+# core.useReplaceRefs=true, on the command line or in the repository
+# configuration. hk_rr_on <how>: the setting for the git command of the
+# row, or in the configuration; hk_rr_off <object>: drop the setting
+# and the replace ref, then hk_restore.
+hk_rr_on() {
+    case "$1" in
+        in*) w config core.useReplaceRefs true ;;
+        *) HK_GIT=(git -c core.useReplaceRefs=true -C "$WORK") ;;
+    esac
+}
+hk_rr_off() {
+    w config --unset core.useReplaceRefs
+    w replace -d "$1" >/dev/null
+    hk_restore
+}
+for hk_rr in "on the command line" "in the repository configuration"; do
+    hdl "$HK_TB/rp.sv" "// Engineer     : $REAL_NAME"
+    w add -- "$HK_TB/rp.sv"
+    HK_RB="$(w rev-parse ":$HK_TB/rp.sv")"
+    w replace "$HK_RB" "$(printf '%s\n' "$PH" | w hash-object -w --stdin)"
+    hk_rr_on "$hk_rr"
+    expect_eq "  fixture: core.useReplaceRefs=true $hk_rr: git reads the clean replacement" 0 \
+        "$(hg cat-file blob "$HK_RB" | grep -c -- "$REAL_NAME")"
+    expect_ok "SR-6101: a replaced staged blob, core.useReplaceRefs=true $hk_rr: git commit refused" \
+        hk_refused "$HK_M_ENG" -m "feat: replaced blob"
+    hk_rr_off "$HK_RB"
+    mk_src local/hk_rt.txt "secret"
+    w add -f -- local/hk_rt.txt
+    HK_RT="$(w rev-parse 'HEAD^{tree}')"
+    w replace "$HK_RT" "$(w write-tree)"
+    hk_rr_on "$hk_rr"
+    expect_eq "  fixture: core.useReplaceRefs=true $hk_rr: git shows the staged file in HEAD" local/hk_rt.txt \
+        "$(hg ls-tree -r --name-only HEAD -- local/hk_rt.txt)"
+    expect_ok "SR-6101: a replaced HEAD tree that holds the staged forbidden file, core.useReplaceRefs=true $hk_rr: git commit --allow-empty refused" \
+        hk_refused "$HK_M_FORB" --allow-empty -m "feat: replaced tree"
+    if [[ "$hk_rr" == in* ]]; then
+        expect_ok "  make git-commit refuses the same state" hk_make_refused "$HK_M_FORB"
+    fi
+    hk_rr_off "$HK_RT"
+done
+expect_eq "  no replace ref and no core.useReplaceRefs left" "" \
+    "$(w for-each-ref refs/replace)$(w config --get core.useReplaceRefs)"
+
+# --- D1: control files: the index holds the working-tree bytes ------
+# hk_touch <file> <n>: a change that the reader accepts: a comment line
+# in the root .gitignore (after the block), a blank line (n spaces) in
+# a list.
+hk_touch() {
+    case "$1" in
+        .gitignore) printf '# hk note %s\n' "$2" >>"$WORK/$1" ;;
+        *) printf '%*s\n' "$2" '' >>"$WORK/$1" ;;
+    esac
+}
+for f in .gitignore "$UPL_IMP" "$UPL_REL" "$HK_LOC" "$HK_CAT"; do
+    for c in staged worktree untracked wt_deleted; do
+        p="$HK_M_D1"
+        case "$c" in
+            staged) hk_touch "$f" 1; w add -- "$f"; hk_touch "$f" 2; d="staged, then changed again in the working tree" ;;
+            worktree) hk_touch "$f" 1; d="changed in the working tree only" ;;
+            untracked) w rm -q --cached -- "$f"; d="removed from the index only (untracked)" ;;
+            # Its reader refuses the missing file as well; either refusal.
+            wt_deleted) rm -f "$WORK/$f"; d="deleted in the working tree only"; p="$HK_M_D1|\[ERROR\]" ;;
+        esac
+        hk_stage
+        expect_ok "D1: $f $d: git commit refused" hk_refused "$p" -m "docs: control file $c"
+        expect_ok "  the message names $f" grep -qF -- "$f" "$HK_LOG"
+        hk_restore
+    done
+    w rm -q -- "$f"
+    hk_stage
+    expect_ok "D1: $f deleted in the index and the working tree: git commit refused (its reader refuses a missing file)" \
+        hk_refused '\[ERROR\]' -m "docs: control file deleted"
+    expect_ok "  the message names $(basename "$f")" grep -qF -- "$(basename "$f")" "$HK_LOG"
+    hk_restore
+    hk_touch "$f" 1
+    w add -- "$f"
+    hk_stage
+    expect_ok "D1: $f changed and staged with the same bytes: git commit accepted" \
+        hk_accepted "docs: control file staged"
+    hk_restore
+done
+hk_touch "$UPL_IMP" 1
+hk_stage
+expect_ok "D1: git commit -a takes a working-tree change of a list into its index: accepted" \
+    hk_accepted "docs: list with -a" -a
+expect_eq "  committed the list and the staged file" "$(printf '%s\n' "$UPL_IMP" docs/hk/msg.md | LC_ALL=C sort)" \
+    "$(hk_files)"
+hk_restore
+hk_touch "$UPL_IMP" 1
+w add -- "$UPL_IMP"
+printf '%s\n' more >>"$WORK/docs/hk/notes.md"
+expect_ok "D1: git commit <path> refuses while a list change is staged outside the commit" \
+    hk_refused "$HK_M_D1" -m "docs: only notes" -- docs/hk/notes.md
+expect_ok "  the message names $UPL_IMP" grep -qF -- "$UPL_IMP" "$HK_LOG"
+hk_restore
+# Index flags do not hide a difference (CR-6004 a).
+w update-index --assume-unchanged -- "$UPL_IMP"
+hk_touch "$UPL_IMP" 1
+hk_stage
+expect_ok "D1: a list changed in the working tree under assume-unchanged: git commit refused" \
+    hk_refused "$(hk_d1 "$UPL_IMP")" -m "docs: assume-unchanged list"
+w update-index --no-assume-unchanged -- "$UPL_IMP"
+hk_restore
+w update-index --skip-worktree -- "$HK_CAT"
+hk_touch "$HK_CAT" 1
+hk_stage
+expect_ok "D1: the category list changed in the working tree under skip-worktree: git commit refused" \
+    hk_refused "$(hk_d1 "$HK_CAT")" -m "docs: skip-worktree list"
+w update-index --no-skip-worktree -- "$HK_CAT"
+hk_restore
+expect_eq "  no index flag and no change left after the flag rows" "" \
+    "$(w ls-files -v -- "$UPL_IMP" "$HK_CAT" | grep -v '^H ')$(w status --porcelain)"
+# SR-6003: the checker a commit carries is the one that ran: the script,
+# the readers and the hook files hold the same bytes in the index and
+# the working tree (the D1 line).
+for f in common/scripts/git_workflow.sh common/scripts/upload_list.sh common/scripts/hdl_categories.sh \
+    common/hooks/commit-msg common/hooks/pre-push; do
+    cp "$WORK/$f" "$TMP/hk_orig"
+    printf '%s\n' '# hk index-only change' >>"$WORK/$f"
+    w add -- "$f"
+    cp "$TMP/hk_orig" "$WORK/$f"
+    hk_stage
+    expect_ok "SR-6003: an index-only version of $f: git commit refused" \
+        hk_refused "$(hk_d1 "$f")" -m "chore: index-only version"
+    hk_restore
+done
+w update-index --cacheinfo "100755,$(printf '#!/bin/sh\nexit 0\n' | w hash-object -w --stdin),common/hooks/pre-commit"
+hk_stage
+expect_ok "SR-6003: an index-only pre-commit that only exits 0: git commit refused" \
+    hk_refused "$(hk_d1 common/hooks/pre-commit)" -m "chore: weakened hook"
+hk_restore
+printf '%s\n' '# hk unstaged note' >>"$WORK/common/scripts/git_workflow.sh"
+hk_stage
+expect_ok "SR-6003: an unstaged edit of git_workflow.sh refuses a commit of other files (documented cost)" \
+    hk_refused "$(hk_d1 common/scripts/git_workflow.sh)" -m "docs: unstaged script edit"
+hk_restore
+printf '%s\n' '# hk note' >>"$WORK/common/scripts/upload_list.sh"
+w add -- common/scripts/upload_list.sh
+hk_stage
+expect_ok "SR-6003: a change of upload_list.sh staged with the same bytes: git commit accepted" \
+    hk_accepted "chore: reader note"
+hk_restore
+# SR-6102: the three scripts and the hook files are regular files in
+# both views: a symbolic link in both views is refused, also with the
+# same link text; a script deleted in both views keeps its refusal (H5).
+# hk_link_both <file> <link text>: the working-tree <file> a link to a
+# copy of it outside the repository (it still runs), the index a link
+# (120000) with <link text>.
+hk_link_both() {
+    cp "$WORK/$1" "$TMP/hk_link_copy"
+    rm -f "$WORK/$1"
+    ln -s "$TMP/hk_link_copy" "$WORK/$1"
+    w update-index --cacheinfo "120000,$(printf '%s' "$2" | w hash-object -w --stdin),$1"
+}
+for f in common/scripts/git_workflow.sh common/scripts/upload_list.sh common/scripts/hdl_categories.sh; do
+    for t in "$TMP/hk_link_copy" hk_noop.sh; do
+        d="the same link text"
+        [[ "$t" == hk_noop.sh ]] && d="another link text"
+        hk_link_both "$f" "$t"
+        hk_stage
+        expect_ok "SR-6102: $f a symbolic link in both views ($d): git commit refused" \
+            hk_refused "$(hk_notreg "$f")" -m "chore: checker link"
+        hk_restore
+        expect_eq "  $f restored as a regular file" yes \
+            "$([[ -f "$WORK/$f" && ! -L "$WORK/$f" ]] && echo yes || echo no)"
+    done
+done
+hk_link_both common/hooks/pre-push "$TMP/hk_link_copy"
+hk_stage
+expect_ok "SR-6102: common/hooks/pre-push a symbolic link in both views (the same link text): git commit refused (H7)" \
+    hk_refused "$(printf "$HK_M_HOOKFILE" pre-push)" -m "chore: hook link"
+hk_restore
+rm -f "$TMP/hk_link_copy"
+w rm -q -- common/scripts/git_workflow.sh
+hk_stage
+expect_ok "git_workflow.sh deleted in the index and the working tree: pre-commit refuses (H5, SR-6102)" \
+    hk_refused "$HK_M_FAIL" -m "docs: script deleted"
+hk_restore
+# CR-6203 (a): one view that is not a regular file is enough: no index
+# entry with a working-tree link; a link entry with a dangling
+# working-tree link; a link entry with the working-tree file missing.
+HK_UL=common/scripts/upload_list.sh
+HK_UL_LINK="120000,$(printf '%s' "$TMP/hk_link_copy" | w hash-object -w --stdin),$HK_UL"
+cp "$WORK/$HK_UL" "$TMP/hk_link_copy"
+w rm -q --cached -- "$HK_UL"
+rm -f "$WORK/$HK_UL"
+ln -s "$TMP/hk_link_copy" "$WORK/$HK_UL"
+hk_stage
+expect_ok "CR-6203: $HK_UL not in the index, a symbolic link in the working tree: git commit refused" \
+    hk_refused "$(hk_notreg "$HK_UL")" -m "chore: checker link, no index entry"
+hk_restore
+w update-index --cacheinfo "$HK_UL_LINK"
+rm -f "$WORK/$HK_UL"
+ln -s "$TMP/hk_no_such_target" "$WORK/$HK_UL"
+hk_stage
+expect_ok "CR-6203: $HK_UL a link entry in the index, a dangling symbolic link in the working tree: git commit refused" \
+    hk_refused "$(hk_notreg "$HK_UL")" -m "chore: checker link, dangling"
+hk_restore
+w update-index --cacheinfo "$HK_UL_LINK"
+rm -f "$WORK/$HK_UL"
+hk_stage
+expect_ok "CR-6203: $HK_UL a link entry in the index, missing in the working tree: git commit refused" \
+    hk_refused "$(hk_notreg "$HK_UL")" -m "chore: checker link, missing"
+hk_restore
+# CR-6202: make git-commit refuses a checker script that is a symbolic
+# link in the working tree before it stages anything.
+rm -f "$WORK/$HK_UL"
+ln -s "$TMP/hk_link_copy" "$WORK/$HK_UL"
+mk_src docs/hk/mk_link.md "make with a checker link"
+expect_ok "CR-6202: make git-commit with $HK_UL a symbolic link in the working tree refused before staging" \
+    hk_make_refused "$(hk_notreg "$HK_UL")"
+expect_eq "  the index keeps the regular entry of HEAD (no link entry staged)" \
+    "$(w ls-tree HEAD -- "$HK_UL" | cut -c1-6)" "$(w ls-files -s -- "$HK_UL" | cut -c1-6)"
+hk_restore
+expect_eq "  $HK_UL restored as a regular file" yes \
+    "$([[ -f "$WORK/$HK_UL" && ! -L "$WORK/$HK_UL" ]] && echo yes || echo no)"
+rm -f "$TMP/hk_link_copy"
+# SR-6201: a path that the commit adds or changes and that equals a
+# control file, a checker script or a hook file except for ASCII letter
+# case is refused (a case-insensitive file system takes it for that
+# file), by the hook and by make git-commit; deleting such a path is
+# accepted; the files themselves are not refused.
+for p in common/scripts/GIT_WORKFLOW.sh common/hooks/Pre-commit common/scripts/Upload_Imports.txt \
+    Common/scripts/upload_list.sh; do
+    mk_src "$p" "# hk letter-case variant"
+    hk_parity "SR-6201: $p staged: git commit refused" "$HK_M_CASE" "$p"
+    expect_ok "  $p listed" grep -qxF -- "  $p" "$HK_PLAIN"
+    rm -f "$WORK/$p"
+done
+rm -rf "$WORK/Common"
+expect_eq "  no letter-case variant left" "" \
+    "$(ls "$WORK/common/scripts/GIT_WORKFLOW.sh" "$WORK/common/hooks/Pre-commit" \
+        "$WORK/common/scripts/Upload_Imports.txt" "$WORK/Common" 2>/dev/null)"
+# hk_case_fixture: common/scripts/GIT_WORKFLOW.sh committed without the
+# checks (--no-verify: see the legacy headers).
+hk_case_fixture() {
+    mk_src common/scripts/GIT_WORKFLOW.sh "# hk letter-case variant"
+    w add -f -- common/scripts/GIT_WORKFLOW.sh
+    w commit --no-verify -q -m "chore: letter-case variant committed without the checks (fixture)"
+}
+hk_case_fixture
+w rm -q -- common/scripts/GIT_WORKFLOW.sh
+hk_stage
+expect_ok "SR-6201: git commit that deletes a committed letter-case variant accepted" \
+    hk_accepted "chore: remove letter-case variant"
+expect_eq "  the variant is not in HEAD" "" "$(w ls-tree --name-only HEAD -- common/scripts/GIT_WORKFLOW.sh)"
+hk_restore
+hk_case_fixture
+rm -f "$WORK/common/scripts/GIT_WORKFLOW.sh"
+expect_ok "SR-6201: make git-commit that deletes a committed letter-case variant" \
+    hk_mk_ok "chore: remove letter-case variant by make"
+expect_eq "  the variant is not in HEAD" "" "$(w ls-tree --name-only HEAD -- common/scripts/GIT_WORKFLOW.sh)"
+hk_restore
+printf '%s\n' '# hk note' >>"$WORK/common/scripts/git_workflow.sh"
+w add -- common/scripts/git_workflow.sh
+hk_stage
+expect_ok "SR-6201: a change of git_workflow.sh itself, staged: git commit accepted" \
+    hk_accepted "chore: checker note"
+hk_restore
+printf '%s\n' '# hk note' >>"$WORK/$HK_UL"
+expect_ok "SR-6201: make git-commit of a change of upload_list.sh itself" hk_mk_ok "chore: reader note by make"
+hk_restore
+
+# --- D2: attributes of the root .gitignore, working tree and index --
+printf '%s\n' '.gitignore filter=tidy' >"$WORK/.gitattributes"
+w add -- .gitattributes
+printf '%s\n' '*.md text' >"$WORK/.gitattributes"
+hk_stage
+expect_ok "D2: git commit refuses a staged .gitattributes that gives the root .gitignore a filter (index only)" \
+    hk_refused "Refusing to commit: $HK_M_ATTR_IDX" -m "chore: staged attribute"
+hk_restore
+mkdir -p "$WORK/.git/info"
+printf '%s\n' '.gitignore working-tree-encoding=UTF-7' >"$WORK/.git/info/attributes"
+hk_stage
+expect_ok "D2: git commit refuses .git/info/attributes giving the root .gitignore a working-tree-encoding" \
+    hk_refused "Refusing to commit: $UPL_M_ATTR" -m "chore: info attribute"
+hk_restore
+printf '%s\n' '*.md text' >"$WORK/.gitattributes"
+w add -- .gitattributes
+hk_stage
+expect_ok "D2: git commit accepts a .gitattributes without filter or encoding for the root .gitignore" \
+    hk_accepted "chore: attributes"
+hk_restore
+
+# --- D3: branches -----------------------------------------------------
+w switch -q main
+mk_src docs/hk_main.md "main"
+w add -- docs/hk_main.md
+expect_ok "git commit on main refused with the message of the earlier hook (D3)" \
+    hk_refused "$HK_M_MAIN" -m "docs: on main"
+w reset -q --hard
+rm -f "$WORK/docs/hk_main.md"
+hk_restore
+# CR-6009: a tag named main does not hide the branch main.
+HK_MAIN_SHA="$(w rev-parse refs/heads/main)"
+w tag main
+w switch -q main
+mk_src docs/hk_main.md "main"
+w add -- docs/hk_main.md
+expect_ok "git commit on main refused also while a tag is named main (CR-6009)" \
+    hk_refused "$HK_M_MAIN" -m "docs: on main with a tag"
+w reset -q --hard "$HK_MAIN_SHA"
+rm -f "$WORK/docs/hk_main.md"
+w tag -d main >/dev/null
+hk_restore
+expect_eq "  branch main unchanged, no tag main left" "$HK_MAIN_SHA:" \
+    "$(w rev-parse refs/heads/main):$(w tag -l main)"
+# SR-6106: a branch named main in another letter case is refused like
+# main (on a file system that ignores the case it is the ref of main).
+for b in Main MAIN; do
+    w branch "$b" "$HK_MAIN_SHA"
+    w switch -q "$b"
+    mk_src docs/hk_main.md "$b"
+    w add -- docs/hk_main.md
+    expect_ok "git commit on a branch named $b refused like one on main (SR-6106)" \
+        hk_refused "$HK_M_MAIN" -m "docs: on $b"
+    w reset -q --hard
+    rm -f "$WORK/docs/hk_main.md"
+    hk_restore
+    w branch -q -D "$b"
+done
+expect_eq "  branch main unchanged, no branch Main or MAIN left" "$HK_MAIN_SHA:" \
+    "$(w rev-parse refs/heads/main):$(w branch --list Main MAIN)"
+w switch -q -c hk_feature
+hk_stage
+expect_ok "git commit on a branch that is not a develop branch accepted (D3: the hook refuses main only)" \
+    hk_accepted "docs: feature branch"
+mk_src local/hk_feat.txt "secret"
+w add -f -- local/hk_feat.txt
+expect_ok "git commit on that branch refuses a staged forbidden file (D3: content checks on every branch)" \
+    hk_refused "$HK_M_FORB" -m "feat: feature branch"
+hk_restore
+w branch -q -D hk_feature
+w switch -q --detach HEAD
+mk_src local/hk_det.txt "secret"
+w add -f -- local/hk_det.txt
+expect_ok "git commit on a detached HEAD refuses a staged forbidden file (D3)" \
+    hk_refused "$HK_M_FORB" -m "feat: detached"
+hk_restore
+expect_eq "back on today's branch after the branch rows" "$TODAY_BRANCH" "$(w symbolic-ref --short HEAD)"
+
+# --- H3, D4: commit-msg -----------------------------------------------
+# hk_types_ok: each type, with and without a scope, is accepted.
+hk_types_ok() {
+    local t
+    for t in feat fix refactor test docs build chore perf; do
+        hk_stage
+        hk_accepted "$t: hook subject" || return 1
+        hk_stage
+        hk_accepted "$t(hk): hook subject with a scope" || return 1
+    done
+}
+expect_ok "commit-msg accepts every type of the convention, with and without a scope (H3)" hk_types_ok
+hk_restore
+for s in "added feature" "feature: unknown type" "Feat: letter case" "feat:no space" "feat(): empty scope" \
+    "feat: " "feat x"; do
+    hk_stage
+    expect_ok "commit-msg refuses the subject '$s' (H3)" hk_refused "$HK_M_MSG" -m "$s"
+    hk_restore
+done
+hk_stage
+expect_ok "commit-msg: 'feat:' and two spaces (git drops trailing spaces) never recorded outside the convention (H3)" \
+    hk_msg_inv -m "feat:  "
+hk_restore
+printf '%s\n' "feat: from a file" "" "body text" >"$TMP/hk_msg_ok.txt"
+hk_stage
+expect_ok "commit-msg accepts a message file (-F) with a subject of the convention (H3)" \
+    hk_ok_as "feat: from a file" -F "$TMP/hk_msg_ok.txt"
+hk_restore
+printf '%s\n' "added from a file" "" "feat: in the body" >"$TMP/hk_msg_bad.txt"
+hk_stage
+expect_ok "commit-msg refuses a message file (-F) whose subject is outside the convention (H3)" \
+    hk_refused "$HK_M_MSG" -F "$TMP/hk_msg_bad.txt"
+hk_restore
+hk_stage
+expect_ok "commit-msg accepts leading blank lines before the subject (-m, H3)" \
+    hk_ok_as "feat: after blank lines" -m "$(printf '\n\nfeat: after blank lines')"
+hk_restore
+printf '%s\n' "" "" "feat: blank lines and a comment line" "" "# a comment line" "body" >"$TMP/hk_msg_c.txt"
+hk_stage
+expect_ok "commit-msg accepts a message file with leading blank lines and a comment line in the body (H3)" \
+    hk_ok_as "feat: blank lines and a comment line" -F "$TMP/hk_msg_c.txt"
+hk_restore
+hk_stage
+expect_ok "commit-msg accepts a subject after a line of white space only (-m, H3)" \
+    hk_ok_as "feat: after a white-space line" -m "$(printf ' \t\nfeat: after a white-space line')"
+hk_restore
+# Comment lines count as text in every mode: the first line with a
+# character other than white space is the subject.
+printf '%s\n' "# a comment line" "feat: below a comment line" >"$TMP/hk_msg_lc.txt"
+hk_stage
+expect_ok "commit-msg refuses a message file whose first line is a comment (-F, git keeps it; H3)" \
+    hk_refused "$HK_M_MSG" -F "$TMP/hk_msg_lc.txt"
+hk_restore
+hk_stage
+expect_ok "commit-msg refuses the same file with --cleanup=strip (comment lines count as text in every mode, H3)" \
+    hk_refused "$HK_M_MSG" --cleanup=strip -F "$TMP/hk_msg_lc.txt"
+hk_restore
+hk_stage
+expect_ok "commit-msg refuses a first line that is a comment (-m, H3)" \
+    hk_refused "$HK_M_MSG" -m "$(printf '# a comment line\nfeat: below a comment line')"
+hk_restore
+hk_stage
+HK_GIT=(git -c core.commentChar=';' -C "$WORK")
+expect_ok "commit-msg refuses a leading comment line with another core.commentChar (H3)" \
+    hk_refused "$HK_M_MSG" --cleanup=strip -m "$(printf '; a note\nfeat: below a note')"
+hk_restore
+# No core.commentChar handling: with the letter f as comment character
+# git strips the line "feat: ..." that the hook checked (documented
+# limit).
+hk_stage
+HK_GIT=(git -c core.commentChar=f -C "$WORK")
+expect_ok "core.commentChar=f: git records the line below the checked subject (documented limit)" \
+    hk_ok_as "added below" --cleanup=strip -m "$(printf 'feat: stripped by git\nadded below')"
+hk_restore
+# Editors that write a subject above the comment lines of git.
+printf '%s\n' '#!/bin/sh' '{ printf "%s\n" "feat: written in the editor"; cat "$1"; } >"$1.hk" && mv "$1.hk" "$1"' \
+    >"$TMP/hk_editor_ok"
+printf '%s\n' '#!/bin/sh' '{ printf "%s\n" "written in the editor"; cat "$1"; } >"$1.hk" && mv "$1.hk" "$1"' \
+    >"$TMP/hk_editor_bad"
+chmod +x "$TMP/hk_editor_ok" "$TMP/hk_editor_bad"
+hk_stage
+HK_GIT=(env GIT_EDITOR="$TMP/hk_editor_ok" git -C "$WORK")
+expect_ok "commit-msg accepts a subject written in the editor above the comment lines of git (H3)" \
+    hk_ok_as "feat: written in the editor"
+hk_restore
+hk_stage
+HK_GIT=(env GIT_EDITOR="$TMP/hk_editor_bad" git -C "$WORK")
+expect_ok "commit-msg refuses a subject outside the convention written in the editor (H3)" hk_refused "$HK_M_MSG"
+hk_restore
+# An editor that writes the subject below the comment lines of git:
+# refused (the first line is a comment line; documented).
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "feat: below the comment lines" >>"$1"' >"$TMP/hk_editor_below"
+chmod +x "$TMP/hk_editor_below"
+hk_stage
+HK_GIT=(env GIT_EDITOR="$TMP/hk_editor_below" git -C "$WORK")
+expect_ok "commit-msg refuses a subject written in the editor below the comment lines of git (H3)" \
+    hk_refused "$HK_M_MSG"
+hk_restore
+hk_stage
+expect_ok "commit-msg refuses a fixup! subject (D4: no exceptions)" hk_refused "$HK_M_MSG" --fixup=HEAD
+hk_restore
+mk_src local/hk_nv.txt "secret"
+w add -f -- local/hk_nv.txt
+expect_ok "git commit --no-verify skips both hooks (documented, D8)" \
+    hk_ok_as "outside the convention" --no-verify -m "outside the convention"
+hk_restore
+# Merge (D4, D5): commit-msg runs for git merge; pre-commit does not
+# (no pre-merge-commit hook, documented limit D5).
+w switch -q -c hk_side
+hk_stage
+w commit -q --no-verify -m "docs: side change"
+mk_src local/hk_side.txt "secret"
+w add -f -- local/hk_side.txt
+w commit -q --no-verify -m "chore: forbidden file committed without the checks (fixture)"
+HK_SIDE_BAD="$(w rev-parse HEAD)"
+w switch -q "$TODAY_BRANCH"
+mk_src docs/hk/main_side.md "main side"
+w add -- docs/hk/main_side.md
+w commit -q --no-verify -m "docs: main side"
+HK_PRE_MERGE="$(w rev-parse HEAD)"
+# hk_merge_refused: git merge with its default subject is refused by
+# commit-msg; HEAD unchanged.
+hk_merge_refused() {
+    if w merge --no-ff --no-edit hk_side >"$HK_LOG" 2>&1; then cat "$HK_LOG"; echo "unexpected success"; return 1; fi
+    cat "$HK_LOG"
+    grep -qE -- "$HK_M_MSG" "$HK_LOG" || { echo "message '$HK_M_MSG' not found"; return 1; }
+    [[ "$(w rev-parse HEAD)" == "$HK_PRE_MERGE" ]] || { echo "HEAD changed"; return 1; }
+}
+expect_ok "git merge with the default subject 'Merge branch ...' refused by commit-msg (D4)" hk_merge_refused
+w merge --abort >/dev/null 2>&1
+w reset -q --hard "$HK_PRE_MERGE"
+expect_ok "git merge with a subject of the convention accepted (D4)" \
+    w merge -q --no-ff -m "chore: merge hk_side" hk_side
+expect_eq "  the forbidden file of the side branch is in the merge commit (no pre-merge-commit: documented limit, D5)" \
+    local/hk_side.txt "$(w ls-tree -r --name-only HEAD -- local/hk_side.txt)"
+hk_restore
+# git revert, git cherry-pick, git am and git rebase make commits that
+# pass no hook (documented limit, measured with the installed git).
+w reset -q --hard "$HK_PRE_MERGE"
+expect_ok "git revert commits its default subject 'Revert ...' (no hook runs: documented limit)" \
+    hk_ok_cmd 'Revert "docs: main side"' revert --no-edit HEAD
+hk_restore
+expect_ok "git cherry-pick commits a forbidden file of another branch (no hook runs: documented limit)" \
+    hk_ok_cmd "chore: forbidden file committed without the checks (fixture)" cherry-pick "$HK_SIDE_BAD"
+expect_eq "  the forbidden file is in HEAD" local/hk_side.txt "$(w ls-tree -r --name-only HEAD -- local/hk_side.txt)"
+hk_restore
+w format-patch -1 --stdout "$HK_SIDE_BAD" >"$TMP/hk_side.patch"
+expect_ok "git am commits a forbidden file from a patch (no hook runs: documented limit)" \
+    hk_ok_cmd "chore: forbidden file committed without the checks (fixture)" am -q "$TMP/hk_side.patch"
+expect_eq "  the forbidden file is in HEAD" local/hk_side.txt "$(w ls-tree -r --name-only HEAD -- local/hk_side.txt)"
+hk_restore
+w reset -q --hard "$HK_PRE_MERGE"
+expect_ok "git rebase replays a commit with a forbidden file (no hook runs: documented limit)" \
+    w rebase -q "$TODAY_BRANCH" hk_side
+expect_eq "  the rebased branch holds the forbidden file in a new commit" "local/hk_side.txt:new" \
+    "$(w ls-tree -r --name-only hk_side -- local/hk_side.txt):$([[ "$(w rev-parse hk_side)" != "$HK_SIDE_BAD" ]] && echo new || echo same)"
+hk_restore
+w branch -q -D hk_side
+
+# --- H5: fail closed --------------------------------------------------
+rm -f "$WORK/common/scripts/git_workflow.sh"
+hk_stage
+expect_ok "pre-commit refuses when git_workflow.sh is missing (H5)" \
+    hk_refused "$HK_M_FAIL" -m "docs: script missing"
+hk_restore
+chmod -x "$WORK/common/scripts/git_workflow.sh"
+hk_stage
+expect_ok "pre-commit refuses when git_workflow.sh is not executable (H5)" \
+    hk_refused "$HK_M_FAIL" -m "docs: script not executable"
+hk_restore
+# The script is there but cannot run (no interpreter), is killed, or
+# exits non-zero without a message.
+printf '#!%s\n' "$TMP/hk_no_interpreter" >"$WORK/common/scripts/git_workflow.sh"
+hk_stage
+expect_ok "pre-commit refuses when git_workflow.sh cannot run (no interpreter, H5)" \
+    hk_refused "$HK_M_FAIL_RUN" -m "docs: script cannot run"
+hk_restore
+printf '#!/bin/sh\nkill -9 $$\n' >"$WORK/common/scripts/git_workflow.sh"
+hk_stage
+expect_ok "pre-commit refuses when git_workflow.sh is killed (H5)" \
+    hk_refused "$HK_M_FAIL_RUN" -m "docs: script killed"
+hk_restore
+printf '#!/bin/sh\necho "hk silent exit" >&2\nexit 3\n' >"$WORK/common/scripts/git_workflow.sh"
+hk_stage
+expect_ok "pre-commit refuses when git_workflow.sh exits 3 (H5)" \
+    hk_refused 'hk silent exit' -m "docs: script exits 3"
+expect_eq "  no message about a script that could not run (exit status below 126)" 0 \
+    "$(grep -cE -- "$HK_M_FAIL_RUN|$HK_M_FAIL" "$HK_LOG")"
+hk_restore
+# commit-msg alone: a hooks directory with only a call of it.
+mkdir -p "$TMP/hk_cm_only"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$WORK/common/hooks/commit-msg" >"$TMP/hk_cm_only/commit-msg"
+chmod +x "$TMP/hk_cm_only/commit-msg"
+rm -f "$WORK/common/scripts/git_workflow.sh"
+hk_stage
+HK_GIT=(git -c core.hooksPath="$TMP/hk_cm_only" -C "$WORK")
+expect_ok "commit-msg refuses when git_workflow.sh is missing (H5)" \
+    hk_refused "$HK_M_FAIL" -m "docs: script missing"
+hk_restore
+# A reader missing in the working tree only differs from the index
+# (SR-6003); missing in both, its caller refuses (H5).
+for s in upload_list.sh hdl_categories.sh; do
+    rm -f "$WORK/common/scripts/$s"
+    hk_stage
+    expect_ok "pre-commit refuses when the reader $s is missing in the working tree (D1 line, SR-6003)" \
+        hk_refused "$(hk_d1 "common/scripts/$s")" -m "docs: reader missing"
+    hk_restore
+    w rm -q -- "common/scripts/$s"
+    hk_stage
+    case "$s" in
+        upload_list.sh) p="$HK_M_RDR_LIST" ;;
+        *) p="$HK_M_RDR_CAT" ;;
+    esac
+    expect_ok "pre-commit refuses when the reader $s is missing in the index and the working tree (H5)" \
+        hk_refused "$p" -m "docs: reader removed"
+    hk_restore
+done
+# A clone with its own object files (no hard links to the test
+# repository), for objects that cannot be read.
+HKC="$TMP/hk_corrupt"
+rm -rf "$HKC"
+expect_ok "fixture: clone without hard links" git clone -q --no-local "$WORK" "$HKC"
+expect_ok "fixture: make git-hooks-install in the clone" make -C "$HKC" --no-print-directory git-hooks-install
+# hk_corrupt <repository> <object id>: overwrite the loose object.
+hk_corrupt() {
+    local obj="$1/.git/objects/$(printf '%s' "$2" | cut -c1-2)/$(printf '%s' "$2" | cut -c3-)"
+    [[ -f "$obj" ]] || { echo "no loose object $2"; return 1; }
+    chmod u+w "$obj" && printf '%s\n' "not a git object" >"$obj"
+}
+mkdir -p "$HKC/$HK_TB"
+printf '%s\n' "$PH" "// unreadable object fixture" >"$HKC/$HK_TB/fc.sv"
+git -C "$HKC" add -- "$HK_TB/fc.sv"
+HK_BLOB="$(git -C "$HKC" rev-parse ":$HK_TB/fc.sv")"
+expect_ok "fixture: the staged object of an HDL file corrupted" hk_corrupt "$HKC" "$HK_BLOB"
+expect_ok "fixture: git cannot read it" bash -c '! git -C "$1" cat-file blob "$2" >/dev/null 2>&1' _ "$HKC" "$HK_BLOB"
+HK_GIT=(git -C "$HKC")
+expect_ok "pre-commit refuses when it cannot read a staged file, and names it (H5)" \
+    hk_refused "$(printf "$HK_M_READ" "$HK_TB/fc.sv")" -m "feat: unreadable object"
+git -C "$HKC" rm -q --cached -- "$HK_TB/fc.sv"
+rm -f "$HKC/$HK_TB/fc.sv"
+mkdir -p "$HKC/docs/hk"
+printf '%s\n' "tree fixture" >"$HKC/docs/hk/tree.md"
+git -C "$HKC" add -- docs/hk/tree.md
+git -C "$HKC" commit -q --no-verify -m "docs: tree fixture"
+expect_ok "fixture: the tree of HEAD corrupted" hk_corrupt "$HKC" "$(git -C "$HKC" rev-parse 'HEAD^{tree}')"
+printf '%s\n' "second" >"$HKC/docs/hk/tree2.md"
+git -C "$HKC" add -- docs/hk/tree2.md
+expect_ok "pre-commit refuses when it cannot list the staged paths (tree of HEAD unreadable, H5)" \
+    hk_refused "$HK_M_LIST" -m "docs: unreadable tree"
+HK_GIT=(git -C "$WORK")
+rm -rf "$HKC"
+
+# --- Hooks inactive, make git-hooks-install and -status (D8, H3, H4) --
+w config --unset core.hooksPath
+mk_src local/hk_in.txt "secret"
+w add -f -- local/hk_in.txt
+expect_ok "hooks inactive: a plain git commit is not checked (documented limit, D8)" \
+    hk_ok_as "outside the convention" -m "outside the convention"
+hk_restore
+mk_src local/hk_in.txt "secret"
+w add -f -- local/hk_in.txt
+expect_ok "hooks inactive: make git-commit still refuses by its own checks (H4)" hk_make_refused "$HK_M_FORB"
+hk_restore
+mk_src docs/hk/in.md "in"
+# hk_make_quiet: make git-commit commits and prints nothing about hooks.
+hk_make_quiet() {
+    mk git-commit MSG="docs: inactive check" >"$HK_MK_LOG" 2>&1 || { cat "$HK_MK_LOG"; return 1; }
+    cat "$HK_MK_LOG"
+    if grep -qi 'hook' "$HK_MK_LOG"; then echo "hooks mentioned"; return 1; fi
+}
+expect_ok "hooks inactive: make git-commit commits without a warning about the hooks (D8)" hk_make_quiet
+hk_restore
+mkdir -p "$WORK/.git/hooks"
+printf '#!/bin/sh\nexit 0\n' >"$WORK/.git/hooks/commit-msg"
+chmod +x "$WORK/.git/hooks/commit-msg"
+expect_fail "git-hooks-install refuses an active .git/hooks/commit-msg without FORCE (H3)" "will be disabled" \
+    mk git-hooks-install
+expect_ok "git-hooks-install with FORCE=1 over .git/hooks/commit-msg" mk git-hooks-install FORCE=1
+rm -f "$WORK/.git/hooks/commit-msg"
+expect_eq "  core.hooksPath common/hooks" common/hooks "$(w config --get core.hooksPath)"
+# hk_status_three: git-hooks-status is ACTIVE and names the three hooks.
+hk_status_three() {
+    local h rc=0
+    mk git-hooks-status >"$HK_MK_LOG" 2>&1
+    cat "$HK_MK_LOG"
+    grep -q "Hook Status: ACTIVE" "$HK_MK_LOG" || { echo "not ACTIVE"; rc=1; }
+    for h in pre-commit commit-msg pre-push; do
+        grep -qF -- "$h" "$HK_MK_LOG" || { echo "$h not named"; rc=1; }
+    done
+    return $rc
+}
+expect_ok "git-hooks-status ACTIVE names pre-commit, commit-msg and pre-push (H3)" hk_status_three
+chmod -x "$WORK/common/hooks/commit-msg"
+expect_ok "git-hooks-status not ACTIVE while commit-msg is not executable (H3)" \
+    bash -c '! make -C "$1" --no-print-directory git-hooks-status | grep -q "Hook Status: ACTIVE"' _ "$WORK"
+hk_restore
+# A hook file missing or not executable in the working tree: git skips
+# it, the hook that runs refuses the commit (H5).
+rm -f "$WORK/common/hooks/commit-msg"
+hk_stage
+expect_ok "without common/hooks/commit-msg pre-commit refuses the commit and names the file (H5)" \
+    hk_refused "$(printf "$HK_M_HOOKFILE" commit-msg)" -m "outside the convention"
+hk_restore
+rm -f "$WORK/common/hooks/pre-commit"
+mk_src local/hk_hf.txt "secret"
+w add -f -- local/hk_hf.txt
+expect_ok "without common/hooks/pre-commit commit-msg refuses the commit and names the file (H5)" \
+    hk_refused "$(printf "$HK_M_HOOKFILE" pre-commit)" -m "feat: without pre-commit"
+hk_restore
+chmod -x "$WORK/common/hooks/pre-commit"
+mk_src local/hk_hf.txt "secret"
+w add -f -- local/hk_hf.txt
+expect_ok "with common/hooks/pre-commit not executable commit-msg refuses the commit (H5)" \
+    hk_refused "$(printf "$HK_M_HOOKFILE" pre-commit)" -m "feat: pre-commit not executable"
+hk_restore
+# H7, second half: chmod -x of one hook file in the working tree only.
+chmod -x "$WORK/common/hooks/pre-commit"
+expect_ok "chmod -x of pre-commit, then git commit -a: commit-msg refuses, no commit (H7)" \
+    hk_refused_cmd "$(printf "$HK_M_HOOKFILE" pre-commit)" commit -a -m "feat: pre-commit mode only"
+hk_restore
+chmod -x "$WORK/common/hooks/commit-msg"
+hk_stage
+expect_ok "chmod -x of commit-msg: pre-commit refuses and names commit-msg (H7)" \
+    hk_refused "$(printf "$HK_M_HOOKFILE" commit-msg)" -m "feat: commit-msg mode only"
+hk_restore
+chmod -x "$WORK/common/hooks/pre-push"
+hk_stage
+expect_ok "chmod -x of pre-push: the commit is refused and names pre-push (H7)" \
+    hk_refused "$(printf "$HK_M_HOOKFILE" pre-push)" -m "feat: pre-push mode only"
+hk_restore
+# A clone that has core.hooksPath already runs the checked-out
+# commit-msg (restored by hk_restore), without make git-hooks-install.
+expect_eq "  core.hooksPath unchanged" common/hooks "$(w config --get core.hooksPath)"
+hk_stage
+expect_ok "the checked-out commit-msg refuses a subject outside the convention, without reinstalling (H3)" \
+    hk_refused "$HK_M_MSG" -m "outside the convention"
+hk_restore
+# The hook files in a commit: a changed one stays an executable
+# regular file; deleting one is refused.
+w update-index --chmod=-x -- common/hooks/commit-msg
+expect_ok "git commit refuses a hook file staged without the executable bit (working tree unchanged)" \
+    hk_refused "$HK_M_HOOKCOMMIT" -m "chore: hook mode"
+expect_ok "  the hook file listed" grep -qxF -- "  common/hooks/commit-msg" "$HK_LOG"
+hk_restore
+w rm -q --cached -- common/hooks/pre-push
+expect_ok "git commit refuses a hook file removed from the index (kept on disk) (D1 line, SR-6003)" \
+    hk_refused "$(hk_d1 common/hooks/pre-push)" -m "chore: hook untracked"
+hk_restore
+chmod -x "$WORK/common/hooks/pre-push"
+mk_src docs/hk/mk_hook.md "make after restore"
+expect_ok "make git-commit refuses a hook file that is not executable in the working tree, before staging" \
+    hk_make_refused "$(printf "$HK_M_HOOKFILE" pre-push)"
+chmod +x "$WORK/common/hooks/pre-push"
+expect_ok "  make git-commit commits once the hook file is executable again (H7)" \
+    mk git-commit MSG="docs: hook file restored"
+expect_eq "  the commit holds the change" "docs: hook file restored|docs/hk/mk_hook.md" \
+    "$(w log -1 --format=%s)|$(hk_files)"
+hk_restore
+chmod -x "$WORK/common/hooks/pre-push"
+w add -- common/hooks/pre-push
+expect_eq "fixture: pre-push staged with mode 100644" 100644 "$(w ls-files -s -- common/hooks/pre-push | cut -c1-6)"
+expect_ok "chmod -x and git add of pre-push: refused by the hook-file check of the working tree (H7)" \
+    hk_refused "$(printf "$HK_M_HOOKFILE" pre-push)" -m "chore: hook mode by add"
+chmod +x "$WORK/common/hooks/pre-push"
+expect_ok "  then chmod +x in the working tree only: refused by the index-mode check (H7)" \
+    hk_refused "$HK_M_HOOKCOMMIT" -m "chore: hook mode by add"
+expect_ok "  the hook file listed" grep -qxF -- "  common/hooks/pre-push" "$HK_LOG"
+hk_restore
+w update-index --add --cacheinfo "120000,$(printf '%s' hk_target | w hash-object -w --stdin),common/hooks/pre-push"
+expect_ok "git commit refuses a symbolic link staged at a hook path (working tree unchanged) (D1 line, SR-6003)" \
+    hk_refused "$(hk_d1 common/hooks/pre-push)" -m "chore: hook link staged"
+hk_restore
+# The same link entry, the working-tree pre-push an executable regular
+# file with the bytes of the link target: D1 still refuses, it wants a
+# regular file in both views (the index-mode check behind it is reached
+# only by a mode change, the rows above).
+w update-index --add --cacheinfo "120000,$(printf '%s' hk_target | w hash-object -w --stdin),common/hooks/pre-push"
+printf '%s' hk_target >"$WORK/common/hooks/pre-push"
+expect_ok "git commit refuses a symbolic link staged at a hook path, the working tree with its bytes (D1 line, SR-6003)" \
+    hk_refused "$(hk_d1 common/hooks/pre-push)" -m "chore: hook link staged, same bytes"
+hk_restore
+rm -f "$WORK/common/hooks/pre-push"
+expect_ok "make git-commit refuses a hook file deleted in the working tree, before staging" \
+    hk_make_refused "$(printf "$HK_M_HOOKFILE" pre-push)"
+hk_restore
+printf '%s\n' '# hook note' >>"$WORK/common/hooks/pre-push"
+w add -- common/hooks/pre-push
+expect_ok "git commit accepts a changed hook file that stays executable" hk_accepted "chore: hook note"
+hk_restore
+# H7, second half: a hook file of the working tree that is a symbolic
+# link is not a regular file; the hooks refuse (git still runs it).
+cp "$WORK/common/hooks/pre-push" "$TMP/hk_pre_push_copy"
+rm -f "$WORK/common/hooks/pre-push"
+ln -s "$TMP/hk_pre_push_copy" "$WORK/common/hooks/pre-push"
+hk_stage
+expect_ok "git commit refuses while a hook file is a symbolic link in the working tree (H7)" \
+    hk_refused "$(printf "$HK_M_HOOKFILE" pre-push)" -m "docs: hook link"
+expect_ok "git-hooks-status not ACTIVE while pre-push is a symbolic link, and names it (CR-6005)" \
+    bash -c 'out="$(make -C "$1" --no-print-directory git-hooks-status 2>&1)"; printf "%s\n" "$out";
+        ! grep -q "Hook Status: ACTIVE" <<<"$out" && grep -qE "$2" <<<"$out"' _ "$WORK" "$HK_M_STATUS_LINK"
+hk_restore
+expect_eq "  hook file restored as a regular file" yes \
+    "$([[ -f "$WORK/common/hooks/pre-push" && ! -L "$WORK/common/hooks/pre-push" ]] && echo yes || echo no)"
+rm -f "$TMP/hk_pre_push_copy"
+# CR-6103: make git-hooks-install refuses a hook file that is not a
+# regular file before any chmod (the link target keeps its mode); the
+# status says to restore a hook file that is not a regular file or
+# missing.
+cp "$WORK/common/hooks/pre-push" "$TMP/hk_pp_target"
+chmod 644 "$TMP/hk_pp_target"
+rm -f "$WORK/common/hooks/pre-push"
+ln -s "$TMP/hk_pp_target" "$WORK/common/hooks/pre-push"
+chmod -x "$WORK/common/hooks/pre-commit"
+expect_fail "git-hooks-install refuses a hook file that is a symbolic link (CR-6103)" "$HK_M_INST_LINK" \
+    mk git-hooks-install
+expect_eq "  no chmod: the link target and pre-commit (checked first) not executable, core.hooksPath unchanged" \
+    "no:no:common/hooks" \
+    "$([[ -x "$TMP/hk_pp_target" ]] && echo yes || echo no):$([[ -x "$WORK/common/hooks/pre-commit" ]] && echo yes || echo no):$(w config --get core.hooksPath)"
+chmod +x "$WORK/common/hooks/pre-commit"
+expect_ok "git-hooks-status says to restore pre-push while it is a symbolic link (CR-6103)" \
+    bash -c 'make -C "$1" --no-print-directory git-hooks-status 2>&1 | grep -qE "$2"' _ "$WORK" "$HK_M_STATUS_LINK_ADV"
+hk_restore
+rm -f "$TMP/hk_pp_target"
+rm -f "$WORK/common/hooks/pre-push"
+expect_ok "git-hooks-status says to restore pre-push while it is missing (CR-6103)" \
+    bash -c 'make -C "$1" --no-print-directory git-hooks-status 2>&1 | grep -qE "$2"' _ "$WORK" "$HK_M_STATUS_MISS_ADV"
+hk_restore
+expect_eq "  hook files restored, executable regular files" yes \
+    "$([[ -f "$WORK/common/hooks/pre-push" && ! -L "$WORK/common/hooks/pre-push" && -x "$WORK/common/hooks/pre-push" && -x "$WORK/common/hooks/pre-commit" ]] && echo yes || echo no)"
+# CR-6203 (b): install with a hook file missing refuses before any chmod.
+rm -f "$WORK/common/hooks/pre-push"
+chmod -x "$WORK/common/hooks/pre-commit"
+expect_fail "git-hooks-install refuses a missing hook file (CR-6203)" "$HK_M_INST_MISS" mk git-hooks-install
+expect_eq "  no chmod: pre-commit (checked first) not executable, core.hooksPath unchanged" "no:common/hooks" \
+    "$([[ -x "$WORK/common/hooks/pre-commit" ]] && echo yes || echo no):$(w config --get core.hooksPath)"
+hk_restore
+expect_eq "  hook files restored, executable regular files" yes \
+    "$([[ -f "$WORK/common/hooks/pre-push" && -x "$WORK/common/hooks/pre-push" && -x "$WORK/common/hooks/pre-commit" ]] && echo yes || echo no)"
+# When neither hook runs, nothing is checked (documented limit).
+chmod -x "$WORK/common/hooks/pre-commit" "$WORK/common/hooks/commit-msg"
+mk_src local/hk_hf.txt "secret"
+w add -f -- local/hk_hf.txt
+expect_ok "neither hook executable: a forbidden file and a subject outside the convention commit (documented limit)" \
+    hk_ok_as "outside the convention" -m "outside the convention"
+expect_ok "  git skips a hook file that is not executable with a hint only" \
+    grep -qF -- "hook was ignored because it's not set as executable" "$HK_LOG"
+hk_restore
+rm -f "$WORK/common/hooks/commit-msg"
+expect_ok "git-hooks-status not ACTIVE while commit-msg is missing and names it (H7)" \
+    bash -c 'out="$(make -C "$1" --no-print-directory git-hooks-status 2>&1)"; printf "%s\n" "$out";
+        ! grep -q "Hook Status: ACTIVE" <<<"$out" && grep -q "^commit-msg" <<<"$out"' _ "$WORK"
+hk_restore
+# Script contract toward the hooks: refusals exit below 126; wrong
+# arguments and an unknown entry point exit non-zero.
+# hk_exit_in <lo> <hi> <command...>: the exit status is in [lo, hi].
+hk_exit_in() {
+    local lo="$1" hi="$2" st=0
+    shift 2
+    "$@" >"$HK_LOG" 2>&1 || st=$?
+    cat "$HK_LOG"
+    (( st >= lo && st <= hi )) || { echo "exit status $st, expected $lo..$hi"; return 1; }
+}
+HK_SCRIPT="$WORK/common/scripts/git_workflow.sh"
+printf '%s\n' "added outside the convention" >"$TMP/hk_msg_bad1.txt"
+expect_ok "git_workflow.sh hook-commit-msg refuses with an exit status from 1 to 125" \
+    hk_exit_in 1 125 "$HK_SCRIPT" hook-commit-msg "$TMP/hk_msg_bad1.txt"
+expect_ok "git_workflow.sh hook-commit-msg without a message file exits 1 to 125" \
+    hk_exit_in 1 125 "$HK_SCRIPT" hook-commit-msg
+expect_ok "git_workflow.sh hook-commit-msg with two arguments exits 1 to 125" \
+    hk_exit_in 1 125 "$HK_SCRIPT" hook-commit-msg "$TMP/hk_msg_ok.txt" "$TMP/hk_msg_ok.txt"
+expect_ok "git_workflow.sh hook-pre-commit with an argument exits 1 to 125" \
+    hk_exit_in 1 125 "$HK_SCRIPT" hook-pre-commit extra
+expect_ok "git_workflow.sh with an unknown entry point exits 1 to 125" \
+    hk_exit_in 1 125 "$HK_SCRIPT" hook-unknown
+expect_ok "git_workflow.sh hook-pre-commit with an empty argument exits 1 to 125" \
+    hk_exit_in 1 125 "$HK_SCRIPT" hook-pre-commit ""
+expect_ok "git_workflow.sh hook-commit-msg with an empty argument: cannot read the message file" \
+    hk_exit_in 1 125 "$HK_SCRIPT" hook-commit-msg ""
+expect_ok "  the message names the message file" grep -qF -- "$HK_M_MSGFILE" "$HK_LOG"
+mkdir -p "$TMP/hk_msg_dir"
+expect_ok "git_workflow.sh hook-commit-msg with a directory: cannot read the message file" \
+    hk_exit_in 1 125 "$HK_SCRIPT" hook-commit-msg "$TMP/hk_msg_dir"
+expect_ok "  the message names the message file" grep -qF -- "$HK_M_MSGFILE" "$HK_LOG"
+expect_ok "git_workflow.sh hook-commit-msg with a missing file: cannot read the message file" \
+    hk_exit_in 1 125 "$HK_SCRIPT" hook-commit-msg "$TMP/hk_msg_missing.txt"
+expect_ok "  the message names the message file" grep -qF -- "$HK_M_MSGFILE" "$HK_LOG"
+mk_src local/hk_hf.txt "secret"
+w add -f -- local/hk_hf.txt
+expect_ok "git_workflow.sh hook-pre-commit refuses a staged forbidden file with an exit status from 1 to 125" \
+    hk_exit_in 1 125 "$HK_SCRIPT" hook-pre-commit
+hk_restore
+expect_ok "git_workflow.sh hook-commit-msg accepts a message file of the convention (exit 0)" \
+    hk_exit_in 0 0 "$HK_SCRIPT" hook-commit-msg "$TMP/hk_msg_ok.txt"
+# The message rule on the file as git gives it (git's cleanup removes
+# leading blank lines before the hook for -m and -F; CR-6004 b).
+printf '\n \t\nfeat: after blank and white-space lines\n' >"$TMP/hk_msg_ws.txt"
+expect_ok "hook-commit-msg accepts a good subject after blank and white-space-only lines" \
+    hk_exit_in 0 0 "$HK_SCRIPT" hook-commit-msg "$TMP/hk_msg_ws.txt"
+printf '\n\n# a comment line\nfeat: below a comment line\n' >"$TMP/hk_msg_bc.txt"
+expect_ok "hook-commit-msg refuses a comment line after blank lines" \
+    hk_exit_in 1 125 "$HK_SCRIPT" hook-commit-msg "$TMP/hk_msg_bc.txt"
+expect_ok "  with the line of the convention" grep -qE -- "$HK_M_MSG" "$HK_LOG"
+hk_stage
+expect_ok "git commit --cleanup=verbatim: blank and white-space lines before a good subject accepted" \
+    hk_ok_as "feat: verbatim subject" --cleanup=verbatim -m "$(printf '\n \t\nfeat: verbatim subject')"
+expect_eq "  git kept the leading lines" "$(printf '\n \t\nfeat: verbatim subject')" "$(w log -1 --format=%B)"
+hk_restore
+hk_stage
+expect_ok "git commit --cleanup=verbatim: a comment line after blank lines refused" \
+    hk_refused "$HK_M_MSG" --cleanup=verbatim -F "$TMP/hk_msg_bc.txt"
+hk_restore
+# SR-6006: the blank-line test does not depend on the locale: a first
+# line that holds only U+3000 (IDEOGRAPHIC SPACE) is text.
+printf '\343\200\200\nfeat: below an ideographic space\n' >"$TMP/hk_msg_u3000.txt"
+if [[ -n "$UTF8_LOC" ]]; then
+    expect_ok "SR-6006: in $UTF8_LOC hook-commit-msg refuses a first line that holds only U+3000" \
+        hk_exit_in 1 125 env LC_ALL="$UTF8_LOC" "$HK_SCRIPT" hook-commit-msg "$TMP/hk_msg_u3000.txt"
+    hk_stage
+    HK_GIT=(env LC_ALL="$UTF8_LOC" git -C "$WORK")
+    expect_ok "SR-6006: git commit -F in $UTF8_LOC with a first line that holds only U+3000 refused" \
+        hk_refused "$HK_M_MSG" -F "$TMP/hk_msg_u3000.txt"
+    hk_restore
+else
+    echo "[NOT TESTED] SR-6006 rows: no UTF-8 locale in 'locale -a'."
+fi
+expect_ok "SR-6006: in the C locale hook-commit-msg refuses the same file" \
+    hk_exit_in 1 125 env LC_ALL=C "$HK_SCRIPT" hook-commit-msg "$TMP/hk_msg_u3000.txt"
+# Blank means space, tab and CR only (SR-6006).
+printf ' \t\r\n\nfeat: after a line of space, tab and CR\n' >"$TMP/hk_msg_cr.txt"
+expect_ok "SR-6006: hook-commit-msg skips a line of space, tab and CR before a good subject" \
+    hk_exit_in 0 0 env LC_ALL=C "$HK_SCRIPT" hook-commit-msg "$TMP/hk_msg_cr.txt"
+printf '\v\nfeat: below a vertical tab\n' >"$TMP/hk_msg_vt.txt"
+expect_ok "SR-6006: hook-commit-msg refuses a first line that holds only a vertical tab" \
+    hk_exit_in 1 125 env LC_ALL=C "$HK_SCRIPT" hook-commit-msg "$TMP/hk_msg_vt.txt"
+expect_ok "  with the line of the convention" grep -qE -- "$HK_M_MSG" "$HK_LOG"
+# H4: the commit of make git-commit passes both hooks (spy hooks that
+# run the hooks of the test repository and record name and status).
+mkdir -p "$TMP/hk_spy"
+for h in pre-commit commit-msg; do
+    printf '#!/bin/sh\n"%s" "$@"\ns=$?\necho "%s $s" >>"%s"\nexit $s\n' \
+        "$WORK/common/hooks/$h" "$h" "$TMP/hk_spy.log" >"$TMP/hk_spy/$h"
+    chmod +x "$TMP/hk_spy/$h"
+done
+: >"$TMP/hk_spy.log"
+w config core.hooksPath "$TMP/hk_spy"
+mk_src docs/hk/spy.md "spy"
+expect_ok "make git-commit commits through both hooks (H4)" commit_accepted "docs: through both hooks"
+expect_eq "  pre-commit and commit-msg ran, in this order, with status 0" "pre-commit 0|commit-msg 0" \
+    "$(tr '\n' '|' <"$TMP/hk_spy.log" | sed 's/|$//')"
+expect_ok "fixture: make git-hooks-install FORCE=1 restores core.hooksPath" mk git-hooks-install FORCE=1
+expect_eq "  core.hooksPath common/hooks" common/hooks "$(w config --get core.hooksPath)"
+hk_restore
+
+# --- No leak: names through safe, no file content ---------------------
+mk_src "docs/hk${ESC}[31m.v" "$PH"
+w add -f -- "docs/hk${ESC}[31m.v"
+expect_ok "git commit refuses a file name with ESC (rule 3)" hk_refused "$PROT_MSG" -m "feat: esc name"
+expect_ok "  shown as '?', no raw ESC or CR in the output" hk_safe_listed "$HK_LOG" "  docs/hk?[31m.v: rule 3, "
+hk_restore
+mk_src "docs/hk${C1}x.v" "$PH"
+w add -f -- "docs/hk${C1}x.v"
+expect_ok "git commit refuses a file name with C2 9B (rule 3)" hk_refused "$PROT_MSG" -m "feat: c1 name"
+expect_ok "  shown as '?', no raw C2 9B" hk_safe_listed "$HK_LOG" "  docs/hk?x.v: rule 3, "
+hk_restore
+mk_src "local/hk_nl"$'\n'"x.txt" "secret"
+w add -f -- "local/hk_nl"$'\n'"x.txt"
+expect_ok "git commit refuses a forbidden file with a newline in its name" \
+    hk_refused "$HK_M_FORB" -m "feat: newline name"
+expect_ok "  shown as one line with '?'" listing_ok "$HK_LOG" "  local/hk_nl?x.txt"
+hk_restore
+printf '%s\n' HKLEAKNAME >>"$WORK/$UPL_IMP"
+w add -- "$UPL_IMP"
+expect_ok "git commit refuses a staged refused import list" hk_refused "$UPL_M_LIST" -m "chore: leak list"
+expect_ok "  no line of the list printed" not_in_log "$HK_LOG" HKLEAKNAME
+hk_restore
+printf '%s\n' hkleakwt >>"$WORK/$UPL_IMP"
+hk_stage
+expect_ok "git commit refuses an import list changed in the working tree only (D1)" \
+    hk_refused "$HK_M_D1|$UPL_M_BLOCK" -m "docs: leak d1"
+expect_ok "  no line of the list printed" not_in_log "$HK_LOG" hkleakwt
+hk_restore
+printf '%s\n' "# hk$(printf '\033')[31m note" >>"$WORK/.gitignore"
+w add -- .gitignore
+expect_ok "git commit refuses a staged root .gitignore with ESC" \
+    hk_refused "Refusing to commit: $UPL_M_BYTE" -m "chore: esc in ignore file"
+expect_ok "  no raw ESC or CR printed" listing_ok "$HK_LOG"
+hk_restore
+expect_ok "temp files: none left by the hooks (sandbox TMPDIR empty, no list file in .git)" no_list_files
+expect_eq "temp files: no rtl_git_* file at any depth of .git after the hook rows" "" \
+    "$(find "$WORK/.git" -name 'rtl_git_*' 2>/dev/null)"
+expect_eq "workspace tree clean after the hook checks" "" "$(w status --porcelain)"
+expect_eq "on today's branch after the hook checks" "$TODAY_BRANCH" "$(w symbolic-ref --short HEAD)"
 
 # ============================================================
 # Summary

@@ -22,6 +22,12 @@ shopt -u nocasematch
 #                         branch
 #   changes               Show branch and working tree changes
 #   commit <message>      Stage all changes and commit
+#   hook-pre-commit       Refuse a commit on main, then check what
+#                         the index holds against HEAD (the checks
+#                         of commit; common/hooks/pre-commit)
+#   hook-commit-msg <file>
+#                         Check the subject of a commit message
+#                         (common/hooks/commit-msg)
 #   upload-list           Rewrite the upload list block of the root
 #                         .gitignore from the upload lists
 #   push                  Push the development branch
@@ -34,13 +40,21 @@ RTL_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 REPO_ROOT="$RTL_ROOT"
 
 HOOKS_DIR="$RTL_ROOT/common/hooks"
-HOOKS=(pre-commit pre-push)
+HOOKS=(pre-commit pre-push commit-msg)
 
 # Pathspec modes of the caller would change how git reads the
 # paths below (check-ignore refuses them); every git call here
 # uses the default mode.
 unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS \
     GIT_ICASE_PATHSPECS
+# Replace refs (refs/replace/) would let git read another object than
+# the one the commit records (a staged blob, the tree of HEAD). git
+# reads core.useReplaceRefs after this variable, so a value of true from
+# the configuration (the repository, git -c, GIT_CONFIG_*) turns them on
+# again; every git call goes through g(), whose -c
+# core.useReplaceRefs=false comes last and wins. The variable stays as
+# a second layer.
+export GIT_NO_REPLACE_OBJECTS=1
 
 NL=$'\n'
 C1_SED=$'s/\xc2[\x80-\x9f]/?/g'
@@ -190,7 +204,37 @@ CATEGORY_READER="$SCRIPT_DIR/hdl_categories.sh"
 CATEGORIES_FILE="common/scripts/hdl_categories.txt"
 CATEGORIES=()
 
-g() { git -C "$REPO_ROOT" "$@"; }
+# One set of checks (check_paths), two views of the commit. make
+# git-commit (VIEW=worktree) checks the working tree, which git add -A
+# then stages. The pre-commit hook (VIEW=index) checks the index that
+# git gives the hook (GIT_INDEX_FILE; also the temporary index of
+# git commit -a or git commit <path>): the paths that differ from
+# HEAD, each with its mode and blob there (set_entry); content checks
+# read the staged blob, never the working-tree file.
+VIEW=worktree
+ENTRY_MODE=""
+ENTRY_OID=""
+CONTENT_FILE=""
+BLOB_FILE=""
+EMPTY_OID=""
+# The files that the checks read from the working tree, through their
+# readers (CONTROL_FILES), then the checks themselves (this script, the
+# readers) and the hook files that run them (CHECKER_FILES): in the hook
+# the index must hold the same bytes (require_staged_controls), so that
+# the commit holds what the checks read and the checks that ran.
+CONTROL_FILES=(.gitignore "$UPLOAD_IMPORTS_FILE" "$UPLOAD_RELEASES_FILE" "$LOCAL_PROJECTS_FILE" "$CATEGORIES_FILE")
+CHECKER_FILES=(common/scripts/git_workflow.sh common/scripts/upload_list.sh common/scripts/hdl_categories.sh
+    "${HOOKS[@]/#/common/hooks/}")
+# A record of git diff-index --raw --no-abbrev: BASH_REMATCH 1 is the
+# mode in the index (000000: the commit deletes the path), 2 the blob.
+RAW_PATTERN='^:[0-7]{6} ([0-7]{6}) [0-9a-f]+ ([0-9a-f]+) [A-Z]$'
+# The one line of git ls-files -s for a regular file at stage 0:
+# BASH_REMATCH 2 is the blob, 3 the path.
+STAGE_PATTERN=$'^(100644|100755) ([0-9a-f]+) 0\t(.*)$'
+
+# Every git call of this script goes through g() (no replace refs, see
+# GIT_NO_REPLACE_OBJECTS above).
+g() { git -c core.useReplaceRefs=false -C "$REPO_ROOT" "$@"; }
 die() { echo "[ERROR] $*" >&2; exit 1; }
 info() { echo "[INFO] $*"; }
 
@@ -515,27 +559,73 @@ assistant_path() {
     return "$found"
 }
 
+# set_entry <i>: in the hook (VIEW=index), ENTRY_MODE and ENTRY_OID
+# become the mode and blob that the index holds for paths[i] (arrays
+# modes and oids of cmd_hook_pre_commit). The helpers below take the path
+# being checked and, in the hook, read its entry.
+set_entry() {
+    ENTRY_MODE="${modes[$1]-}"
+    ENTRY_OID="${oids[$1]-}"
+}
+
+# regular_entry <path>: the commit carries a regular file there (not
+# a symbolic link, a directory or a submodule).
+regular_entry() {
+    if [[ "$VIEW" == index ]]; then
+        [[ "$ENTRY_MODE" == 100644 || "$ENTRY_MODE" == 100755 ]]
+    else
+        [[ -f "$REPO_ROOT/$1" && ! -L "$REPO_ROOT/$1" ]]
+    fi
+}
+
+# content_file <path>: set CONTENT_FILE to the file that holds the
+# content to check: the working-tree file, or in the hook a copy of
+# the staged blob (BLOB_FILE, in the git dir). False in both views
+# when the commit carries no regular file there (a symbolic link is
+# not followed); a staged blob that cannot be read stops the check
+# (exit 2, path listed through safe).
+content_file() {
+    regular_entry "$1" || return 1
+    if [[ "$VIEW" != index ]]; then
+        CONTENT_FILE="$REPO_ROOT/$1"
+        return 0
+    fi
+    if ! g cat-file blob "$ENTRY_OID" > "$BLOB_FILE" 2>/dev/null; then
+        safe '[ERROR] Refusing to commit: cannot read the staged file: ' "$1" >&2
+        exit 2
+    fi
+    CONTENT_FILE="$BLOB_FILE"
+}
+
 # empty_gitkeep <path>: a regular file named .gitkeep of size 0.
 empty_gitkeep() {
-    [[ "${1##*/}" == .gitkeep && -f "$REPO_ROOT/$1" &&
-       ! -L "$REPO_ROOT/$1" && ! -s "$REPO_ROOT/$1" ]]
+    [[ "${1##*/}" == .gitkeep ]] || return 1
+    if [[ "$VIEW" == index ]]; then
+        regular_entry "$1" && [[ "$ENTRY_OID" == "$EMPTY_OID" ]]
+    else
+        [[ -f "$REPO_ROOT/$1" && ! -L "$REPO_ROOT/$1" && ! -s "$REPO_ROOT/$1" ]]
+    fi
 }
 
 # negation_gitignore <path>: a .gitignore outside the root (the
 # path has a '/') that holds a negation line. Status only; an
-# unreadable file counts as one (fail closed).
+# unreadable file, and one that is not a regular file (a symbolic
+# link), counts as one (fail closed).
 negation_gitignore() {
     local status=0
     [[ "$1" == */* ]] || return 1
-    LC_ALL=C grep -a -q -E -- "$NEGATION_PATTERN" "$REPO_ROOT/$1" 2>/dev/null ||
+    content_file "$1" || return 0
+    LC_ALL=C grep -a -q -E -- "$NEGATION_PATTERN" "$CONTENT_FILE" 2>/dev/null ||
         status=$?
     (( status != 1 ))
 }
 
 # protected_hdl <path>: the file holds a protected block. Status
-# only, nothing is printed; a missing or unreadable file has none.
+# only, nothing is printed; a missing or unreadable file, and one that
+# is not a regular file (a symbolic link), has none.
 protected_hdl() {
-    LC_ALL=C grep -a -i -q -E -- "$PROTECTED_PATTERN" "$REPO_ROOT/$1" 2>/dev/null
+    content_file "$1" || return 1
+    LC_ALL=C grep -a -i -q -E -- "$PROTECTED_PATTERN" "$CONTENT_FILE" 2>/dev/null
 }
 
 # unstage_hint: printed before a refusal; the index is left as it
@@ -549,9 +639,15 @@ unstage_hint() {
 # leaves out an ignored path that is not in the index (after
 # git rm --cached, for example); check-ignore skips index entries.
 # The ./ prefix keeps a leading ':' from being read as pathspec
-# magic. A failed check exits with status 2.
+# magic. A failed check exits with status 2. In the hook the commit
+# carries what the index holds: every listed path that it does not
+# delete.
 committed() {
     local status=0
+    if [[ "$VIEW" == index ]]; then
+        [[ "$ENTRY_MODE" != 000000 ]]
+        return
+    fi
     [[ -e "$REPO_ROOT/$1" || -L "$REPO_ROOT/$1" ]] || return 1
     printf './%s\0' "$1" | g check-ignore -q -z --stdin || status=$?
     case "$status" in
@@ -638,12 +734,14 @@ local_path() {
         listed_name "${BASH_REMATCH[2]}" ${LOCAL_PROJECTS[@]+"${LOCAL_PROJECTS[@]}"}
 }
 
-# check_places <path>...: list every path that breaks a place
-# rule (see Places) and that the commit carries; false if any.
+# check_places: list every path of the array paths that breaks a
+# place rule (see Places) and that the commit carries; false if any.
 # Run it with LC_ALL=C in a subshell.
 check_places() {
-    local file rule status=0
-    for file in "$@"; do
+    local i file rule status=0
+    for (( i = 0; i < ${#paths[@]}; i++ )); do
+        file="${paths[i]}"
+        set_entry "$i"
         rule=""
         if [[ "$file" =~ $HDL_DIR_PATTERN && ! "$file" =~ $READABLE_PATTERN &&
               ! "$file" =~ $RELEASED_PATTERN ]] &&
@@ -701,7 +799,7 @@ unchecked() {
 }
 
 # report_list_change <imports|releases|locals> <list file> <git dir>: when the
-# staged changes (array staged of cmd_commit) hold the list file,
+# staged changes (array staged of cmd_commit or of the hook) hold the list file,
 # print the names that the commit adds to and removes from the list
 # at HEAD. The version at HEAD is read through upload_list.sh from a
 # copy in the git dir; a missing or refused version there counts as
@@ -765,7 +863,7 @@ outside_block() {
 }
 
 # report_gitignore_change: when the staged changes (array staged of
-# cmd_commit) change the root .gitignore outside the upload list
+# cmd_commit or of the hook) change the root .gitignore outside the upload list
 # block, print the lines that the commit adds and removes there, and
 # the lines that diff shows at a new place that are not added ones
 # (moved; the order matters: the last matching pattern wins). Moved
@@ -824,8 +922,155 @@ report_gitignore_change() {
     fi
 }
 
+# require_gitignore_attrs [--cached]: stop unless the attributes give
+# the root .gitignore no filter and no working-tree-encoding: git may
+# not convert it between the checked bytes and the commit or a later
+# checkout. Without --cached they are read from the working tree
+# (.gitattributes there, else the index; info/attributes;
+# core.attributesFile) as git add -A reads them; with --cached (the
+# hook) from the index, as the commit will hold the .gitattributes.
+require_gitignore_attrs() {
+    local opt="$1" attrs line
+    if [[ -n "$opt" ]]; then
+        attrs="$(g check-attr "$opt" filter working-tree-encoding -- .gitignore)" ||
+            die "Refusing to commit: cannot read the attributes of the root .gitignore."
+    else
+        attrs="$(g check-attr filter working-tree-encoding -- .gitignore)" ||
+            die "Refusing to commit: cannot read the attributes of the root .gitignore."
+    fi
+    while IFS= read -r line; do
+        case "${line##*: }" in
+            unspecified|unset) ;;
+            *) die "Refusing to commit: an attribute gives the root .gitignore a filter or a working-tree-encoding (git check-attr ${opt:+$opt }filter working-tree-encoding -- .gitignore)." ;;
+        esac
+    done <<< "$attrs"
+}
+
+# check_paths: the checks of the paths of the commit (array paths,
+# not empty; in the hook with modes and oids), shared by make
+# git-commit and the pre-commit hook: files that must not be tracked,
+# the hook files, the upload lists and their block, the category
+# list, the places, the Engineer lines. Stops at the first check that
+# refuses.
+check_paths() {
+    local i j n bad file status lower
+
+    # Listings print the raw offending paths through safe; the
+    # checks use the raw paths. ${bad[@]+set} is empty for an
+    # empty array (Bash 3.2 with set -u).
+    bad=()
+    for file in ${paths[@]+"${paths[@]}"}; do
+        if [[ "$file" =~ $FORBIDDEN_PATTERN && ! "$file" =~ $ALLOWED_PATTERN ]]; then
+            bad+=("$file")
+        fi
+    done
+    if [[ -n "${bad[@]+set}" ]]; then
+        safe '  ' "${bad[@]}" >&2
+        unstage_hint
+        die "Refusing to commit files that must not be tracked."
+    fi
+
+    # Hook files (common/hooks/<name> of HOOKS): git skips a hook file
+    # that is not executable, and a commit carries its mode to every
+    # later checkout. A changed one stays an executable regular file
+    # (in the hook: mode 100755 in the index); deleting one is refused.
+    bad=()
+    for (( i = 0; i < ${#paths[@]}; i++ )); do
+        file="${paths[i]}"
+        [[ "$file" == common/hooks/* ]] &&
+            listed_name "${file#common/hooks/}" "${HOOKS[@]}" || continue
+        set_entry "$i"
+        if [[ "$VIEW" == index ]]; then
+            [[ "$ENTRY_MODE" == 100755 ]] || bad+=("$file")
+        else
+            [[ -f "$REPO_ROOT/$file" && ! -L "$REPO_ROOT/$file" &&
+               -x "$REPO_ROOT/$file" ]] || bad+=("$file")
+        fi
+    done
+    if [[ -n "${bad[@]+set}" ]]; then
+        safe '  ' "${bad[@]}" >&2
+        unstage_hint
+        die "Refusing to commit hook files that are deleted or not executable regular files (git skips a hook that is not executable; see make git-hooks-status)."
+    fi
+
+    # Paths that name a file of CONTROL_FILES or CHECKER_FILES in
+    # another ASCII letter case: on a case-insensitive file system such
+    # a path is that file, and a checkout could write it over what the
+    # checks read or run. Deleting one is allowed, and the exact path is
+    # not refused here. One tr for all paths (Bash 3.2 has no ${x,,});
+    # NUL-separated, so every name stays whole.
+    lower=()
+    while IFS= read -r -d '' file; do
+        lower+=("$file")
+    done < <(printf '%s\0' "${paths[@]}" "${CONTROL_FILES[@]}" "${CHECKER_FILES[@]}" |
+             LC_ALL=C tr 'A-Z' 'a-z')
+    n=${#paths[@]}
+    (( ${#lower[@]} == n + ${#CONTROL_FILES[@]} + ${#CHECKER_FILES[@]} )) ||
+        die "Refusing to commit: cannot compare the paths with the control files."
+    bad=()
+    for (( i = 0; i < n; i++ )); do
+        file="${paths[i]}"
+        listed_name "$file" "${CONTROL_FILES[@]}" "${CHECKER_FILES[@]}" && continue
+        for (( j = n; j < ${#lower[@]}; j++ )); do
+            if [[ "${lower[i]}" == "${lower[j]}" ]]; then
+                set_entry "$i"
+                committed "$file" && bad+=("$file")
+                break
+            fi
+        done
+    done
+    if [[ -n "${bad[@]+set}" ]]; then
+        safe '  ' "${bad[@]}" >&2
+        unstage_hint
+        die "Refusing to commit paths that differ from a control file, a checker script, or a hook file only in letter case (a case-insensitive file system takes them for that file)."
+    fi
+
+    # Upload lists: a refused list or a .gitignore block that differs
+    # from the lists stops the whole commit; so does a refused
+    # category list.
+    require_upload_lists "Refusing to commit"
+    require_categories
+    status=0
+    upload_block_status || status=$?
+    case "$status" in
+        0) ;;
+        1) die "Refusing to commit: the upload list block of .gitignore differs from $UPLOAD_IMPORTS_FILE, $UPLOAD_RELEASES_FILE and $LOCAL_PROJECTS_FILE; run make git-upload-list." ;;
+        *) die "Refusing to commit: $(markers_message)." ;;
+    esac
+
+    # Places: renames are listed as the old path (removed, not
+    # checked) and the new path (checked).
+    read_assistant_names
+    status=0
+    ( LC_ALL=C; check_places ) || status=$?
+    if (( status == 1 )); then
+        unstage_hint
+        die "Refusing to commit paths outside the allowed places (common/rules/DESIGN_RULES.md, Source Tree)."
+    elif (( status != 0 )); then
+        exit 1
+    fi
+
+    # Workspace HDL files (deleted paths, links, and paths that the
+    # commit does not carry skipped): list only the paths, never
+    # the line, to keep names out of logs.
+    bad=()
+    for (( i = 0; i < ${#paths[@]}; i++ )); do
+        file="${paths[i]}"
+        set_entry "$i"
+        [[ "$file" =~ $HDL_PATTERN ]] && regular_entry "$file" || continue
+        committed "$file" || continue
+        content_file "$file"
+        hdl_engineer_ok "$CONTENT_FILE" || bad+=("$file")
+    done
+    if [[ -n "${bad[@]+set}" ]]; then
+        safe '  ' "${bad[@]}" >&2
+        unstage_hint
+        die "Workspace HDL: every line whose first word is 'Engineer' followed by ':' (comment or code) must hold '<engineer>'; write the header as '// Engineer : <engineer>' (VHDL: '-- Engineer : <engineer>') (see common/rules/DESIGN_RULES.md Header; make rtl-header)."
+    fi
+}
+
 cmd_commit() {
-    local msg="$1" branch bad file paths count git_dir status staged attrs line
+    local msg="$1" branch file paths count git_dir status staged base
 
     branch="$(current_branch)"
     require_branch "$branch"
@@ -833,24 +1078,16 @@ cmd_commit() {
     [[ -n "$msg" ]] || die 'MSG is required: make git-commit MSG="feat: ..."'
     [[ "$msg" =~ $MSG_PATTERN ]] ||
         die "Commit message must start with feat|fix|refactor|test|docs|build|chore|perf: (e.g. 'feat: add SPI master')."
+    # The hooks run at the commit below; refuse before staging.
+    require_hook_files
+    require_checker_files
 
     # The root .gitignore first: without its rules (a link, a NUL
     # byte) the listing below would hold the ignored files, and the
     # refusal would name them instead of the cause.
     require_root_gitignore "Refusing to commit"
-    # Nor may git convert it between the checked bytes and the commit
-    # or a later checkout: no filter, no working-tree-encoding. Read
-    # from the working tree (.gitattributes there, else the index;
-    # info/attributes; core.attributesFile) as git add -A below reads
-    # them, and as the commit will hold the .gitattributes.
-    attrs="$(g check-attr filter working-tree-encoding -- .gitignore)" ||
-        die "Refusing to commit: cannot read the attributes of the root .gitignore."
-    while IFS= read -r line; do
-        case "${line##*: }" in
-            unspecified|unset) ;;
-            *) die "Refusing to commit: an attribute gives the root .gitignore a filter or a working-tree-encoding (git check-attr filter working-tree-encoding -- .gitignore)." ;;
-        esac
-    done <<< "$attrs"
+    # Read before anything is staged.
+    require_gitignore_attrs ""
 
     # Changed paths, raw and NUL-separated (the newline output
     # C-quotes non-ASCII, '"' and '\' names). --no-renames lists
@@ -887,61 +1124,7 @@ cmd_commit() {
 
     (( count > 0 )) || die "Nothing to commit."
 
-    # Listings print the raw offending paths through safe; the
-    # checks use the raw paths. ${bad[@]+set} is empty for an
-    # empty array (Bash 3.2 with set -u).
-    bad=()
-    for file in ${paths[@]+"${paths[@]}"}; do
-        if [[ "$file" =~ $FORBIDDEN_PATTERN && ! "$file" =~ $ALLOWED_PATTERN ]]; then
-            bad+=("$file")
-        fi
-    done
-    if [[ -n "${bad[@]+set}" ]]; then
-        safe '  ' "${bad[@]}" >&2
-        unstage_hint
-        die "Refusing to commit files that must not be tracked."
-    fi
-
-    # Upload lists: a refused list or a .gitignore block that differs
-    # from the lists stops the whole commit; so does a refused
-    # category list.
-    require_upload_lists "Refusing to commit"
-    require_categories
-    status=0
-    upload_block_status || status=$?
-    case "$status" in
-        0) ;;
-        1) die "Refusing to commit: the upload list block of .gitignore differs from $UPLOAD_IMPORTS_FILE, $UPLOAD_RELEASES_FILE and $LOCAL_PROJECTS_FILE; run make git-upload-list." ;;
-        *) die "Refusing to commit: $(markers_message)." ;;
-    esac
-
-    # Places: renames are listed as the old path (removed, not
-    # checked) and the new path (checked).
-    read_assistant_names
-    status=0
-    ( LC_ALL=C; check_places ${paths[@]+"${paths[@]}"} ) || status=$?
-    if (( status == 1 )); then
-        unstage_hint
-        die "Refusing to commit paths outside the allowed places (common/rules/DESIGN_RULES.md, Source Tree)."
-    elif (( status != 0 )); then
-        exit 1
-    fi
-
-    # Workspace HDL files (deleted paths, links, and paths that the
-    # commit does not carry skipped): list only the paths, never
-    # the line, to keep names out of logs.
-    bad=()
-    for file in ${paths[@]+"${paths[@]}"}; do
-        [[ "$file" =~ $HDL_PATTERN && -f "$REPO_ROOT/$file" &&
-           ! -L "$REPO_ROOT/$file" ]] || continue
-        committed "$file" || continue
-        hdl_engineer_ok "$REPO_ROOT/$file" || bad+=("$file")
-    done
-    if [[ -n "${bad[@]+set}" ]]; then
-        safe '  ' "${bad[@]}" >&2
-        unstage_hint
-        die "Workspace HDL: every line whose first word is 'Engineer' followed by ':' (comment or code) must hold '<engineer>'; write the header as '// Engineer : <engineer>' (VHDL: '-- Engineer : <engineer>') (see common/rules/DESIGN_RULES.md Header; make rtl-header)."
-    fi
+    check_paths
 
     g add -A
 
@@ -967,6 +1150,18 @@ cmd_commit() {
         die "Refusing to commit: the paths above were staged but not checked (they changed while make git-commit ran); run make git-commit again."
     fi
 
+    # The notices below are printed once: the marker tells the
+    # pre-commit hook of this commit not to print them again. It is the
+    # digest of the staged listing (hash-object --stdin writes nothing),
+    # so it matches only the listing of this commit; it suppresses only
+    # the notices, never a check. An internal variable, no interface.
+    # Taken before the notices: a change staged after it makes the hook
+    # print them.
+    base="$(listing_base)" || die "Cannot list staged files."
+    RTL_GIT_NOTICES_SHOWN="$(staged_listing "$base" | g hash-object --no-filters --stdin)" ||
+        die "Cannot list staged files."
+    export RTL_GIT_NOTICES_SHOWN
+
     report_list_change imports "$UPLOAD_IMPORTS_FILE" "$git_dir"
     report_list_change releases "$UPLOAD_RELEASES_FILE" "$git_dir"
     report_list_change locals "$LOCAL_PROJECTS_FILE" "$git_dir"
@@ -975,6 +1170,219 @@ cmd_commit() {
     info "Committing on $branch:"
     safe '  ' "${paths[@]}"
     g commit -m "$msg"
+}
+
+# require_staged_controls: stop unless each file of CONTROL_FILES and
+# CHECKER_FILES (what the checks read from the working tree, and the
+# checks and hook files themselves) is in the index with the same bytes
+# (git hash-object --no-filters of the working-tree file against the
+# stage 0 blob), a regular file in both, so that the commit holds what
+# the checks read and the checks that ran. A data file that is a
+# regular file in neither view (missing, or a symbolic link, in both) is
+# left to its reader or to require_root_gitignore, which refuse it with
+# the cause. A file of CHECKER_FILES is left to the other checks only
+# when it is missing in both views (the hook cannot start, the reader
+# fails, or require_hook_files refuses it); anything else that is not a
+# regular file there (a symbolic link, also one in both views) is
+# refused: the commit would carry another checker than the one that
+# ran.
+require_staged_controls() {
+    local f entry want have
+    for f in "${CONTROL_FILES[@]}" "${CHECKER_FILES[@]}"; do
+        entry="$(g ls-files -s -- ":(literal)$f")" ||
+            die "Refusing to commit: cannot list the staged paths."
+        want=""
+        if [[ "$entry" =~ $STAGE_PATTERN ]]; then
+            if [[ "${BASH_REMATCH[3]}" == "$f" ]]; then
+                want="${BASH_REMATCH[2]}"
+            fi
+        fi
+        have=""
+        if [[ -f "$REPO_ROOT/$f" && ! -L "$REPO_ROOT/$f" ]]; then
+            have="$(g hash-object --no-filters -- "$REPO_ROOT/$f")" ||
+                die "Refusing to commit: cannot read $f."
+        fi
+        if [[ -z "$want" && -z "$have" ]]; then
+            if listed_name "$f" "${CHECKER_FILES[@]}" &&
+               [[ -n "$entry" || -e "$REPO_ROOT/$f" || -L "$REPO_ROOT/$f" ]]; then
+                die "Refusing to commit: $f is not a regular file in the index or in the working tree; restore the file."
+            fi
+            continue
+        fi
+        [[ "$have" == "$want" ]] ||
+            die "Refusing to commit: $f differs between the index and the working tree; stage it or restore it."
+    done
+}
+
+# usable_hook <path>: an executable regular file, not a symbolic link
+# (the test of require_hook_files and hooks-status).
+usable_hook() {
+    [[ -f "$1" && ! -L "$1" && -x "$1" ]]
+}
+
+# require_hook_files: every hook file of HOOKS in the working tree is
+# usable. git skips a hook file that is missing or not executable and
+# commits all the same, so the hook that runs refuses for the one that
+# does not (git commit -a after a chmod of pre-commit alone passes
+# commit-msg only; the staged mode that the commit checks see is not
+# the file that git runs). Restoring the file always helps; make
+# git-hooks-install only sets the executable bit.
+require_hook_files() {
+    local hook
+    for hook in "${HOOKS[@]}"; do
+        usable_hook "$HOOKS_DIR/$hook" ||
+            die "Refusing to commit: the hook file common/hooks/$hook is missing, not a regular file, or not executable; restore the file or run make git-hooks-install."
+    done
+}
+
+# require_checker_files: make git-commit, before it stages anything:
+# no file of CHECKER_FILES is a symbolic link or another file that is
+# not a regular file in the working tree (the rule of
+# require_staged_controls in the hook; the hook files are refused
+# before, by require_hook_files). A missing script is left to the tool
+# or the reader, which cannot run then.
+require_checker_files() {
+    local f
+    for f in "${CHECKER_FILES[@]}"; do
+        if [[ -L "$REPO_ROOT/$f" ]] || [[ -e "$REPO_ROOT/$f" && ! -f "$REPO_ROOT/$f" ]]; then
+            die "Refusing to commit: $f is not a regular file in the index or in the working tree; restore the file."
+        fi
+    done
+}
+
+# listing_base: print what the staged paths are listed against: HEAD,
+# or the empty tree before the first commit.
+listing_base() {
+    if g rev-parse -q --verify HEAD >/dev/null; then
+        echo HEAD
+    else
+        g hash-object -t tree /dev/null
+    fi
+}
+
+# staged_listing <base>: the raw records of the staged paths against
+# <base> (-z: paths as they are), one path each (--no-renames), full
+# blob names, submodules included whatever the configuration says. The
+# one listing of hook-pre-commit and of the marker of make git-commit.
+staged_listing() {
+    g diff-index --cached --raw -z --no-abbrev --no-renames \
+        --ignore-submodules=none "$1" --
+}
+
+# cmd_hook_pre_commit (common/hooks/pre-commit, which holds no rule):
+# no commit on main; then the checks of make git-commit on what the
+# commit will hold, the index that git gives the hook against HEAD
+# (the empty tree before the first commit). The development branch
+# rule stays in make git-commit. Nothing staged against HEAD
+# (--allow-empty, a message-only amend): nothing to check. Silent
+# unless it refuses or prints the notices of make git-commit.
+cmd_hook_pre_commit() {
+    local base git_dir meta file digest head_ref count=0
+    local paths=() modes=() oids=() staged=()
+
+    # The full ref: with another ref named main (a tag), --short
+    # would give heads/main. Compared without regard to letter case:
+    # on a case-insensitive file system refs/heads/Main is the file of
+    # main (NOT TESTED: macOS). tr, not ${,,}: Bash 3.2.
+    head_ref="$(g symbolic-ref --quiet HEAD 2>/dev/null || true)"
+    if [[ "$(printf '%s' "$head_ref" | LC_ALL=C tr 'A-Z' 'a-z')" == refs/heads/main ]]; then
+        echo "[ERROR] Direct commits on main are not allowed." >&2
+        echo "        Create a development branch: make git-new-branch" >&2
+        exit 1
+    fi
+    require_hook_files
+
+    VIEW=index
+    git_dir="$(g rev-parse --absolute-git-dir)" ||
+        die "Refusing to commit: cannot list the staged paths."
+    base="$(listing_base)" ||
+        die "Refusing to commit: cannot list the staged paths."
+    EMPTY_OID="$(g hash-object -t blob /dev/null)" ||
+        die "Refusing to commit: cannot list the staged paths."
+
+    # The listing (staged_listing) and the blob copies live in the git
+    # dir.
+    BLOB_FILE="$(mktemp "$git_dir/rtl_git_blob.XXXXXX")" ||
+        die "Refusing to commit: cannot list the staged paths."
+    trap 'rm -f -- "$BLOB_FILE"' EXIT
+    LIST_FILE="$(mktemp "$git_dir/rtl_git_files.XXXXXX")" ||
+        die "Refusing to commit: cannot list the staged paths."
+    trap 'rm -f -- "$BLOB_FILE" "$LIST_FILE"' EXIT
+    staged_listing "$base" > "$LIST_FILE" ||
+        die "Refusing to commit: cannot list the staged paths."
+    # Only to compare with a marker of make git-commit (see below).
+    digest=""
+    if [[ -n "${RTL_GIT_NOTICES_SHOWN:-}" ]]; then
+        digest="$(g hash-object --no-filters --stdin < "$LIST_FILE")" ||
+            die "Refusing to commit: cannot list the staged paths."
+    fi
+    while IFS= read -r -d '' meta; do
+        IFS= read -r -d '' file && [[ "$meta" =~ $RAW_PATTERN ]] ||
+            die "Refusing to commit: cannot list the staged paths."
+        paths+=("$file")
+        modes+=("${BASH_REMATCH[1]}")
+        oids+=("${BASH_REMATCH[2]}")
+        count=$((count + 1))
+    done < "$LIST_FILE"
+    rm -f -- "$LIST_FILE"
+    trap 'rm -f -- "$BLOB_FILE"' EXIT
+
+    (( count > 0 )) || return 0
+
+    # The attributes first (a filter would make the staged bytes
+    # differ whatever is staged), then the control files, so that a
+    # file deleted or changed on one side only is named as such.
+    require_gitignore_attrs ""
+    require_gitignore_attrs --cached
+    require_staged_controls
+    require_root_gitignore "Refusing to commit"
+    check_paths
+
+    # The notices of make git-commit (names added to or removed from a
+    # list, root .gitignore lines outside the block), from the staged
+    # paths, on stderr. make git-commit prints them itself and sets
+    # RTL_GIT_NOTICES_SHOWN, the digest of its staged listing, for its
+    # own commit: the notices are skipped only when it equals the
+    # digest of this listing, so a value set anywhere else does not
+    # match. It suppresses only these notices, never a check.
+    if [[ -z "$digest" || "$RTL_GIT_NOTICES_SHOWN" != "$digest" ]]; then
+        rm -f -- "$BLOB_FILE"
+        trap - EXIT
+        staged=("${paths[@]}")
+        {
+            report_list_change imports "$UPLOAD_IMPORTS_FILE" "$git_dir"
+            report_list_change releases "$UPLOAD_RELEASES_FILE" "$git_dir"
+            report_list_change locals "$LOCAL_PROJECTS_FILE" "$git_dir"
+            report_gitignore_change
+        } >&2
+    fi
+}
+
+# cmd_hook_commit_msg <file> (common/hooks/commit-msg, which holds no
+# rule): the subject follows the commit convention (MSG_PATTERN), as
+# make git-commit requires: the first line of the file that is not
+# blank, without its trailing white space. Comment lines count as text:
+# git keeps them for -m and -F, and the hook cannot tell whether an
+# editor ran, so a comment line before the subject is refused. No
+# exception for the commands that run the hook (commit, merge). A
+# relative <file> is read from the current directory (git runs the
+# hook at the top of the working tree). White space is space, tab and
+# CR only, bytewise (C locale), as git counts it: a line of other
+# characters that a locale calls blank is the subject.
+cmd_hook_commit_msg() {
+    local file="$1" line subject="" ws=$' \t\r' LC_ALL=C
+    require_hook_files
+    [[ -n "$file" && -f "$file" && -r "$file" ]] ||
+        die "Refusing to commit: cannot read the commit message file."
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == *[!$ws]* ]]; then
+            subject="${line%"${line##*[!$ws]}"}"
+            break
+        fi
+    done < "$file" ||
+        die "Refusing to commit: cannot read the commit message file."
+    [[ "$subject" =~ $MSG_PATTERN ]] ||
+        die "Commit message must start with feat|fix|refactor|test|docs|build|chore|perf: (e.g. 'feat: add SPI master')."
 }
 
 cmd_push() {
@@ -1041,7 +1449,7 @@ legacy_hooks() {
 }
 
 cmd_hooks_install() {
-    local force="${1:-}" current legacy hook
+    local force="${1:-}" current legacy hook path
 
     current="$(g config --get core.hooksPath || true)"
     legacy="$(legacy_hooks)"
@@ -1063,9 +1471,17 @@ cmd_hooks_install() {
         info "FORCE=1: replacing existing hook configuration."
     fi
 
+    # Every hook file is a regular file before any is changed: chmod
+    # would follow a symbolic link to its target, and the hooks refuse a
+    # link all the same (usable_hook).
     for hook in "${HOOKS[@]}"; do
-        [[ -f "$HOOKS_DIR/$hook" ]] ||
+        path="$HOOKS_DIR/$hook"
+        [[ -e "$path" || -L "$path" ]] ||
             die "Hook not found: common/hooks/$hook"
+        [[ -f "$path" && ! -L "$path" ]] ||
+            die "Hook file common/hooks/$hook is not a regular file; restore it."
+    done
+    for hook in "${HOOKS[@]}"; do
         chmod +x "$HOOKS_DIR/$hook"
     done
 
@@ -1082,13 +1498,16 @@ cmd_hooks_status() {
 
     for hook in "${HOOKS[@]}"; do
         path="$HOOKS_DIR/$hook"
-        if [[ -x "$path" ]]; then
+        if usable_hook "$path"; then
             printf '%-14s : executable\n' "$hook"
-        elif [[ -f "$path" ]]; then
+        elif [[ -f "$path" && ! -L "$path" ]]; then
             printf '%-14s : NOT executable\n' "$hook"
             active=0
+        elif [[ -e "$path" || -L "$path" ]]; then
+            printf '%-14s : NOT a regular file (restore the file)\n' "$hook"
+            active=0
         else
-            printf '%-14s : MISSING\n' "$hook"
+            printf '%-14s : MISSING (restore the file)\n' "$hook"
             active=0
         fi
     done
@@ -1114,13 +1533,23 @@ case "${1:-}" in
     new-branch)    cmd_new_branch ;;
     changes)       cmd_changes ;;
     commit)        cmd_commit "${2:-}" ;;
+    # The hooks pass on what git gives them: no argument to
+    # pre-commit, the message file to commit-msg.
+    hook-pre-commit)
+        (( $# == 1 )) ||
+            die "Refusing to commit: hook-pre-commit takes no argument."
+        cmd_hook_pre_commit ;;
+    hook-commit-msg)
+        (( $# == 2 )) ||
+            die "Refusing to commit: hook-commit-msg takes one argument, the commit message file."
+        cmd_hook_commit_msg "$2" ;;
     upload-list)   cmd_upload_list ;;
     push)          cmd_push ;;
     sync)          cmd_sync ;;
     hooks-install) cmd_hooks_install "${2:-}" ;;
     hooks-status)  cmd_hooks_status ;;
     *)
-        echo "Usage: $0 {new-branch|changes|commit <msg>|upload-list|push|sync|hooks-install [1]|hooks-status}" >&2
+        echo "Usage: $0 {new-branch|changes|commit <msg>|hook-pre-commit|hook-commit-msg <file>|upload-list|push|sync|hooks-install [1]|hooks-status}" >&2
         exit 1
         ;;
 esac
