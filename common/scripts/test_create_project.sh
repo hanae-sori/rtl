@@ -29,13 +29,10 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-# make ip refuses a workspace inside another git working tree
-# (private_root.sh): stop before any row.
-if (unset GIT_DIR GIT_WORK_TREE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM
-    git -C "$TMP" rev-parse --git-dir) >/dev/null 2>&1; then
-    echo "[ERROR] The temporary directory lies inside a git working tree or repository: set TMPDIR outside any."
-    exit 1
-fi
+# make ip refuses a workspace inside another git working tree or
+# below a .git entry that git cannot use (private_root.sh): stop
+# before any row.
+"$SCRIPT_DIR/test_preflight.sh" "$TMP" || exit 1
 
 unset NAME BOARD PART VERSION VIVADO_VERSION CATEGORY KIND LOCAL MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
@@ -3210,6 +3207,35 @@ expect_eq "  nothing changed in the main checkout (CR-3003)" "$GMS" "$(wt_sum "$
 expect_eq "  nothing changed in the worktree, no project (CR-3003)" "$GWS" "$(wt_sum "$GW3")"
 rm -f "$GM3/src/hdl"
 mv "$TMP/wt3_hdl_parent/hdl" "$GM3/src/hdl"
+# CR-3104: the same refusal for the category directory below a
+# language directory, for a dangling link (its target is missing),
+# and for src itself.
+link_case 6 src/hdl/private/v_src/cpu \
+    "src/hdl/private/v_src/cpu of the main checkout a symbolic link (the category directory, CR-3104)"
+ln -s "$TMP/wt3_missing_7" "$GM3/src/hdl/private/v_src/cpu"
+GMS="$(wt_sum "$GM3")"
+GWS="$(wt_sum "$GW3")"
+expect_fail "worktree: make ip KIND=private with src/hdl/private/v_src/cpu of the main checkout a dangling symbolic link refused (CR-3104)" \
+    "$(wt_link_pat src/hdl/private/v_src/cpu)" mk_in "$GW3" ip NAME=t_wlk7 CATEGORY=cpu KIND=private
+expect_eq "  the link target is still missing: nothing created there (CR-3104)" no \
+    "$(if [[ -e "$TMP/wt3_missing_7" || -L "$TMP/wt3_missing_7" ]]; then echo yes; else echo no; fi)"
+expect_eq "  nothing changed in the main checkout (CR-3104)" "$GMS" "$(wt_sum "$GM3")"
+expect_eq "  nothing changed in the worktree, no project (CR-3104)" "$GWS" "$(wt_sum "$GW3")"
+rm -f "$GM3/src/hdl/private/v_src/cpu"
+mkdir -p "$TMP/wt3_src_parent"
+mv "$GM3/src" "$TMP/wt3_src_parent/src"
+GM3_SRC_SUM="$(wt_sum "$TMP/wt3_src_parent/src")"
+ln -s "$TMP/wt3_src_parent/src" "$GM3/src"
+GMS="$(wt_sum "$GM3")"
+GWS="$(wt_sum "$GW3")"
+expect_fail "worktree: make ip KIND=private with src of the main checkout a symbolic link refused (CR-3104)" \
+    "$(wt_link_pat src)" mk_in "$GW3" ip NAME=t_wlk8 CATEGORY=cpu KIND=private
+expect_eq "  nothing created at the link target outside the main checkout (CR-3104)" "$GM3_SRC_SUM" \
+    "$(wt_sum "$TMP/wt3_src_parent/src")"
+expect_eq "  nothing changed in the main checkout (CR-3104)" "$GMS" "$(wt_sum "$GM3")"
+expect_eq "  nothing changed in the worktree, no project (CR-3104)" "$GWS" "$(wt_sum "$GW3")"
+rm -f "$GM3/src"
+mv "$TMP/wt3_src_parent/src" "$GM3/src"
 # A link that is the leaf entry itself keeps the corrected J3: it is
 # reported and left untouched.
 mkdir -p "$TMP/wt3_tgt_leaf" "$GM3/src/hdl/private/v_src/cpu"

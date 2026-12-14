@@ -43,6 +43,7 @@ GIT_WORKFLOW := "$(SCRIPT_DIR)/git_workflow.sh"
 .PHONY: project ip tree test-generator rtl-header test-rtl-header test-lint
 .PHONY: test-package test-project-flow test-sim
 .PHONY: check-hdl-tree test-hdl-tree test-private-root
+.PHONY: ip-private test-ip-private
 .PHONY: encryption test-encryption
 .PHONY: env-init env env-show
 .PHONY: env-cpu env-vivado env-verilator clean-local
@@ -77,6 +78,13 @@ help:
 	@echo "                            default part: xc7z020clg484-1)"
 	@echo "                            NAME=common: shared project of the category,"
 	@echo "                            no src/fw/"
+	@echo " make ip-private NAME=<name>"
+	@echo "                          : Move IP <name> of the kind ai or import to the"
+	@echo "                            kind private, one way: its HDL to src/hdl/private/"
+	@echo "                            (of the main checkout in a linked worktree), its"
+	@echo "                            project and drivers to ip_projects/private/ and"
+	@echo "                            src/fw/private/, HDL_KIND and its own source"
+	@echo "                            paths in its Makefile"
 	@echo " make rtl-header MODULE=<name> FILE=<path> [CLOCK=\"..\"]"
 	@echo "                          : Print RTL file header to stdout (no file written)"
 	@echo " make test-generator      : Run project generator regression test"
@@ -95,6 +103,8 @@ help:
 	@echo " make check-hdl-tree      : List HDL files outside the src/hdl source tree"
 	@echo " make test-hdl-tree       : Run HDL tree check regression test"
 	@echo " make test-private-root   : Run private root regression test"
+	@echo " make test-ip-private     : Run IP move to private (make ip-private)"
+	@echo "                            regression test"
 	@echo " make tree                : Update TREE.md"
 	@echo ""
 	@echo "[Environment Management]"
@@ -153,6 +163,18 @@ ip:
 	@$(if $(filter environment,$(firstword $(origin CATEGORY))),$(error CATEGORY comes from the environment: make ip takes CATEGORY and KIND from its command line only; unset CATEGORY in the shell or give CATEGORY=<category> on the make command line))
 	@$(if $(filter environment,$(firstword $(origin KIND))),$(error KIND comes from the environment: make ip takes CATEGORY and KIND from its command line only; unset KIND in the shell or give KIND=<kind> on the make command line))
 	@"$(SCRIPT_DIR)/create_project.sh" ip "$$NAME" "$$PART" "$$CATEGORY" "$$KIND"
+
+# Move one IP of the kind ai or import to the kind private
+# (common/scripts/ip_private.sh; one way, no other variable). NAME
+# comes from the command line only, with the limit of make ip: a
+# value from the environment stops make ip-private before the script
+# runs.
+ip-private:
+	@$(if $(filter environment,$(firstword $(origin NAME))),$(error NAME comes from the environment: make ip-private takes NAME from its command line only; unset NAME in the shell or give NAME=<name> on the make command line))
+	@"$(SCRIPT_DIR)/ip_private.sh" "$$NAME"
+
+test-ip-private:
+	@"$(SCRIPT_DIR)/test_ip_private.sh"
 
 test-generator:
 	@"$(SCRIPT_DIR)/test_create_project.sh"

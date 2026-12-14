@@ -58,7 +58,11 @@ set -euo pipefail
 #           else nothing is created); the project and the drivers in
 #           this worktree. An existing directory of either name there is
 #           left untouched, as in the main checkout, and the output names
-#           the directories with their absolute paths.
+#           the directories with their absolute paths. A symbolic link at
+#           a directory of the path below the main checkout's root to an
+#           HDL directory that is to be created (src, src/hdl,
+#           src/hdl/private, the language directory, the category)
+#           stops the run before anything is created.
 # project : projects/<name>/ and src/app/<name>/. With local 1 the
 #           project stays local: its name is added to the local list
 #           common/scripts/local_projects.txt (read through

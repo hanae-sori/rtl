@@ -12,7 +12,9 @@ make ip NAME=common CATEGORY=<category> [KIND=<kind>]
                                               # shared project of a category
 make project NAME=<name> BOARD=<board> [LOCAL=1]
                                               # projects/<name>/
+make ip-private NAME=<ip_name>                # Move an ai or import IP to private
 make test-generator                           # Generator regression test
+make test-ip-private                          # IP move regression test
 ```
 
 - Projects are created from `common/templates/ip_project/`
@@ -106,6 +108,248 @@ make test-generator                           # Generator regression test
   created. The IP name is checked for uniqueness against the
   IP projects of the worktree only, not against the source
   directories of the main checkout.
+- `make ip-private NAME=<ip_name>`
+  (`common/scripts/ip_private.sh`) moves one IP of the kind
+  `ai` or `import` to the kind `private`, one way: nothing
+  moves code out of `private/`. Run it in the working tree
+  that holds the IP. `NAME` comes from the `make` command line
+  only (with the limit of `make ip`); the target takes no other
+  variable. Steps, in this order, each only when its source
+  exists, each directory with one rename (`mv`, never a copy):
+  1. `src/hdl/<kind>/v_src/<category>/<ip_name>/` to
+     `src/hdl/private/v_src/<category>/<ip_name>/`, and
+  2. `src/hdl/<kind>/vhd_src/<category>/<ip_name>/` to
+     `src/hdl/private/vhd_src/<category>/<ip_name>/`, both in
+     the main checkout when the target runs in a linked
+     worktree;
+  3. `ip_projects/<kind>/<category>/<ip_name>/` to
+     `ip_projects/private/<category>/<ip_name>/`;
+  4. `src/fw/<kind>/<category>/<ip_name>/` to
+     `src/fw/private/<category>/<ip_name>/`;
+  5. in the moved project `Makefile`, `HDL_KIND := <kind>`
+     becomes `HDL_KIND := private`, and each text
+     `hdl/<kind>/<lang>/<category>/<ip_name>/` (with the
+     trailing slash) becomes
+     `hdl/private/<lang>/<category>/<ip_name>/`; nothing else
+     in that file changes. The new text goes to a temporary
+     file in the project directory (with the mode of the
+     `Makefile`), which is renamed over the `Makefile`, so a
+     failed write leaves the `Makefile` unchanged.
+
+  Missing parent directories of a destination are created.
+  The target reads no content of a file below any `src/hdl`
+  and prints names, counts, and paths only; it does not touch
+  the git index (`make git-commit` records the deletions and
+  additions). Refused before anything changes: a
+  name that `make ip` refuses, `common` (the shared project of
+  a category is a place, not one IP; moving one shared module
+  to `private` is not built) and `rtl_common`; an IP that is
+  private already, that has no project below
+  `ip_projects/ai/` or `ip_projects/import/`, or whose name is
+  at more than one place, at the former flat place, below a
+  first level that is not a kind, or below a category outside
+  the list; a name that is not written on disk exactly as
+  given (a file system that ignores letter case); HDL or
+  drivers of the same name at another place below
+  `src/hdl/{ai,import}/` or `src/fw/{ai,import}/`; a
+  category, import, or release list that is refused;
+  `private_root.sh` refusing; a project `Makefile` that is
+  missing, not a regular file, not readable and writable,
+  holds a NUL or a CR byte (`make ip` writes LF line ends), or
+  does not define `HDL_KIND` exactly once in the form
+  `make ip` writes; any of the four destinations
+  that exists (anything of that name, also an empty directory
+  or a link, also when its source does not exist; in a linked
+  worktree also the worktree's own
+  `src/hdl/private/{v_src,vhd_src}/<category>/<ip_name>`), so
+  nothing below `private/` is merged into, overwritten, or
+  deleted; a symbolic link inside a tree to move or at a
+  directory of a source or destination path, and a
+  destination path through something that is not a
+  directory; a file with more than one hard link inside a tree
+  to move; no write permission on a tree to move, its parent
+  directory, or the directory its destination is created in;
+  a tree and that directory on different file systems or
+  mounts (the move would be a copy), a mount table that cannot
+  be read or parsed, and on Linux a missing
+  `/proc/self/mountinfo`; on `main` or `master` (the full
+  branch name, ASCII letter case ignored), a tracked file
+  below a tree to move; staged changes below the former HDL
+  places (a plain `git commit` would record them at the
+  uploaded place: unstage them first), and an index entry
+  there with the skip-worktree or assume-unchanged flag (the
+  commit of the move would leave it tracked there: clear the
+  flag with `git update-index --no-skip-worktree` or
+  `--no-assume-unchanged`); a clone whose shallow state git
+  cannot tell. A failure after the
+  first change (also an interrupt) stops at once, changes
+  nothing further, moves nothing back, and prints one line per
+  step with its state (done, nothing to move, failed, not
+  done) and what the steps mean: a former HDL place is
+  protected now; a failed step whose source and destination
+  both exist, where `mv` may have stopped while copying or
+  while removing the source (compare their file lists by name,
+  never the content, before either is removed), or whose
+  destination appeared before its `mv` ran; for an
+  imported IP that is not in the import list, its project or
+  drivers, also a copy of them, lie below the kind
+  `private`, and the next `make git-commit` uploads them; an
+  HDL tree of the kind `ai` or of an import in the import list
+  that was not moved is still at its uploaded place, and the
+  next `make git-commit` records its changes there. After
+  these it prints the history and release lines of a finished
+  move (below) and the generated outputs of the project where
+  it lies now.
+  After each `mv` the tree must have kept its device and
+  inode, else the run stops with "not a rename". An `mv` that
+  fails when its source is gone and its destination exists
+  counts as done (then that check), and the run stops.
+  The HDL moves
+  first and each tree in one rename, so a tree is never split
+  between both places while `mv` renames.
+  A move that stopped after a step was done cannot be run
+  again: a new run is refused (the refusal names the
+  destination that exists, or that the IP is private already).
+  Finish it by hand before any commit: where the source and
+  the destination of a failed step both exist, compare their
+  file lists by name (never the content), and remove the copy
+  at the destination only when the source still holds every
+  name of it; otherwise the copy is the complete tree (`mv`
+  removed part of the source after copying it): keep it and
+  finish the step from what is left at the source. Rename
+  each remaining tree with one `mv` in the
+  order of the steps (from the source to the destination its
+  step line names; the HDL into `src/hdl/private/` of the main
+  checkout in a linked worktree), then change the lines of
+  step 5 in the project `Makefile` (`HDL_KIND := private` and
+  the source paths), then update the files that still name
+  `hdl/<kind>/` and run `make check-hdl-tree` and `make lint`.
+  After an end without the stop line or the cut-off line
+  (below), check first, by name, the places of every step, the
+  release directories
+  `ip/hanaesori/<ver>/<ip_name>_v<major>_<minor>/` of the IP,
+  and whether the HDL was committed (names and counts only):
+  their lines were not printed, and a new run is refused
+  before it prints them.
+  Exit statuses of `ip_private.sh`: 0 done, 1 refused
+  (nothing changed), 2 stopped after a change, also when the
+  move is complete but an error or an interrupt (`HUP`, `INT`,
+  `PIPE`, `TERM`) after step 5 cut off its notices (the last
+  line on stderr says so, after any diagnostic of the shell
+  or a tool). `HUP`, `INT`, `PIPE`, `TERM`, or another signal
+  that ends the shell, before the first change ends the run
+  with the shell's status for it (128 plus the signal number),
+  and nothing was changed. Other signals that end the shell
+  (for example `ALRM`, `USR1`, `USR2`) give that status also
+  after the first change, after the stop line or that cut-off
+  line. The shell ignores `QUIT`: a tool that receives it
+  fails, and during the move the run then stops with 2. An end
+  that the shell does not catch (`SIGKILL`, a power loss, a
+  signal that it neither traps nor handles) prints neither
+  line. While the stop lines or that cut-off line are printed,
+  `HUP`, `INT`, and `TERM` are ignored. Through `make`
+  both failures give exit 2 (`make` names the status of the
+  script in its `Error 1` or `Error 2` line); the last
+  `[ERROR]` line tells them apart: it ends with
+  `nothing was changed.` or reads
+  `make ip-private stopped at step <N>: ...` or, on stderr,
+  `make ip-private: the move is complete, but its notices
+  were cut off ...`.
+  Before the first change it prints the former HDL places,
+  which hold hand-written code from now on, also before the
+  commit, in every content output of git (`git diff`,
+  `git status -v`, `git add -p`, `git stash show -p`, editor
+  diffs, the commit that removes them and every earlier one):
+  show them with names and counts only (`--stat`,
+  `--name-status`, or exclude pathspecs); until that commit,
+  `git restore`, `git checkout`, or an editor's discard of a
+  former place puts the tracked version back at that uploaded
+  place. It names the other working trees of the repository
+  that hold a former HDL place ("the main checkout", "the
+  working tree of branch <name>"; existence only, never by
+  path): that copy is protected as well and goes away when
+  that tree takes the commit of the move; until then a commit
+  made in that tree records its changes there, also changes
+  staged there (the staged check reads the index of this tree
+  only). A registered working tree that cannot be entered
+  (moved, removed, or not reachable) gets a warning, by label,
+  that it could not be checked. For an imported IP
+  it adds that a local history kept outside the repository
+  still holds the earlier versions, and for one that is not
+  in the import list how many files of its project and
+  drivers (generated outputs included) start to be uploaded
+  with the next
+  `make git-commit`: they may hold third-party code and
+  licence text (the licence files move with the HDL to
+  `private/`), so check them by name before that commit.
+  On success it prints the steps with the number of files per
+  tree and then: whether a file below the former HDL places is
+  tracked or a commit of this clone touched them (all refs and
+  the reflog, full history): `HDL committed before: yes`;
+  `no`, whose scope is the commits reachable from the refs and
+  reflogs of this clone that touched these two places (deleted
+  branches whose reflog is gone, earlier places of the IP, and
+  other clones are not checked); `cannot tell (shallow
+  clone)`; or `not a git
+  repository`; whether it was pushed it cannot tell; with
+  `yes` or a shallow clone, that the committed versions stay
+  in the history, also on the remote; that the HDL is no
+  longer uploaded and the project and the drivers always are
+  (for an imported IP that is not in the import list: from the
+  next `make git-commit` on; a name in the import list stays
+  there, and removing it is a separate, approved change); the
+  release directories
+  `ip/hanaesori/<ver>/<ip_name>_v<major>_<minor>/` of the IP
+  by name (a release packaged before the move may hold the
+  plain sources; whether the IP is in the release list, which
+  decides whether they are uploaded, except for files that git
+  tracks there already: their number, which stay uploaded
+  although the name is not listed, with the untrack command
+  `git rm -r --cached -- <dir>`; `make package` refuses
+  the kind `private`); the protection lines again; the files
+  of the moved project that still name `hdl/<kind>/` (by name;
+  searched are only its `Makefile`, `README.md`, `docs/`,
+  `src/tb/`, `src/drivers/`, `package/`, and `vivado/` without
+  `vivado/build/`); its summaries `reports/*/*.md` by name, to
+  regenerate with `make lint` and `make sim`, not to edit by
+  hand; its generated
+  outputs (`obj_dir/`, `xsim.dir/`, `reports/*/*.log`,
+  `vivado/build/`), which were built from the former code:
+  remove them without opening them; its `vivado/build/`, when
+  it exists, to regenerate; and the next commands
+  (`make check-hdl-tree`, `make lint`, `make git-commit`).
+  Paths are relative to the workspace root; in a linked
+  worktree one line names the main checkout. Limits: history
+  that is already uploaded is not removed; the target neither
+  removes nor finds the copies outside this working tree and
+  its history: other clones and forks, pull request
+  references, a local history store, releases, build outputs,
+  and logs (other working trees and branches it names only
+  where a former HDL place exists there); no check recognizes
+  hand-written code by its content; the move is one way, and
+  a failure in the middle is not rolled back; a tree and the
+  directory its destination is created in are compared by
+  device and, where the host has `/proc/self/mountinfo`
+  (Linux), by mount, so a mount or a destination that appears
+  between the checks and the rename is not seen, and on other
+  hosts a second mount of the same file system (for example a
+  bind mount) is not seen before the move (a warning says
+  so); where rename(2) fails all the same (overlayfs
+  lower-layer directories, quota trees, some FUSE file
+  systems), `mv` copies, and the device and inode check finds
+  that only after the copy, and a FUSE file system that does
+  not keep inode numbers through a rename can stop a true
+  rename as "not a rename"; a `Makefile` that the user can
+  write only through its group or other permission bits (or
+  an ACL) makes step 5 fail after the renames (the `Makefile`
+  is unchanged); after `SIGKILL` or a power loss during step
+  5 a file `.Makefile.XXXXXX` with `Makefile` text may stay in
+  the project directory: remove it before the next commit;
+  the programs (`git`, `mv`, `find`, and the
+  others) come from the caller's `PATH`, exported shell
+  functions, and `BASH_ENV`, and git configuration
+  given through the environment is not refused; macOS,
+  Bash 3.2, and BSD tools are NOT TESTED.
 - The default IP part is `xc7z020clg484-1`. Boards are
   defined in `boards/<vendor>/<board>/config.tcl`; the
   boards, their board files and constraint files, and what
@@ -189,7 +433,9 @@ make test-private-root   # private_root.sh regression test
   shared project of a `private` category so uploads the names
   of its modules (its Makefile, `reports/sim/<module>.md`,
   `docs/<module>/`, `src/tb/<module>/`), although their HDL
-  stays local.
+  stays local. An IP changes its kind only from `ai` or
+  `import` to `private`, with `make ip-private` (Project
+  Generator); nothing moves code out of `private/`.
 - The drivers and the IP projects are sorted the same way:
   `src/fw/<kind>/<category>/<ip_name>/` and
   `ip_projects/<kind>/<category>/<ip_name>/`, so the path
@@ -284,7 +530,13 @@ make test-private-root   # private_root.sh regression test
   back (its `gitdir` file; a worktree moved by hand needs
   `git worktree repair`), for a main working tree that cannot
   be told or that lacks the workspace layout, and for a `.git`
-  entry that git cannot read. A copy of the workspace below
+  entry that git cannot read. The git directory that the
+  `.git` file of a worktree names is trusted, as git trusts
+  it: a worktree entry made by hand in another repository
+  whose `gitdir` file names the worktree back is accepted, and
+  the main working tree of that repository is used (a limit,
+  not a check; making one takes write access to the
+  worktree). A copy of the workspace below
   the top of another repository's working tree is refused, so
   `make ip` with `KIND=private`, `make lint`, and `make sim`
   stop there; the regression tests build their workspaces
@@ -318,6 +570,13 @@ make test-private-root   # private_root.sh regression test
   | `private` | never | always |
   | `ai` | always | always |
   | `import` | only for an IP in the import list | only for an IP in the import list |
+
+  After `make ip-private` an IP is uploaded as a `private`
+  one: its HDL no longer, its project and drivers always (an
+  imported IP that is not in the import list: from the next
+  commit on; they may hold third-party code and licence text,
+  so check them by name before that commit). What was
+  committed before stays in the history.
 
   Inside an IP project its `src/hdl` (`enc/` included),
   generated Vivado projects, build and simulation outputs,

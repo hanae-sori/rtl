@@ -9,7 +9,8 @@ set -euo pipefail
 # holds the private code, src/hdl/private/ (common/rules/
 # DESIGN_RULES.md, Source Tree), on one line. The only place that
 # decides it: used by create_project.sh (make ip KIND=private),
-# common/make/ip.mk and private_paths.sh (make lint, make sim).
+# ip_private.sh (make ip-private), common/make/ip.mk and
+# private_paths.sh (make lint, make sim).
 # Usage: private_root.sh   (no arguments)
 #
 # The workspace root is the directory two levels above this
@@ -49,11 +50,18 @@ set -euo pipefail
 #     separate git directory, a .git file, a submodule, or a .git
 #     that is a symbolic link);
 #   - a linked worktree whose .git is not a regular file, whose git
-#     directory does not name it back (a .git file that was replaced
-#     or copied, or a worktree that was moved without
-#     git worktree repair), or whose main working tree cannot be
-#     told or does not hold the workspace layout;
+#     directory does not name it back (its gitdir file does not hold
+#     the path of this worktree's .git file: for example a worktree
+#     that was copied, or moved without git worktree repair), or
+#     whose main working tree cannot be told or does not hold the
+#     workspace layout;
 #   - a path that holds a newline.
+# Limit: the git directory that the .git file names is trusted, as
+# git trusts it. A worktree entry made by hand in another repository
+# whose gitdir file names this worktree back is accepted, and the
+# main working tree of that repository is printed: a deliberate
+# construction by someone who can write to the worktree (and so to
+# this script), not something this script checks.
 # Repository configuration that is not in the repository (git -c,
 # GIT_CONFIG_PARAMETERS, the global configuration) does not change
 # where git finds the working tree (measured with git 2.34: core.worktree

@@ -79,6 +79,7 @@
 │   │   ├── git_workflow.sh
 │   │   ├── hdl_categories.sh
 │   │   ├── hdl_categories.txt
+│   │   ├── ip_private.sh
 │   │   ├── load_env.sh
 │   │   ├── local_projects.txt
 │   │   ├── print_tree.sh
@@ -97,8 +98,10 @@
 │   │   ├── test_create_project.sh
 │   │   ├── test_encrypt.sh
 │   │   ├── test_git_workflow.sh
+│   │   ├── test_ip_private.sh
 │   │   ├── test_lint.sh
 │   │   ├── test_package.sh
+│   │   ├── test_preflight.sh
 │   │   ├── test_private_root.sh
 │   │   ├── test_project_flow.sh
 │   │   ├── test_rtl_header.sh
@@ -175,5 +178,5 @@
     └── tb
         └── common
 
-82 directories, 89 files
+82 directories, 93 files
 ~~~

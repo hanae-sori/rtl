@@ -240,6 +240,28 @@ Upload lists below).
   run when the worktree's own `src/hdl/private/` holds a file
   or a symbolic link. `make encryption` runs in the main
   checkout. Details and limits: `README.md`, Source Tree.
+- Change of kind: `make ip-private NAME=<ip_name>` (workspace
+  root, in the working tree that holds the IP) moves one IP of
+  the kind `ai` or `import` to `private`, one way: its HDL
+  directories to `src/hdl/private/{v_src,vhd_src}/<category>/<ip_name>/`
+  (of the main checkout in a linked worktree), its project to
+  `ip_projects/private/<category>/<ip_name>/`, its drivers to
+  `src/fw/private/<category>/<ip_name>/`, and in its `Makefile`
+  `HDL_KIND` and the paths of its own sources; the HDL first,
+  each directory with one rename. Before anything changes it
+  refuses what it cannot do cleanly (for example a
+  destination that exists, a symbolic link, another file
+  system, `NAME=common`), and it reads no file below any
+  `src/hdl`. Nothing moves code out of `private/`. From the
+  move on, the former HDL places
+  (`src/hdl/<kind>/{v_src,vhd_src}/<category>/<ip_name>/`)
+  count as hand-written code in every content output of git,
+  also before the commit, and so do copies of them in other
+  working trees: the commit that removes them and every
+  earlier commit hold that code, so show them with names and
+  counts only. History that is already uploaded is not
+  removed. Details and limits:
+  `README.md`, Project Generator.
 - Upload lists: below `ip_projects/` and `src/fw/` only the
   kind directories `private/`, `import/`, and `ai/` are
   used, and in them only `<category>/<ip_name>/`. The IPs of

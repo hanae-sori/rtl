@@ -394,6 +394,82 @@ expect_root "control: the other repository's own worktree still prints its main 
     "$TMP_P/xr"
 
 # ============================================================
+# Moved, Copied and Changed Worktrees (J1, SR-3001, CR-3103)
+# ============================================================
+# Each case is a new linked worktree of m. git still finds the git
+# directory of a worktree that was moved by hand (without git
+# worktree repair) or copied, but that git directory names the
+# former place back: refused. A .git entry that is not a regular
+# file (a symbolic link to the git file or to the git directory, an
+# empty directory) and a git directory without its gitdir file are
+# refused. A gitdir file that holds a path relative to the git
+# directory (the form of git 2.48 and later with
+# worktree.useRelativePaths) is accepted.
+
+# git_dir_of <worktree>: the physical git directory git uses there.
+git_dir_of() { (cd "$1" && cd "$(git rev-parse --git-dir)" && pwd -P); }
+
+expect_ok "fixture: linked worktree moved by hand, git still finds its git directory" \
+    eval 'git -C "$M" worktree add -q -b t_mv "$TMP/w_mv" && mv "$TMP/w_mv" "$TMP/w_mv2" &&
+        git -C "$TMP/w_mv2" rev-parse --git-dir >/dev/null'
+expect_refused "linked worktree moved by hand without git worktree repair is refused (J1, CR-3103)" \
+    "does not name it back" "$TMP/w_mv2" "$TMP/w_mv2"
+expect_ok "fixture: git worktree repair in the moved worktree" git -C "$TMP/w_mv2" worktree repair
+expect_root "control: the moved worktree after git worktree repair prints the main checkout root (J1, CR-3103)" \
+    "$TMP/w_mv2" "$TMP/w_mv2" "$M_P"
+
+expect_ok "fixture: copy of a linked worktree (cp -R), git still finds the git directory" \
+    eval 'git -C "$M" worktree add -q -b t_cp "$TMP/w_cp" && cp -R "$TMP/w_cp" "$TMP/w_cp2" &&
+        git -C "$TMP/w_cp2" rev-parse --git-dir >/dev/null'
+expect_refused "copy of a linked worktree is refused (J1, CR-3103)" "does not name it back" "$TMP/w_cp2" "$TMP/w_cp2"
+expect_root "control: the original of the copied worktree prints the main checkout root (J1, CR-3103)" \
+    "$TMP/w_cp" "$TMP/w_cp" "$M_P"
+
+expect_ok "fixture: linked worktree whose .git is a symbolic link to its git file" \
+    eval 'git -C "$M" worktree add -q -b t_gl "$TMP/w_gl" && mv "$TMP/w_gl/.git" "$TMP/w_gl_gitfile" &&
+        ln -s "$TMP/w_gl_gitfile" "$TMP/w_gl/.git" && git -C "$TMP/w_gl" rev-parse --git-dir >/dev/null'
+expect_refused "linked worktree whose .git is a symbolic link to its git file is refused (J1, CR-3103)" \
+    "is not a regular file" "$TMP/w_gl" "$TMP/w_gl"
+
+expect_ok "fixture: linked worktree whose .git is a symbolic link to its git directory" \
+    eval 'git -C "$M" worktree add -q -b t_gd "$TMP/w_gd" && T_GD="$(git_dir_of "$TMP/w_gd")" &&
+        rm "$TMP/w_gd/.git" && ln -s "$T_GD" "$TMP/w_gd/.git" &&
+        test "$(git_dir_of "$TMP/w_gd")" = "$T_GD"'
+expect_refused "linked worktree whose .git is a symbolic link to its git directory is refused (J1, CR-3103)" \
+    "is not a regular file" "$TMP/w_gd" "$TMP/w_gd"
+
+expect_ok "fixture: linked worktree whose .git file was replaced by an empty directory" \
+    eval 'git -C "$M" worktree add -q -b t_ge "$TMP/w_ge" && rm "$TMP/w_ge/.git" && mkdir "$TMP/w_ge/.git"'
+if [[ $C_IN_GIT -eq 0 ]]; then
+    expect_refused "linked worktree whose .git is an empty directory is refused, not taken for a copy outside git (J1, CR-3103)" \
+        "git cannot tell the working tree of the workspace, but .*/w_ge/\.git exists" "$TMP/w_ge" "$TMP/w_ge"
+else
+    expect_refused "linked worktree whose .git is an empty directory is refused (J1, CR-3103)" "" "$TMP/w_ge" "$TMP/w_ge"
+fi
+
+expect_ok "fixture: linked worktree whose git directory has no gitdir file, git still finds it" \
+    eval 'git -C "$M" worktree add -q -b t_ng "$TMP/w_ng" && rm "$(git_dir_of "$TMP/w_ng")/gitdir" &&
+        git -C "$TMP/w_ng" rev-parse --git-dir >/dev/null'
+expect_refused "linked worktree whose git directory has no gitdir file is refused (J1, CR-3103)" \
+    "does not name it back" "$TMP/w_ng" "$TMP/w_ng"
+
+# <common>/worktrees/<id>/../../../.. is the directory that holds m.
+expect_ok "fixture: linked worktree whose gitdir file holds a path relative to the git directory" \
+    eval 'git -C "$M" worktree add -q -b t_rel "$TMP/w_rel" &&
+        printf "%s\n" "../../../../w_rel/.git" >"$(git_dir_of "$TMP/w_rel")/gitdir"'
+expect_root "linked worktree with a relative gitdir file prints the main checkout root (J1, CR-3103)" \
+    "$TMP/w_rel" "$TMP/w_rel" "$M_P"
+expect_ok "fixture: linked worktree whose .git file and gitdir file both hold relative paths" \
+    eval 'git -C "$M" worktree add -q -b t_rel2 "$TMP/w_rel2" && T_RD="$(git_dir_of "$TMP/w_rel2")" &&
+        printf "%s\n" "../../../../w_rel2/.git" >"$T_RD/gitdir" &&
+        printf "gitdir: ../m/.git/worktrees/%s\n" "${T_RD##*/}" >"$TMP/w_rel2/.git" &&
+        test "$(git_dir_of "$TMP/w_rel2")" = "$T_RD"'
+expect_root "linked worktree with relative .git and gitdir files prints the main checkout root (J1, CR-3103)" \
+    "$TMP/w_rel2" "$TMP/w_rel2" "$M_P"
+expect_root "the relative form called from a subdirectory: the main checkout root (J1, CR-3103)" \
+    "$TMP/w_rel2/common/scripts" "$TMP/w_rel2" "$M_P"
+
+# ============================================================
 # Git Not Usable (J1)
 # ============================================================
 # A git command that fails stops the script: never a root taken
@@ -440,7 +516,7 @@ active_files() {
     local t="$1" f
     shift
     for f in "$@"; do
-        if grep -v '^[[:space:]]*#' "$f" | grep -qF -- "$t"; then echo "${f##*/}"; fi
+        if grep -v '^[[:space:]]*#' "$f" | grep -F -- "$t" >/dev/null; then echo "${f##*/}"; fi
     done
 }
 SCRIPTS=()
@@ -450,10 +526,10 @@ for f in "$RTL_ROOT"/common/scripts/*.sh "$RTL_ROOT"/common/make/*.mk "$RTL_ROOT
 done
 expect_eq "only private_root.sh asks git for the common git directory (P1, J1)" "private_root.sh" \
     "$(active_files 'git-common-dir' "${SCRIPTS[@]}" | tr '\n' ' ' | sed 's/ $//')"
-expect_eq "create_project.sh, ip.mk and private_paths.sh call private_root.sh (J1)" \
-    "create_project.sh ip.mk private_paths.sh" \
+expect_eq "create_project.sh, ip.mk, ip_private.sh and private_paths.sh call private_root.sh (J1, K)" \
+    "create_project.sh ip.mk ip_private.sh private_paths.sh" \
     "$(for f in "${SCRIPTS[@]}"; do
-        grep -v '^[[:space:]]*#' "$f" | grep -qE '(^|[^A-Za-z0-9_])private_root\.sh' && echo "${f##*/}"; done |
+        grep -v '^[[:space:]]*#' "$f" | grep -E '(^|[^A-Za-z0-9_])private_root\.sh' >/dev/null && echo "${f##*/}"; done |
         grep -vx 'private_root\.sh' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 expect_eq "run_lint.sh and run_sim.sh source private_paths.sh (J9, CR-2203)" "run_lint.sh run_sim.sh" \
     "$(for f in "${SCRIPTS[@]}"; do

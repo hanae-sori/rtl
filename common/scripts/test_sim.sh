@@ -35,13 +35,10 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-# make sim refuses a workspace inside another git working tree
-# (private_root.sh): stop before any row.
-if (unset GIT_DIR GIT_WORK_TREE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM
-    git -C "$TMP" rev-parse --git-dir) >/dev/null 2>&1; then
-    echo "[ERROR] The temporary directory lies inside a git working tree or repository: set TMPDIR outside any."
-    exit 1
-fi
+# make sim refuses a workspace inside another git working tree or
+# below a .git entry that git cannot use (private_root.sh): stop
+# before any row.
+"$SCRIPT_DIR/test_preflight.sh" "$TMP" || exit 1
 
 unset HDL_TOP HDL_FILES MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 unset HDL_KIND HDL_CATEGORY CATEGORY KIND NAME PART LOCAL
