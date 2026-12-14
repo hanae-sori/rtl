@@ -193,9 +193,9 @@ echo "[INFO] Temporary workspace: $TMP"
 mkdir -p "$WS/local" "$FAKE/root/bin" "$TMP/outside"
 cp "$RTL_ROOT/Makefile" "$WS/"
 cp -R "$RTL_ROOT/common" "$WS/"
-: > "$WS/common/scripts/upload_imports.txt"
-: > "$WS/common/scripts/upload_releases.txt"
-: > "$WS/common/scripts/local_projects.txt"
+: > "$WS/common/scripts/upload_imports.conf"
+: > "$WS/common/scripts/upload_releases.conf"
+: > "$WS/common/scripts/local_projects.conf"
 
 # Vivado of the real machine configuration. Only these three values
 # are read; the subshell keeps every other setting out.
@@ -846,11 +846,11 @@ expect_fail "release: ENABLE_VIVADO=0" "Vivado is disabled" release
 write_env 1 "$FAKE/root" 1
 expect_absent "release: nothing released while refused" "$WS/ip"
 
-echo t_pkg > "$WS/common/scripts/upload_releases.txt"
+echo t_pkg > "$WS/common/scripts/upload_releases.conf"
 expect_fail "release: IP of the release list" "is in the release list" release
-echo 'Bad Name' > "$WS/common/scripts/upload_releases.txt"
+echo 'Bad Name' > "$WS/common/scripts/upload_releases.conf"
 expect_fail "release: refused release list" "release list is refused" release
-printf 't_pkg_v1_0\nt_other\n' > "$WS/common/scripts/upload_releases.txt"
+printf 't_pkg_v1_0\nt_other\n' > "$WS/common/scripts/upload_releases.conf"
 expect_absent "release: nothing released for a listed IP" "$WS/ip"
 
 mv "$IP/$BUILD/package" "$TMP/package.off"

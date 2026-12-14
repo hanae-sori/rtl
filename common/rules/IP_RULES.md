@@ -18,7 +18,7 @@ Packaging and release of reusable IP. Commands and limits:
   shared private code (`rst_sync`, `rtl_defs.svh`) is not
   packaged this way.
 - A release that is uploaded (its IP is named in
-  `common/scripts/upload_releases.txt`) holds encrypted HDL
+  `common/scripts/upload_releases.conf`) holds encrypted HDL
   only. `make release` refuses an IP of that list, and the
   name of an IP with a plain release is never added to it.
 

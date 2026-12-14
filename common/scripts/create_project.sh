@@ -24,14 +24,14 @@ set -euo pipefail
 #           (pynq/ and linux/ are created by hand). An empty
 #           fpga_part selects the default part. category: one of the
 #           names that common/scripts/hdl_categories.sh accepts from
-#           common/scripts/hdl_categories.txt (required, exact);
+#           common/scripts/hdl_categories.conf (required, exact);
 #           kind: private (default), import, ai. A name that exists
 #           as an IP project below any kind and category, or at the
 #           former place ip_projects/<name>/, is refused. A notice
 #           says what is uploaded: private the project and drivers,
 #           never the HDL; ai everything; import everything with the
 #           next commit when the name is in the import list
-#           common/scripts/upload_imports.txt (read through
+#           common/scripts/upload_imports.conf (read through
 #           upload_list.sh; a refused list stops the run), else
 #           nothing until it is. A name that upload_list.sh refuses
 #           (for example upper case letters, non-ASCII letters
@@ -65,7 +65,7 @@ set -euo pipefail
 #           stops the run before anything is created.
 # project : projects/<name>/ and src/app/<name>/. With local 1 the
 #           project stays local: its name is added to the local list
-#           common/scripts/local_projects.txt (read through
+#           common/scripts/local_projects.conf (read through
 #           upload_list.sh) and the upload list block of the root
 #           .gitignore is rewritten (git_workflow.sh upload-list)
 #           before the project is created, so that neither directory
@@ -105,9 +105,9 @@ DEFAULT_IP_PART="xc7z020clg484-1"
 KINDS=(private import ai)
 CATEGORY_READER="$SCRIPT_DIR/hdl_categories.sh"
 UPLOAD_READER="$SCRIPT_DIR/upload_list.sh"
-UPLOAD_IMPORTS_FILE="common/scripts/upload_imports.txt"
-UPLOAD_RELEASES_FILE="common/scripts/upload_releases.txt"
-LOCAL_PROJECTS_FILE="common/scripts/local_projects.txt"
+UPLOAD_IMPORTS_FILE="common/scripts/upload_imports.conf"
+UPLOAD_RELEASES_FILE="common/scripts/upload_releases.conf"
+LOCAL_PROJECTS_FILE="common/scripts/local_projects.conf"
 
 # Pathspec modes of the caller would make git check-ignore fail;
 # the check below uses the default mode.
@@ -124,7 +124,7 @@ usage() {
 
 # Categories of the workspace src/hdl: the names that
 # common/scripts/hdl_categories.sh, the only reader of
-# common/scripts/hdl_categories.txt, accepts. When it refuses the
+# common/scripts/hdl_categories.conf, accepts. When it refuses the
 # list (its [ERROR] line names the reason), the run stops.
 CATEGORIES=()
 read_categories() {

@@ -235,7 +235,7 @@ if [[ "$MODE" == release ]]; then
     mv "$STAGE" "$DEST"
     trap - EXIT
     echo "[INFO] Released (plain sources, local only): ip/hanaesori/$VER/$VER_DIR"
-    echo "[INFO] It is not uploaded: '$IP_NAME' is not in the release list common/scripts/upload_releases.txt."
+    echo "[INFO] It is not uploaded: '$IP_NAME' is not in the release list common/scripts/upload_releases.conf."
     exit 0
 fi
 

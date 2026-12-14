@@ -150,7 +150,7 @@ cp -R "$RTL_ROOT/common" "$WS/"
     mkdir -p "$WS/$(dirname "$f")"
     cp "$RTL_ROOT/$f" "$WS/$f"
 done
-: > "$WS/common/scripts/local_projects.txt"
+: > "$WS/common/scripts/local_projects.conf"
 
 HAVE_TCL=0
 TCLSH="$(command -v tclsh 2>/dev/null || true)"

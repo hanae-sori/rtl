@@ -859,9 +859,9 @@ l_lochist() { echo "[WARNING] A local history kept outside the repository, if on
 # change, with drivers or without (SR-8006, CR-8107).
 l_upfirst() {
     if [[ $# -ge 3 ]]; then
-        echo "[WARNING] Upload: '$1' is not in the import list common/scripts/upload_imports.txt: from steps 3 and 4 on, its IP project ($2 files, generated outputs included) and its drivers ($3 files, generated outputs included) lie below the kind private and are uploaded with the next make git-commit. They may hold third-party code and licence text: check them by name before that commit."
+        echo "[WARNING] Upload: '$1' is not in the import list common/scripts/upload_imports.conf: from steps 3 and 4 on, its IP project ($2 files, generated outputs included) and its drivers ($3 files, generated outputs included) lie below the kind private and are uploaded with the next make git-commit. They may hold third-party code and licence text: check them by name before that commit."
     else
-        echo "[WARNING] Upload: '$1' is not in the import list common/scripts/upload_imports.txt: from step 3 on, its IP project ($2 files, generated outputs included) lies below the kind private and is uploaded with the next make git-commit. They may hold third-party code and licence text: check them by name before that commit."
+        echo "[WARNING] Upload: '$1' is not in the import list common/scripts/upload_imports.conf: from step 3 on, its IP project ($2 files, generated outputs included) lies below the kind private and is uploaded with the next make git-commit. They may hold third-party code and licence text: check them by name before that commit."
     fi
 }
 # After a stop: the consequence of each finished step (SR-8001).
@@ -883,8 +883,8 @@ L_DEVONLY="[WARNING] Only the device was compared: this host has no /proc/self/m
 l_moving() { echo "[INFO] Moving '$3' from the kind $1 to the kind private (category $2)."; }
 l_up_hdl() { echo "[INFO] Upload: the HDL of '$1' is not uploaded from now on (src/hdl/private/ never is)."; }
 l_up_proj() { echo "[INFO] Upload: the IP project and the drivers are uploaded with the repository from now on (kind private): $1."; }
-l_listed() { echo "[INFO] '$1' is still in the import list common/scripts/upload_imports.txt (it has no effect on a private IP): removing it is a separate, approved change (then make git-upload-list)."; }
-l_unlisted() { echo "[WARNING] Upload: '$1' is not in the import list common/scripts/upload_imports.txt: its IP project and drivers were not uploaded so far and are uploaded with the next make git-commit."; }
+l_listed() { echo "[INFO] '$1' is still in the import list common/scripts/upload_imports.conf (it has no effect on a private IP): removing it is a separate, approved change (then make git-upload-list)."; }
+l_unlisted() { echo "[WARNING] Upload: '$1' is not in the import list common/scripts/upload_imports.conf: its IP project and drivers were not uploaded so far and are uploaded with the next make git-commit."; }
 l_todo() { echo "[INFO] To do: update the files of the moved project that still name hdl/$1/ (file lists, documents):"; }
 l_clean() { echo "[INFO] No file of the moved project names hdl/$1/ any more."; }
 l_build() { echo "[INFO] To do: remove ip_projects/private/$1/$2/vivado/build/ and regenerate it (make vivado-project): it was made with the former paths."; }
@@ -1072,12 +1072,12 @@ fresh p_cat
 mkdir -p "$W/ip_projects/ai/dsp"
 mv "$W/ip_projects/ai/peripheral/spi_master" "$W/ip_projects/ai/dsp/spi_master"
 expect_refused "a project below a category that is not in the list is refused (M2, K4)" \
-    "The project ip_projects/ai/dsp/spi_master/ lies below a category that is not in common/scripts/hdl_categories\\.txt" \
+    "The project ip_projects/ai/dsp/spi_master/ lies below a category that is not in common/scripts/hdl_categories\\.conf" \
     "$W" NAME=spi_master
 fresh p_catlist
-echo "Bad-Name" >>"$W/common/scripts/hdl_categories.txt"
+echo "Bad-Name" >>"$W/common/scripts/hdl_categories.conf"
 expect_refused "a category list that hdl_categories.sh refuses stops the target (M2)" \
-    "$(ere "The category list is refused (see above): common/scripts/hdl_categories.txt")" "$W" NAME=spi_master
+    "$(ere "The category list is refused (see above): common/scripts/hdl_categories.conf")" "$W" NAME=spi_master
 # HDL or drivers of the same name at another place of the former kinds
 # (another category or kind) would stay uploaded: refused, names only
 # (CR-8009).
@@ -1116,9 +1116,9 @@ expect_ok "fixture: main checkout with the imported IP i2c_ctrl (not in the impo
     eval 'new_ws "$F_IMP" && add_ip "$F_IMP" import cpu i2c_ctrl && new_repo "$F_IMP"'
 W="$TMP/p_implist"
 cp -R "$F_IMP" "$W"
-echo "Bad-Name" >>"$W/common/scripts/upload_imports.txt"
+echo "Bad-Name" >>"$W/common/scripts/upload_imports.conf"
 expect_refused "an import list that upload_list.sh refuses stops the target for an imported IP (M7)" \
-    "$(ere "The import list is refused (see above; common/scripts/upload_imports.txt)")" "$W" NAME=i2c_ctrl
+    "$(ere "The import list is refused (see above; common/scripts/upload_imports.conf)")" "$W" NAME=i2c_ctrl
 
 # ============================================================
 # Destinations (M4, K4)
@@ -2026,7 +2026,7 @@ expect_eq "  no warning names drivers or steps 3 and 4 (CR-8107)" "" \
 # A3: an imported IP that is in the import list (tracked).
 W="$TMP/a_impl"
 expect_ok "fixture: main checkout with the imported IP gpio_lite, named in the import list, committed" \
-    eval 'new_ws "$W" && echo gpio_lite >"$W/common/scripts/upload_imports.txt" && tg init -q "$W" &&
+    eval 'new_ws "$W" && echo gpio_lite >"$W/common/scripts/upload_imports.conf" && tg init -q "$W" &&
         make -C "$W" --no-print-directory git-upload-list >/dev/null && add_ip "$W" import bus gpio_lite &&
         tg -C "$W" add -A && tg -C "$W" commit -q -m "chore: scratch" && tg -C "$W" checkout -q -b develop/develop_20260101 &&
         test -n "$(git -C "$W" ls-files -- src/hdl/import/v_src/bus/gpio_lite)"'
@@ -2039,7 +2039,7 @@ expect_count "  committed before: yes (M7)" 1 "$L_YES" "$A"
 expect_count "  the history notice (M7)" 1 "$L_HIST" "$A"
 expect_count "  the name is still in the import list: a separate, approved change (M7)" 1 "$(l_listed gpio_lite)" "$A"
 expect_eq "  no not-listed notice (M7)" "" "$(grep -F 'is not in the import list' "$A")"
-expect_eq "  the import list is unchanged (M7)" "gpio_lite" "$(cat "$W/common/scripts/upload_imports.txt")"
+expect_eq "  the import list is unchanged (M7)" "gpio_lite" "$(cat "$W/common/scripts/upload_imports.conf")"
 expect_count "  the local history notice of an imported IP, before the first change and at the end (SR-8004)" 2 \
     "$(l_lochist gpio_lite)" "$A"
 expect_eq "  no upload warning before the first change for a listed import (SR-8006)" "" \
@@ -2062,11 +2062,11 @@ A="$TMP/a_rel_out"
 cp "$TMP/ipp_out" "$A"
 expect_moved "main checkout, the ai IP with release directories"
 L_REL="[WARNING] Releases of 'spi_master' exist:"
-L_REL2="[WARNING] A release packaged before the move may hold the plain sources. 'spi_master' is not named in the release list common/scripts/upload_releases.txt, so they are not uploaded; make package refuses the kind private."
-L_REL2L="[WARNING] A release packaged before the move may hold the plain sources. 'spi_master' is named in the release list common/scripts/upload_releases.txt, so these release directories are uploaded; make package refuses the kind private."
+L_REL2="[WARNING] A release packaged before the move may hold the plain sources. 'spi_master' is not named in the release list common/scripts/upload_releases.conf, so they are not uploaded; make package refuses the kind private."
+L_REL2L="[WARNING] A release packaged before the move may hold the plain sources. 'spi_master' is named in the release list common/scripts/upload_releases.conf, so these release directories are uploaded; make package refuses the kind private."
 # l_rel_tracked <ip> <n>: release directories that git tracks although
 # the name is not in the release list (SR-8104).
-l_rel_tracked() { echo "[WARNING] A release packaged before the move may hold the plain sources. '$1' is not named in the release list common/scripts/upload_releases.txt, but git tracks $2 file(s) in these release directories: they stay uploaded although the name is not listed (untrack them with git rm -r --cached -- <dir>, then make git-commit); make package refuses the kind private."; }
+l_rel_tracked() { echo "[WARNING] A release packaged before the move may hold the plain sources. '$1' is not named in the release list common/scripts/upload_releases.conf, but git tracks $2 file(s) in these release directories: they stay uploaded although the name is not listed (untrack them with git rm -r --cached -- <dir>, then make git-commit); make package refuses the kind private."; }
 expect_count "  the release notice (M7)" 1 "$L_REL" "$A"
 expect_eq "  it lists the release directories of the IP by name, also a dangling link, and nothing else (M7)" \
     "$(lines "  ip/hanaesori/2023_1/spi_master_v1_0/" "  ip/hanaesori/2023_1/spi_master_v3_0/" \
@@ -2081,7 +2081,7 @@ expect_eq "  the release notice comes after the upload notices and before the pr
 fresh a_rel_listed
 mkdir -p "$W/ip/hanaesori/2023_1/spi_master_v1_0"
 printf '<component>%sR spi_master_v1_0</component>\n' "$MARK" >"$W/ip/hanaesori/2023_1/spi_master_v1_0/component.xml"
-echo spi_master >"$W/common/scripts/upload_releases.txt"
+echo spi_master >"$W/common/scripts/upload_releases.conf"
 ipp "$W" NAME=spi_master
 ipp_show
 if [[ $IPP_RC -eq 0 ]]; then report ok "the ai IP with a release, named in the release list: moved (M7, SR-8010)"; else
@@ -2102,7 +2102,7 @@ expect_ok "fixture: a release directory of spi_master with two files, tracked (f
         printf "# %sR gui\n" "$MARK" >"$W/ip/hanaesori/2023_1/spi_master_v1_0/xgui/spi_master_v1_0.tcl" &&
         tg -C "$W" add -f -- ip/hanaesori/2023_1/spi_master_v1_0 && tg -C "$W" commit -q -m "chore: release" &&
         test "$(git -C "$W" ls-files -- ip/hanaesori | wc -l | tr -d " ")" = 2 &&
-        test ! -s "$W/common/scripts/upload_releases.txt"'
+        test -z "$(grep -v "^#" "$W/common/scripts/upload_releases.conf")"'
 move_before "$W" "$W" ai peripheral spi_master
 ipp "$W" NAME=spi_master
 A="$TMP/a_rel_tracked_out"
@@ -2138,9 +2138,9 @@ IPP_ENV=()
 
 fresh a_rel_badlist
 mkdir -p "$W/ip/hanaesori/2023_1/spi_master_v1_0"
-echo "Bad-Name" >"$W/common/scripts/upload_releases.txt"
+echo "Bad-Name" >"$W/common/scripts/upload_releases.conf"
 expect_refused "a release list that upload_list.sh refuses stops the target when releases exist (M7, SR-8010)" \
-    "$(ere "The release list is refused (see above; common/scripts/upload_releases.txt)")" "$W" NAME=spi_master
+    "$(ere "The release list is refused (see above; common/scripts/upload_releases.conf)")" "$W" NAME=spi_master
 
 # A4: outside git, the ai IP with v_src only.
 W="$TMP/a_nogit"
@@ -2203,7 +2203,7 @@ expect_count "  no file of the moved project names hdl/ai/ any more (M7)" 1 "$(l
 # hdl_categories.sh); outside git.
 W="$TMP/a_dsp"
 expect_ok "fixture: workspace outside git, the category dsp added to the list, the ai IP spi_dsp" \
-    eval 'new_ws "$W" && echo dsp >>"$W/common/scripts/hdl_categories.txt" && add_ip "$W" ai dsp spi_dsp'
+    eval 'new_ws "$W" && echo dsp >>"$W/common/scripts/hdl_categories.conf" && add_ip "$W" ai dsp spi_dsp'
 move_before "$W" "$W" ai dsp spi_dsp
 ipp "$W" NAME=spi_dsp
 expect_moved "a category of the list that make ip accepts, added to the fixture list (M2)"
@@ -2915,7 +2915,7 @@ fi
 # tree that did not move is named as still there (SR-8101).
 F_IMPL="$TMP/f_impl"
 expect_ok "fixture: main checkout with the imported IP gpio_fl, named in the import list, committed" \
-    eval 'new_ws "$F_IMPL" && echo gpio_fl >"$F_IMPL/common/scripts/upload_imports.txt" && tg init -q "$F_IMPL" &&
+    eval 'new_ws "$F_IMPL" && echo gpio_fl >"$F_IMPL/common/scripts/upload_imports.conf" && tg init -q "$F_IMPL" &&
         make -C "$F_IMPL" --no-print-directory git-upload-list >/dev/null && add_ip "$F_IMPL" import bus gpio_fl &&
         tg -C "$F_IMPL" add -A && tg -C "$F_IMPL" commit -q -m "chore: scratch" &&
         tg -C "$F_IMPL" checkout -q -b develop/develop_20260101 &&

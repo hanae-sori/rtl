@@ -42,7 +42,7 @@ through symbolic links.
 
 `<category>` places an IP from the SoC point of view: `cpu`,
 `bus`, `peripheral`, or `mem`. The list is the file
-`common/scripts/hdl_categories.txt`: one name per line, lower
+`common/scripts/hdl_categories.conf`: one name per line, lower
 case letters, digits, and `_`; a regular file, not a symbolic
 link. `common/scripts/hdl_categories.sh` is its only reader;
 the generator, `make check-hdl-tree`, `make lint`, and
@@ -168,7 +168,7 @@ Upload lists below).
   `rtl_common` are refused as IP names.
   `make project` creates `src/app/<project_name>/`; with
   `LOCAL=1` the system project stays local: its name goes
-  into `common/scripts/local_projects.txt`, and
+  into `common/scripts/local_projects.conf`, and
   `projects/<project_name>/` and `src/app/<project_name>/`
   are not uploaded (`README.md`, Source Tree, Local system
   projects).
@@ -269,12 +269,12 @@ Upload lists below).
   (`src/hdl/import/{v_src,vhd_src}/<category>/<ip_name>/`,
   `ip_projects/import/<category>/<ip_name>/`,
   `src/fw/import/<category>/<ip_name>/`) only when it is named
-  in `common/scripts/upload_imports.txt` (a `private` or `ai`
+  in `common/scripts/upload_imports.conf` (a `private` or `ai`
   IP named there is not affected). Below
   `ip/hanaesori/<ver>/` only the release directories
   `<ip_name>_v<major>_<minor>/` (digits, for example
   `spi_master_v1_0`, below every `<ver>`) of the IPs named in
-  `common/scripts/upload_releases.txt` are tracked. The name
+  `common/scripts/upload_releases.conf` are tracked. The name
   matches exactly: `spi` in a list opens neither `spi_master/`
   nor `spi_master_v1_0/`. Directly below `ip_projects/`,
   `src/fw/`, `src/hdl/import/`, `ip/hanaesori/`, and
@@ -283,16 +283,22 @@ Upload lists below).
   holds; `make git-commit` refuses one with content). Below
   `ip/` only `hanaesori/` is tracked, and `ip_projects/`,
   `src/fw/`, and `ip/` in another letter case are ignored
-  as a whole. A third list, `common/scripts/local_projects.txt`,
+  as a whole. A third list, `common/scripts/local_projects.conf`,
   names the system projects that stay local (one project name
   per line: a letter, then `A-Z`, `a-z`, `0-9`, `_`; the names
   of the tree are allowed there): `projects/<name>` and
   `src/app/<name>` of such a project, with everything below,
   are ignored through the same generated block, and
-  `make git-commit` refuses them. All lists start empty. A list
-  of IPs holds one IP name per line (a lower case letter, then
-  `a-z`, `0-9`, `_`). In every list blank lines are skipped, and
-  there are no comments. `make ip` accepts names the IP lists cannot hold
+  `make git-commit` refuses them. All lists start without a
+  name. A list of IPs holds one IP name per line (a lower
+  case letter, then `a-z`, `0-9`, `_`). In every list, the
+  category list included, the text from the first `#` of a
+  line to its end is a comment, dropped with the spaces and
+  tabs before it, and blank lines are skipped; a list file
+  holds only printable ASCII characters, tabs, and line
+  feeds, and no line of more than 1000 characters; a former
+  `<name>.txt` beside a list makes its reader refuse the
+  list. `make ip` accepts names the IP lists cannot hold
   (for example upper case letters, non-ASCII letters where
   the locale lets `make ip` accept them, or the
   reserved names below other than `common` and

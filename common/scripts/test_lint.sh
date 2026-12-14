@@ -722,7 +722,7 @@ for c in dsp CPU Bus periph cpux common include v_src "cpu bus" "%" "../cpu"; do
 done
 # The category list is the one in the workspace copy (B2): a name
 # removed from it is refused, an added one is accepted.
-CATS="$WS/common/scripts/hdl_categories.txt"
+CATS="$WS/common/scripts/hdl_categories.conf"
 cp "$CATS" "$TMP/lint_cats.orig"
 grep -vx 'peripheral' "$TMP/lint_cats.orig" > "$CATS"
 d3_case "D3 HDL_CATEGORY peripheral removed from the list" HDL_CATEGORY private peripheral
@@ -732,11 +732,24 @@ rm -f "$TMP/vl_called"
 expect_ok "D3 HDL_CATEGORY dsp added to the list: lint runs" lint
 expect_eq "D3 HDL_CATEGORY dsp added to the list: Verilator called" yes \
     "$([[ -s "$TMP/vl_called" ]] && echo yes || echo no)"
+# F2: a list with comments is read as before.
+{ echo '# a comment line'; cat "$TMP/lint_cats.orig"; echo 'dsp   # a note'; } > "$CATS"
+write_mk private dsp
+rm -f "$TMP/vl_called"
+expect_ok "D3 category list with comments, HDL_CATEGORY dsp: lint runs (F2)" lint
+expect_eq "D3 category list with comments: Verilator called (F2)" yes \
+    "$([[ -s "$TMP/vl_called" ]] && echo yes || echo no)"
 D3_BEFORE="$(reports_checksum)"
 # A list that cannot be read: no category can be valid.
 rm -f "$CATS"
-d3_case "D3 category list missing" list private peripheral 'category list is refused.*hdl_categories\.txt'
+d3_case "D3 category list missing" list private peripheral 'category list is refused.*hdl_categories\.conf'
 cp "$TMP/lint_cats.orig" "$CATS"
+# F4: the file of the former name beside a good list: no category can
+# be valid.
+printf '%s\n' cpu bus peripheral mem > "${CATS%.conf}.txt"
+d3_case "D3 former category list file beside the list (F4)" list private peripheral \
+    'category list is refused.*hdl_categories\.conf'
+rm -f "${CATS%.conf}.txt"
 # CR-B-107: the lists the check uses cannot be replaced from the command
 # line, nor from the environment under make -e.
 # CR-B-204: under make -e an exported variable of the caller's shell
@@ -799,7 +812,7 @@ d9_list() {
 # one refused run, none when the output is empty.
 d9_problems() {
     [[ "$2" != 0 ]] || echo "exit 0"
-    grep -qF 'hdl_categories.txt' "$1" || echo "list file not named"
+    grep -qF 'hdl_categories.conf' "$1" || echo "list file not named"
     if grep -qi 'qzxv' "$1"; then echo "content of the list printed"; fi
     if grep -qF "'$3'" "$1"; then echo "reserved name '$3' printed"; fi
 }

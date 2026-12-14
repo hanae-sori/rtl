@@ -135,8 +135,8 @@ lint: export LINT_ARG_INCDIRS = $(LINT_INCDIRS)
 lint:
 	@$(call args_check,LINT_ARG_PROJECT LINT_ARG_SHARED LINT_ARG_KIND LINT_ARG_TOP LINT_ARG_FILES LINT_ARG_DEFINES LINT_ARG_INCDIRS)
 	@$(if $(call lint_value_ok,HDL_KIND,$(HDL_KINDS)),,$(error HDL_KIND must be set in the project Makefile to one of: $(HDL_KINDS), as make ip writes it (value: '$(HDL_KIND)', from: $(origin HDL_KIND))))
-	@$(if $(filter ERROR,$(HDL_CATEGORIES)),$(error The category list is refused (see the [ERROR] line above): common/scripts/hdl_categories.txt))
-	@$(if $(call lint_value_ok,HDL_CATEGORY,$(filter-out ERROR,$(HDL_CATEGORIES))),,$(error HDL_CATEGORY must be set in the project Makefile to one of: $(filter-out ERROR,$(HDL_CATEGORIES)) (common/scripts/hdl_categories.txt), as make ip writes it (value: '$(HDL_CATEGORY)', from: $(origin HDL_CATEGORY))))
+	@$(if $(filter ERROR,$(HDL_CATEGORIES)),$(error The category list is refused (see the [ERROR] line above): common/scripts/hdl_categories.conf))
+	@$(if $(call lint_value_ok,HDL_CATEGORY,$(filter-out ERROR,$(HDL_CATEGORIES))),,$(error HDL_CATEGORY must be set in the project Makefile to one of: $(filter-out ERROR,$(HDL_CATEGORIES)) (common/scripts/hdl_categories.conf), as make ip writes it (value: '$(HDL_CATEGORY)', from: $(origin HDL_CATEGORY))))
 	@$(call shared_top_check,make lint HDL_TOP=<module>)
 	@$(if $(filter ERROR,$(PRIVATE_ROOT)),$(error The working tree that holds src/hdl/private/ cannot be told (see the [ERROR] line above): common/scripts/private_root.sh))
 	@"$(SCRIPT_DIR)/run_lint.sh"
@@ -199,8 +199,8 @@ sim:
 	@$(call args_check,SIM_ARG_PROJECT SIM_ARG_SHARED SIM_ARG_KIND SIM_ARG_TOP SIM_ARG_FILES SIM_ARG_TB_TOP SIM_ARG_TB_FILES SIM_ARG_CPP_FILES SIM_ARG_DEFINES SIM_ARG_INCDIRS SIM_ARG_SIMULATOR SIM_ARG_TB)
 	@$(if $(filter-out undefined command,$(firstword $(origin SIMULATOR)) $(firstword $(origin TB))),$(error SIMULATOR and TB are given on the make command line only (from: $(origin SIMULATOR), $(origin TB))))
 	@$(if $(call lint_value_ok,HDL_KIND,$(HDL_KINDS)),,$(error HDL_KIND must be set in the project Makefile to one of: $(HDL_KINDS), as make ip writes it (value: '$(HDL_KIND)', from: $(origin HDL_KIND))))
-	@$(if $(filter ERROR,$(HDL_CATEGORIES)),$(error The category list is refused (see the [ERROR] line above): common/scripts/hdl_categories.txt))
-	@$(if $(call lint_value_ok,HDL_CATEGORY,$(filter-out ERROR,$(HDL_CATEGORIES))),,$(error HDL_CATEGORY must be set in the project Makefile to one of: $(filter-out ERROR,$(HDL_CATEGORIES)) (common/scripts/hdl_categories.txt), as make ip writes it (value: '$(HDL_CATEGORY)', from: $(origin HDL_CATEGORY))))
+	@$(if $(filter ERROR,$(HDL_CATEGORIES)),$(error The category list is refused (see the [ERROR] line above): common/scripts/hdl_categories.conf))
+	@$(if $(call lint_value_ok,HDL_CATEGORY,$(filter-out ERROR,$(HDL_CATEGORIES))),,$(error HDL_CATEGORY must be set in the project Makefile to one of: $(filter-out ERROR,$(HDL_CATEGORIES)) (common/scripts/hdl_categories.conf), as make ip writes it (value: '$(HDL_CATEGORY)', from: $(origin HDL_CATEGORY))))
 	@$(call shared_top_check,make sim HDL_TOP=<module> [SIMULATOR=verilator|xsim] [TB=sv|cpp])
 	@$(if $(filter ERROR,$(PRIVATE_ROOT)),$(error The working tree that holds src/hdl/private/ cannot be told (see the [ERROR] line above): common/scripts/private_root.sh))
 	@"$(SCRIPT_DIR)/run_sim.sh"
