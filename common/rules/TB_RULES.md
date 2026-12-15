@@ -93,3 +93,16 @@ A testbench in Verilog/SystemVerilog runs with Verilator
 (`--binary --timing`) and with the Vivado simulator; keep it
 inside what both accept. A C++ testbench runs with Verilator
 only.
+
+Wrap a statement that starts with an event control
+(`@(...);` or `@(...) <statement>`) in `begin ... end`
+wherever it is the statement of an `if` or `else` branch or
+of a `case` item (for example
+`if (p) begin @(posedge clk); end`). Inside a task the Vivado
+simulator 2023.1 as `make sim` runs it (xelab without
+`-debug`) does not wait on such a bare branch statement,
+`@(posedge clk);` or `@(posedge clk) x = ...;` when nothing
+reads `x`, and prints no warning or error; directly in an
+`initial` block the same bare forms waited (measured).
+Verilator 5.053 waits in every form, so a testbench with the
+bare form in a task behaves differently in the two ways.
