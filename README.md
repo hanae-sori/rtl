@@ -772,9 +772,11 @@ make test-private-root   # private_root.sh regression test
   working tree where it was made: it is in no clone, and
   removing that working tree deletes it. Only the root
   `.gitignore` keeps it out; the commit checks have no rule
-  for it (only their general ones apply, for example to logs
-  and HDL files), so `git add -f` would get an image or a
-  note there through: do not force-add one.
+  for it (only their general ones apply: they refuse, for
+  example, files named `*.log` and HDL files), so
+  `git add -f` would get every other file there through (an
+  image, a note, a waveform, a log under another name):
+  force-add nothing there.
 - Limits of this protection:
   - Any `.gitignore` other than the root one overrides the
     root rules for the paths below it, the `.gitignore` of a
