@@ -504,15 +504,19 @@ find_leftovers
 
 # A run on a part cannot tell an old number from a new one. More
 # numbered results in the destination than design files of the IP,
-# or a result numbered above that count, means that some are left
-# from an earlier numbering (or that another IP has the name): a
-# warning, the run goes on.
+# or a result numbered above that count, means that some are not
+# results of the present numbering of this IP (left from an earlier
+# one, or another IP has the name): a warning, the run goes on.
+# Regular files directly in the destination only; a line that is not
+# a whole path (a name with a line feed) is skipped, as in
+# find_leftovers.
 if [[ "$WHOLE" != 1 && -d "$DEST" ]] &&
-    find "$DEST" -mindepth 1 -maxdepth 1 > "$WORK/dest_part.txt" 2>/dev/null; then
+    find "$DEST" -mindepth 1 -maxdepth 1 -type f > "$WORK/dest_part.txt" 2>/dev/null; then
     numbered=0
     above=0
     while IFS= read -r path; do
         entry="${path#"$DEST"/}"
+        [[ "$entry" != "$path" && "$entry" != */* ]] || continue
         if [[ "$entry" =~ $LEFTOVER_RULE ]]; then
             numbered=$((numbered+1))
             entry="${entry#"u_${ENC_NAME}_"}"
@@ -522,7 +526,7 @@ if [[ "$WHOLE" != 1 && -d "$DEST" ]] &&
         fi
     done < "$WORK/dest_part.txt"
     if [[ $numbered -gt ${#DESIGN[@]} || $above -gt 0 ]]; then
-        echo "[WARNING] $ENC_REL/ holds $numbered numbered result(s) for ${#DESIGN[@]} design file(s), $above numbered above $(printf '%03d' "${#DESIGN[@]}"): some are left from an earlier numbering (a design file was removed, or another IP has the name $ENC_NAME). When a design file was removed, a run on the whole IP directory (FILE=$SRC_REL) renumbers and removes them; when another IP has the name $ENC_NAME, give that IP or this one another NAME instead (a run on the whole IP directory would remove the results of the other IP)."
+        echo "[WARNING] $ENC_REL/ holds $numbered numbered result(s) for ${#DESIGN[@]} design file(s), $above numbered above $(printf '%03d' "${#DESIGN[@]}"): some are not results of the present numbering of this IP (a design file was removed, or another IP has the name $ENC_NAME). When a design file was removed, a run on the whole IP directory (FILE=$SRC_REL) renumbers and removes them; when another IP has the name $ENC_NAME, give that IP or this one another NAME instead (a run on the whole IP directory would remove the results of the other IP)."
     fi
 fi
 

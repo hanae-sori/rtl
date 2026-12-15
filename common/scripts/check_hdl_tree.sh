@@ -70,6 +70,9 @@ set -euo pipefail
 # change it.
 # Compatible with macOS Bash 3.2.
 
+# Letter case counts in every pattern, also when BASHOPTS sets it off.
+shopt -u nocasematch
+
 if [[ $# -ne 0 ]]; then
     echo "Usage: check_hdl_tree.sh (no arguments; run 'make check-hdl-tree')"
     exit 2

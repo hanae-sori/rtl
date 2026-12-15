@@ -642,6 +642,24 @@ expect_eq "partial: one file, the other results are kept (S4)" \
     "$(tag_of "$DN/u_t_num_001.sv") $(tag_of "$DN/u_t_num_005.v") $(results_of "$DN" | wc -l | tr -d ' ')"
 expect_eq "partial: no warning while the destination holds no more numbered results than design files (CR-20010)" \
     "0" "$(grep -c '^\[WARNING\]' "$LAST")"
+# SR-20101: an entry of the destination whose name holds a line feed
+# (x<LF>u_t_num_999.sv), and a directory with a numbered name, are no
+# numbered results: no warning.
+NL_NAME="x"$'\n'"u_t_num_999.sv"
+if cp "$DN/u_t_num_001.sv" "$DN/$NL_NAME" 2>/dev/null; then
+    expect_ok "partial: a destination entry whose name holds a line feed" "FILE=$PN/a_core.sv"
+    expect_eq "partial: a name with a line feed is not counted, no warning (SR-20101)" \
+        "0" "$(grep -c '^\[WARNING\]' "$LAST")"
+    rm -f "$DN/$NL_NAME"
+else
+    echo "[NOT TESTED] partial: a name with a line feed is not counted (SR-20101): the file system refuses the name"
+    SKIP=$((SKIP+1))
+fi
+mkdir "$DN/u_t_num_009.v"
+expect_ok "partial: a directory with a numbered name in the destination" "FILE=$PN/a_core.sv"
+expect_eq "partial: a directory with a numbered name is not counted, no warning (SR-20101)" \
+    "0" "$(grep -c '^\[WARNING\]' "$LAST")"
+rmdir "$DN/u_t_num_009.v"
 expect_ok "partial: subdirectory" "FILE=$PN/sub"
 expect_eq "partial: subdirectory, its design file has number 005 and its header keeps its path (S4)" \
     "$PASS2_DATA $PASS2_DATA" "$(tag_of "$DN/u_t_num_005.v") $(tag_of "$DN/sub/z_h.svh")"
@@ -662,9 +680,9 @@ expect_ok "partial: a run on a part with a leftover in the destination" "FILE=$P
 expect_envelope "partial: the leftover stays (S4)" "$DN/u_t_num_008.v"
 # CR-20010: six numbered results (004.sv, 008.v left) for five design
 # files: a warning, and the run goes on. CR-20101: it names both
-# remedies.
-expect_grep "partial: more numbered results than design files give a warning with both remedies (CR-20010, CR-20101)" \
-    "^\[WARNING\] src/hdl/enc/v_src/peripheral/t_num/ holds 6 numbered result\(s\) for 5 design file\(s\), 1 numbered above 005: .*When a design file was removed, a run on the whole IP directory \(FILE=$PN\) renumbers and removes them; when another IP has the name t_num, give that IP or this one another NAME instead \(a run on the whole IP directory would remove the results of the other IP\)\.\$" \
+# remedies. CR-20202: its first clause fits both causes.
+expect_grep "partial: more numbered results than design files give a warning with both remedies (CR-20010, CR-20101, CR-20202)" \
+    "^\[WARNING\] src/hdl/enc/v_src/peripheral/t_num/ holds 6 numbered result\(s\) for 5 design file\(s\), 1 numbered above 005: some are not results of the present numbering of this IP \(a design file was removed, or another IP has the name t_num\)\. When a design file was removed, a run on the whole IP directory \(FILE=$PN\) renumbers and removes them; when another IP has the name t_num, give that IP or this one another NAME instead \(a run on the whole IP directory would remove the results of the other IP\)\.\$" \
     "$LAST"
 
 # S4: a run on the whole IP directory removes the leftovers that are
@@ -710,6 +728,19 @@ expect_grep "partial: a result numbered above the design files gives a warning (
     "$LAST"
 expect_ok "whole: the IP directory again after the warning" "FILE=$PN"
 expect_eq "whole: the result numbered above the design files is removed" \
+    "$(printf '%s\n' include/x_defs.svh notes.txt sub/z_h.svh u_t_num_001.sv u_t_num_002.v u_t_num_003.v \
+        u_t_num_004.v)" "$(results_of "$DN")"
+# CR-20201: more numbered results than design files and none numbered
+# above their count (as when another IP with the name has a number with
+# the other design extension): 003.sv beside 003.v for four design
+# files.
+cp "$DN/u_t_num_001.sv" "$DN/u_t_num_003.sv"
+expect_ok "partial: a run on a part with more results than design files, none above" "FILE=$PN/Sub2"
+expect_grep "partial: more results than design files and none numbered above give a warning (CR-20201)" \
+    "^\[WARNING\] src/hdl/enc/v_src/peripheral/t_num/ holds 5 numbered result\(s\) for 4 design file\(s\), 0 numbered above 004: " \
+    "$LAST"
+expect_ok "whole: the IP directory again after the second warning" "FILE=$PN"
+expect_eq "whole: the result with the other extension is removed" \
     "$(printf '%s\n' include/x_defs.svh notes.txt sub/z_h.svh u_t_num_001.sv u_t_num_002.v u_t_num_003.v \
         u_t_num_004.v)" "$(results_of "$DN")"
 

@@ -636,6 +636,19 @@ if [[ -n "$U8" ]]; then
 else
     echo "[NOT TESTED] a digit outside ASCII in the number below src/hdl/enc/ (CR-20102): no UTF-8 locale of en_US or en_GB."
 fi
+# SR-20102: an exported BASHOPTS with nocasematch does not make the
+# letter case of the extension count as equal (bash reads BASHOPTS
+# at startup; it is read-only in this shell, so env passes it).
+mk_file "$WH/enc/v_src/cpu/t_ip/u_t_ip_001.SV"
+env BASHOPTS=nocasematch "$CHK" >"$RUN" 2>&1
+RC=$?
+msg_run "expected exit 1 and output:" "MISPLACED: $WH/enc/v_src/cpu/t_ip/u_t_ip_001.SV" "$(summary_line 1)"
+if [[ "$RC" == 1 && "$(cat "$RUN")" == "MISPLACED: $WH/enc/v_src/cpu/t_ip/u_t_ip_001.SV"$'\n'"$(summary_line 1)" ]]; then
+    report ok "misplaced: workspace: upper case extension below src/hdl/enc/ with BASHOPTS=nocasematch exported (SR-20102)"
+else
+    report fail "misplaced: workspace: upper case extension below src/hdl/enc/ with BASHOPTS=nocasematch exported (SR-20102)"
+fi
+rm -f "$WS/$WH/enc/v_src/cpu/t_ip/u_t_ip_001.SV"
 misplaced_case "workspace: instance is not a workspace kind" "$WH/instance/v_src/cpu/t_ip/n.v"
 misplaced_case "workspace: former kind name review/" "$WH/review/v_src/cpu/t_ip/r.sv"
 misplaced_case "workspace: src/hdl/include" "$WH/include/x.svh"

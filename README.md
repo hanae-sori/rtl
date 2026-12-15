@@ -1378,16 +1378,20 @@ make test-encryption              # Encryption regression test
   directory renumbers and removes them; when another IP has
   that `<name>`, give that IP or this one another `NAME`
   instead (a run on the whole IP directory would remove the
-  results of the other IP). Fewer results are not warned
-  about, since an IP may be encrypted part by part, and a
-  number that an added design file shifted is not detected.
-  A run on the whole IP directory also removes the files
-  `u_<name>_<NNN>.<ext>` (design extensions) that it did not
-  write, the results of design files that are gone or
-  renumbered, after every result was moved, and names each
-  one in the output; when such a file is not a protected
-  envelope, the run stops before any change. Other files in
-  the destination stay.
+  results of the other IP). The results that the IP which
+  gets another `NAME` left under the former `<name>` stay
+  there: the numbered ones until a run on the whole directory
+  of the IP that keeps the name removes or replaces them, the
+  headers until they are removed by hand. Fewer results are
+  not warned about, since an IP may be encrypted part by
+  part, and a number that an added design file shifted is
+  not detected. A run on the whole IP directory also
+  removes the files `u_<name>_<NNN>.<ext>` (design
+  extensions) that it did not write, the results of design
+  files that are gone or renumbered, after every result was
+  moved, and names each one in the output; when such a file
+  is not a protected envelope, the run stops before any
+  change. Other files in the destination stay.
 - `FILE` is one design file, the directory of an IP, or a
   directory in it; a relative path is taken from the
   workspace root. Without `FILE` the target asks for the
