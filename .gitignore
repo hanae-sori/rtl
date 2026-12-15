@@ -330,6 +330,12 @@ CLAUDE.local.md
 # code: they stay local.
 /ip_projects/*/*/*/reports/lint/*.md
 
+# The top-level reports/ holds local experiment results, sorted by
+# topic (reports/<topic>/: images, logs, notes): never tracked,
+# also as a file or a symbolic link (no trailing slash). Anchored:
+# the reports/ of a project is not affected.
+/reports
+
 # ============================================================
 # Released IP Repository
 # ============================================================
