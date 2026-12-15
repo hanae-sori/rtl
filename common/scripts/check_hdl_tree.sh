@@ -36,6 +36,18 @@ set -euo pipefail
 #     from common/scripts/hdl_categories.conf (exact name);
 #     <ip_name> common there is the place of the code shared by
 #     the IPs of that category, in every kind
+#     enc/v_src/<category>/<name>/       u_<name>_<NNN>.v .sv, .vh .svh
+#     enc/vhd_src/<category>/<name>/     u_<name>_<NNN>.vhd .vhdl
+#     (the shared place of encrypted files, make encryption; not
+#     a kind) with <category> of the list and <name> as NAME of
+#     make encryption takes it: a letter, then letters, digits, _,
+#     and no reserved name of the tree in any letter case (so
+#     common is misplaced there, and so is enc/<lang>/common/);
+#     a design file only under the name that make encryption
+#     writes, directly in <name>/ (<NNN> three digits, the
+#     extension in lower case), a header at any depth. The check
+#     goes by names only: it does not tell an encrypted file from
+#     a plain one.
 #   project src/hdl:
 #     <kind>/v_src/            .v .sv .vh .svh
 #     <kind>/vhd_src/          .vhd .vhdl
@@ -46,7 +58,8 @@ set -euo pipefail
 # directory such as src/hdl/private/; in the workspace also
 # directly in a language directory or a category directory,
 # below a category outside the list, in common/ below import/ or
-# ai/, or in the former <kind>/<name>/v_src/ layout.
+# ai/, in the former <kind>/<name>/v_src/ layout, and below
+# src/hdl/enc/ outside <lang>/<category>/<name>/.
 # Only file names are read, never file contents.
 # Output: one "MISPLACED: <path>" line per misplaced file (path
 # relative to the workspace root, sorted), then the warning
@@ -94,11 +107,26 @@ is_category() {
     return 1
 }
 
+# True for a name that make encryption takes as NAME (the same rule
+# as in run_encrypt.sh): a letter, then letters, digits, _, and no
+# reserved name of the tree in any letter case. The letters are
+# listed, so the locale of the caller does not widen the rule.
+ENC_ALPHA='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+ENC_NAME_RULE="^[$ENC_ALPHA][${ENC_ALPHA}0123456789_]*\$"
+enc_name_ok() {
+    [[ "$1" =~ $ENC_NAME_RULE ]] || return 1
+    case " $(printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z') " in
+        " common "|" private "|" import "|" ai "|" src "|" hdl "|" v_src "|\
+        " vhd_src "|" include "|" enc "|" instance "|" rtl_common ") return 1 ;;
+    esac
+    return 0
+}
+
 # True for a path below src/hdl that is in place.
 # Args: path relative to src/hdl, tree (source | system | ip |
 # flat; nothing is in place in flat).
 in_place() {
-    local rel="$1" tree="$2" kind lang category
+    local rel="$1" tree="$2" kind lang category name base
     case "$rel" in
         */*) ;;
         *) return 1 ;;
@@ -107,9 +135,10 @@ in_place() {
     rel="${rel#*/}"
     if [[ "$tree" == source ]]; then
         # The kinds, also listed in create_project.sh,
-        # common/make/ip.mk and hdl_categories.sh.
+        # common/make/ip.mk and hdl_categories.sh, and enc, the
+        # shared place of encrypted files (not a kind).
         case "$kind" in
-            private|import|ai) ;;
+            private|import|ai|enc) ;;
             *) return 1 ;;
         esac
         # <lang>/common/<file...> or
@@ -121,7 +150,30 @@ in_place() {
         esac
         category="${rel#*/}"
         category="${category%%/*}"
-        if [[ "$category" == common ]]; then
+        if [[ "$kind" == enc ]]; then
+            # enc/<lang>/<category>/<name>/<file...>: a design file
+            # only as u_<name>_<NNN>.<extension in lower case>
+            # directly in <name>/, a header at any depth. The digits
+            # are listed, so the locale of the caller does not widen
+            # the rule.
+            is_category "$category" || return 1
+            case "$rel" in
+                */*/*/*) ;;
+                *) return 1 ;;
+            esac
+            name="${rel#*/*/}"
+            base="${name#*/}"
+            name="${name%%/*}"
+            enc_name_ok "$name" || return 1
+            case "$base" in
+                *.[vV][hH]|*.[sS][vV][hH]) ;;
+                "u_${name}_"[0123456789][0123456789][0123456789].v) ;;
+                "u_${name}_"[0123456789][0123456789][0123456789].sv) ;;
+                "u_${name}_"[0123456789][0123456789][0123456789].vhd) ;;
+                "u_${name}_"[0123456789][0123456789][0123456789].vhdl) ;;
+                *) return 1 ;;
+            esac
+        elif [[ "$category" == common ]]; then
             # Shared code: below private/ only (B4).
             [[ "$kind" == private ]] || return 1
         else

@@ -10,8 +10,10 @@ set -uo pipefail
 # Runs make encryption (common/scripts/run_encrypt.sh,
 # common/tcl/encrypt_hdl.tcl) in a temporary copy of the workspace
 # (Makefile, common/) with its own local/env.sh and tiny fixtures
-# generated at runtime. The real workspace, src/, ip_projects/, and
-# local/env.sh are never read for sources or modified.
+# generated at runtime, and in a scratch git repository with a
+# linked worktree (the place of the results). The real workspace,
+# src/, ip_projects/, and local/env.sh are never read for sources or
+# modified.
 # A fake Vivado (a shell script) covers the checks of
 # run_encrypt.sh. The cases that need the tool run with the Vivado
 # of the real local/env.sh; without it they are NOT TESTED.
@@ -20,7 +22,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RTL_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-for tool in make cmp find awk cksum; do
+for tool in make cmp find awk cksum git; do
     command -v "$tool" >/dev/null 2>&1 ||
         { echo "[ERROR] $tool not found."; exit 1; }
 done
@@ -39,7 +41,10 @@ trap cleanup EXIT
 "$SCRIPT_DIR/test_preflight.sh" "$TMP" || exit 1
 
 unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
-unset CATEGORY KIND NAME PART LOCAL FILE ENC_ARG_FILE RTL_VIVADO_LOG_DIR
+unset CATEGORY KIND NAME PART LOCAL FILE ENC_ARG_FILE ENC_ARG_NAME RTL_VIVADO_LOG_DIR
+unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_NAMESPACE \
+      GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_OBJECT_DIRECTORY \
+      GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 TMP_P="$(cd "$TMP" && pwd -P)"
 WS="$TMP_P/ws"
@@ -47,14 +52,20 @@ PRV="$WS/src/hdl/private/v_src/peripheral/t_enc"
 PRV_VHD="$WS/src/hdl/private/vhd_src/peripheral/t_enc"
 IMP="$WS/src/hdl/import/v_src/peripheral/t_imp"
 IP="$WS/ip_projects/private/peripheral/t_enc"
-ENC="$IP/src/hdl/enc"
 P="src/hdl/private/v_src/peripheral/t_enc"
+# The shared place of the results (S1) and the destinations of t_enc.
+ENC="$WS/src/hdl/enc"
+DV="$ENC/v_src/peripheral/t_enc"
+DH="$ENC/vhd_src/peripheral/t_enc"
+R="src/hdl/enc/v_src/peripheral/t_enc"
 FAKE="$TMP_P/fake"
 OUT="$TMP/out.txt"
 # LAST: the output of the last make encryption run (OUT is rewritten
 # by every check). ALL_OUT: the output of all runs.
 LAST="$TMP/last.txt"
 ALL_OUT="$TMP/all_out.txt"
+# The data line of the fake tool in mode pass2.
+PASS2_DATA="SElKS0xNTk8="
 PASS=0
 FAIL=0
 SKIP=0
@@ -104,6 +115,17 @@ expect_no_fixed() {
     fi
 }
 
+# expect_no_names <name> <file> <text...>: none of the texts is in
+# the file.
+expect_no_names() {
+    local name="$1" file="$2" t hits=""
+    shift 2
+    for t in "$@"; do
+        if grep -qF -- "$t" "$file" 2>/dev/null; then hits="$hits $t"; fi
+    done
+    expect_eq "$name" "" "$hits"
+}
+
 # expect_absent <name> <path>
 expect_absent() {
     if [[ -e "$2" || -L "$2" ]]; then
@@ -124,17 +146,40 @@ fake_runs() {
 }
 
 # Names of everything below the sources and the projects, with file
-# checksums.
+# checksums (src/hdl/enc/ included).
 tree_sum() {
     (cd "$WS" && find src ip_projects 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
         if [[ -f "$f" && ! -L "$f" ]]; then cksum "$f"; else echo "$f"; fi
     done)
 }
 
+# Checksums of the sources (everything below src/ but the results in
+# src/hdl/enc/).
+src_sums() {
+    (cd "$WS" && find src -path src/hdl/enc -prune -o -type f -print | LC_ALL=C sort | xargs cksum)
+}
+
 # Work directories left below the workspace src/hdl.
 work_dirs() {
     find "$WS/src/hdl" -name 'enc_work.*' | wc -l | tr -d ' '
 }
+
+# Files below the src/hdl of any IP project other than a .gitkeep
+# (make encryption writes nothing there, S1).
+ip_hdl_files() {
+    (cd "$WS" && find ip_projects -path '*/src/hdl/*' -type f ! -name .gitkeep | LC_ALL=C sort)
+}
+
+# results_of <directory>: the files below it, relative, sorted.
+results_of() {
+    (cd "$1" 2>/dev/null && find . -type f | sed 's,^\./,,' | LC_ALL=C sort)
+}
+
+# In mode tag the fake tool writes the checksum of each copy as the
+# data line: tag_of <result> prints it, src_sum <source> the
+# checksum of a source, so a result tells which source it came from.
+tag_of() { awk 'f { print; exit } /data_block$/ { f = 1 }' "$1" 2>/dev/null; }
+src_sum() { cksum < "$1" | awk '{print $1}'; }
 
 # One protected envelope and nothing else (the form of the result).
 is_envelope() {
@@ -159,10 +204,10 @@ expect_envelope() {
 # source, and leaves no work directory.
 expect_ok() {
     local name="$1" before; shift
-    before="$(cd "$WS" && find src -type f | LC_ALL=C sort | xargs cksum)"
+    before="$(src_sums)"
     if ! enc "$@" >"$OUT" 2>&1; then
         report fail "$name"
-    elif [[ "$before" != "$(cd "$WS" && find src -type f | LC_ALL=C sort | xargs cksum)" ]]; then
+    elif [[ "$before" != "$(src_sums)" ]]; then
         echo "a file below src/ changed" >>"$OUT"
         report fail "$name (sources changed)"
     elif [[ "$(work_dirs)" != 0 ]]; then
@@ -247,13 +292,14 @@ else
     echo "[INFO] Vivado not available: tool-dependent cases are NOT TESTED."
 fi
 
-# Fake Vivado. It records its arguments, prints a line with the
-# word MARK_SRC on stdout and stderr (what the tool prints must never
-# reach the output of the script), writes a key file into the work
-# directory, and treats the files of the list by the word in
-# $FAKE/mode:
+# Fake Vivado. It records its arguments and its list of files
+# ($FAKE/list), prints a line with the word MARK_SRC on stdout and
+# stderr (what the tool prints must never reach the output of the
+# script), writes a key file into the work directory, and treats the
+# files of the list by the word in $FAKE/mode:
 #   pass, pass2  each file becomes a protected envelope with the
 #                pragma lines of the key file
+#   tag          as pass, the data line is the checksum of the copy
 #   slow         as pass, after three seconds
 #   exit3        exit code 3, nothing written
 #   late3        as pass, then exit code 3
@@ -285,6 +331,7 @@ while [[ $# -gt 0 ]]; do
     if [[ "$1" == -tclargs ]]; then lang="$2"; list="$3"; work="$4"; break; fi
     shift
 done
+cp "$list" "$FAKE/list" 2>/dev/null
 echo "tool output MARK_SRC"
 echo "tool message MARK_SRC" >&2
 mode="$(cat "$FAKE/mode")"
@@ -338,6 +385,9 @@ while IFS= read -r f; do
     n=$((n+1))
     case "$mode" in
         pass|pass2|late3|slow|extrakey|rights|nokey|appended|wrapper) envelope > "$f" ;;
+        tag)
+            { head_lines; cksum < "$f" | awk '{print $1}'; echo "$pre end_protected"; } > "$f.new"
+            mv "$f.new" "$f" ;;
         empty) : > "$f" ;;
         same) ;;
         plainline|trimline)
@@ -356,7 +406,7 @@ done < "$list"
 if [[ "$mode" == wrapper ]]; then
     target="$(cat "$FAKE/wrap_target")"
     mkdir -p "$(dirname "$target")"
-    echo '// wrapper written during the run' > "$target"
+    echo '// plain file written during the run' > "$target"
 fi
 [[ "$mode" == late3 ]] && exit 3
 exit 0
@@ -374,6 +424,8 @@ done
 
 # Fixtures. Every source line that must never leave the sources
 # holds the word MARK_SRC or is a line of the modules below.
+# The design files of t_enc in byte order: sub/t_enc_sub.v (001),
+# t_enc.sv (002); the header include/t_enc_func.svh keeps its name.
 mkdir -p "$PRV/sub"
 cat > "$PRV/t_enc.sv" <<'EOF'
 // MARK_SRC t_enc
@@ -424,58 +476,86 @@ cp "$PRV/sub/t_enc_sub.v" "$IMP/t_imp.v"
 cp "$PRV/sub/t_enc_sub.v" "$WS/src/hdl/ai/v_src/peripheral/t_ai/t_ai.v"
 cp "$PRV/sub/t_enc_sub.v" "$TMP/outside/t_out.v"
 
+# Names of source design files that no output may show once the
+# list of a run is built (S4); extended by the sections below.
+SRC_NAMES="t_enc.sv t_enc_sub.v t_enc_v.vhd t_imp.v"
+
 # ============================================================
 # Results (fake tool)
 # ============================================================
 
 expect_ok "file: relative path" "FILE=$P/t_enc.sv"
-expect_envelope "file: result in enc/v_src/ of the IP project" "$ENC/v_src/t_enc.sv"
-expect_eq "file: only that file is encrypted" "1" \
-    "$(find "$ENC" -type f ! -name .gitkeep | wc -l | tr -d ' ')"
+expect_envelope "file: result in the shared place src/hdl/enc/<lang>/<category>/<name>/ (S1)" "$DV/u_t_enc_002.sv"
+expect_eq "file: only that file is encrypted, under its number in the whole list of the IP (S2, S4)" \
+    "v_src/peripheral/t_enc/u_t_enc_002.sv" "$(results_of "$ENC")"
+expect_eq "file: nothing below the src/hdl of any IP project (S1)" "" "$(ip_hdl_files)"
 expect_grep "file: the tool gets the language directory" '^v_src$' "$FAKE/args"
 expect_grep "file: the tool log goes to the log directory" \
     "^$WS/local/logs/vivado/encrypt_[0-9_]+\.log$" "$FAKE/args"
-expect_grep "file: the output names the result" \
-    '^\[OK\] ip_projects/private/peripheral/t_enc/src/hdl/enc/v_src/t_enc\.sv$' "$LAST"
+expect_grep "file: the tool gets the copy under the name of the result (S4)" '/u_t_enc_002\.sv$' "$FAKE/list"
+expect_grep "file: the output names the result (S4)" "^\[OK\] $R/u_t_enc_002\.sv\$" "$LAST"
+expect_grep "file: one line says that the numbers follow the sorted order of the design files (S4)" \
+    '^\[INFO\] Design files become u_t_enc_<NNN>\.<ext>: NNN is the position of the file in the sorted order \(LC_ALL=C\) of the 2 design file\(s\) below src/hdl/private/v_src/peripheral/t_enc/' \
+    "$LAST"
+expect_grep "file: the output names the destination (S4)" "^\[INFO\] Destination: $DV/\$" "$LAST"
+expect_no_names "file: the output names no source design file (S4)" "$LAST" t_enc.sv
+expect_no_names "file: the list given to the tool names no source (S4)" "$FAKE/list" t_enc.sv
 
-rm -f "$ENC/v_src/t_enc.sv"
+rm -f "$DV/u_t_enc_002.sv"
 expect_ok "file: absolute path" "FILE=$PRV/t_enc.sv"
-expect_envelope "file: absolute path, result" "$ENC/v_src/t_enc.sv"
+expect_envelope "file: absolute path, result" "$DV/u_t_enc_002.sv"
 
 expect_ok "directory: IP directory" "FILE=$P"
-expect_envelope "directory: file of the IP directory" "$ENC/v_src/t_enc.sv"
-expect_envelope "directory: header keeps its place" "$ENC/v_src/include/t_enc_func.svh"
-expect_envelope "directory: file of a subdirectory keeps its place" "$ENC/v_src/sub/t_enc_sub.v"
-expect_absent "directory: a file without an HDL extension is not taken" "$ENC/v_src/notes.txt"
+expect_envelope "directory: design file of the IP directory, number 002 (S2)" "$DV/u_t_enc_002.sv"
+expect_envelope "directory: design file of a subdirectory, number 001, directly in the destination (S2)" \
+    "$DV/u_t_enc_001.v"
+expect_envelope "directory: header keeps its name and its place (S2)" "$DV/include/t_enc_func.svh"
+expect_eq "directory: exactly these results (S2)" \
+    "$(printf '%s\n' include/t_enc_func.svh u_t_enc_001.v u_t_enc_002.sv)" "$(results_of "$DV")"
+expect_absent "directory: a file without an HDL extension is not taken" "$DV/notes.txt"
 expect_grep "directory: the output counts the files left out" \
     '^\[INFO\] 1 file\(s\) without an HDL extension' "$LAST"
+expect_grep "directory: the output counts design files and headers (S4)" \
+    "^\[INFO\] 3 file\(s\) encrypted into $R/ \(2 design file\(s\) under numbers, 1 header\(s\) under their names\)" \
+    "$LAST"
 
-rm -rf "$ENC/v_src/include" "$ENC/v_src/sub" "$ENC/v_src/t_enc.sv"
+rm -rf "$DV/include" "$DV/u_t_enc_001.v" "$DV/u_t_enc_002.sv"
 expect_ok "directory: subdirectory of the IP" "FILE=$P/include"
-expect_envelope "directory: subdirectory, result" "$ENC/v_src/include/t_enc_func.svh"
-expect_absent "directory: subdirectory, nothing else" "$ENC/v_src/t_enc.sv"
+expect_envelope "directory: subdirectory, result" "$DV/include/t_enc_func.svh"
+expect_absent "directory: subdirectory, nothing else" "$DV/u_t_enc_002.sv"
+expect_ok "directory: subdirectory with a design file" "FILE=$P/sub"
+expect_envelope "directory: subdirectory, the number comes from the whole list of the IP (S4)" "$DV/u_t_enc_001.v"
+expect_absent "directory: subdirectory, the other design file is not encrypted" "$DV/u_t_enc_002.sv"
 
 expect_ok "vhdl: file below vhd_src/" "FILE=src/hdl/private/vhd_src/peripheral/t_enc/t_enc_v.vhd"
-expect_envelope "vhdl: result in enc/vhd_src/" "$ENC/vhd_src/t_enc_v.vhd"
+expect_envelope "vhdl: result in src/hdl/enc/vhd_src/, numbered in its own language directory (S2)" \
+    "$DH/u_t_enc_001.vhd"
 expect_grep "vhdl: the tool gets the language directory" '^vhd_src$' "$FAKE/args"
+# CR-20013: the same number with the other VHDL extension stops a
+# run on a part in vhd_src/ too.
+mv "$PRV_VHD/t_enc_v.vhd" "$PRV_VHD/t_enc_v.vhdl"
+expect_refused "vhdl: a result of the same number with the other extension stops a run on a part (S4, CR-20013)" \
+    'u_t_enc_001\.vhd has the number of u_t_enc_001\.vhdl with another extension' \
+    "FILE=src/hdl/private/vhd_src/peripheral/t_enc/t_enc_v.vhdl"
+mv "$PRV_VHD/t_enc_v.vhdl" "$PRV_VHD/t_enc_v.vhd"
 
 expect_ok "import: IP directory" "FILE=src/hdl/import/v_src/peripheral/t_imp"
-expect_envelope "import: result in the project of the imported IP" \
-    "$WS/ip_projects/import/peripheral/t_imp/src/hdl/enc/v_src/t_imp.v"
+expect_envelope "import: result in the shared place under the name of the imported IP (S1)" \
+    "$ENC/v_src/peripheral/t_imp/u_t_imp_001.v"
 
 echo pass2 > "$FAKE/mode"
-first_sum="$(cksum < "$ENC/v_src/include/t_enc_func.svh")"
+first_sum="$(cksum < "$DV/include/t_enc_func.svh")"
 expect_ok "again: an encrypted file is replaced" "FILE=$P/include/t_enc_func.svh"
-if [[ "$first_sum" != "$(cksum < "$ENC/v_src/include/t_enc_func.svh")" ]]; then
+if [[ "$first_sum" != "$(cksum < "$DV/include/t_enc_func.svh")" ]]; then
     report ok "again: the result is the new one"
 else
     echo "unchanged" > "$OUT"; report fail "again: the result is the new one"
 fi
 echo pass > "$FAKE/mode"
 
-rm -rf "$ENC/v_src/include"
+rm -rf "$DV/include"
 if printf '%s\n' "$P/include/t_enc_func.svh" | enc >"$OUT" 2>&1 &&
-    is_envelope "$ENC/v_src/include/t_enc_func.svh"; then
+    is_envelope "$DV/include/t_enc_func.svh"; then
     report ok "prompt: the path is read from stdin without FILE"
 else
     report fail "prompt: the path is read from stdin without FILE"
@@ -483,6 +563,295 @@ fi
 cp "$OUT" "$LAST"
 cat "$OUT" >> "$ALL_OUT"
 expect_grep "prompt: the script asks for the path" '^Design file or IP directory to encrypt' "$LAST"
+
+expect_ok "directory: IP directory again, every result" "FILE=$P"
+tree_rc=0
+make -C "$WS" --no-print-directory check-hdl-tree >"$TMP/tree.txt" 2>&1 || tree_rc=$?
+cp "$TMP/tree.txt" "$OUT"
+expect_eq "make check-hdl-tree lists no result of the shared place: exit 0, summary 0 (S6, CR-20006)" \
+    "0 [INFO] HDL tree: 0 misplaced file(s)." "$tree_rc $(grep '^\[INFO\] HDL tree:' "$TMP/tree.txt")"
+expect_eq "make check-hdl-tree lists no result of the shared place (S6)" "" \
+    "$(grep '^MISPLACED: src/hdl/enc/' "$TMP/tree.txt")"
+
+# ============================================================
+# Names and Numbers (fake tool)
+# ============================================================
+# S2, S4: the IP t_num has no IP project (S1). Its design files sort
+# differently in byte order and in the order of a language locale
+# (upper and lower case, _, subdirectories), and .v and .sv are
+# mixed. In mode tag a result tells its source (tag_of, src_sum).
+NUM="$WS/src/hdl/private/v_src/peripheral/t_num"
+PN="src/hdl/private/v_src/peripheral/t_num"
+DN="$ENC/v_src/peripheral/t_num"
+mkdir -p "$NUM/sub" "$NUM/Sub2" "$NUM/include"
+for f in a_core.sv B_top.sv _pre.v Sub2/d.V sub/c_sub.v include/x_defs.svh sub/z_h.svh; do
+    printf '// MARK_SRC %s\n' "$f" > "$NUM/$f"
+done
+SRC_NAMES="$SRC_NAMES a_core B_top _pre.v c_sub Sub2"
+
+# A locale that orders a before B (byte order: B before a) runs the
+# first numbered run, so a sort in the caller's locale is seen.
+LOC=""
+for l in en_US.UTF-8 en_US.utf8 en_GB.UTF-8 en_GB.utf8; do
+    if [[ "$(printf '%s\n' B a | LC_ALL="$l" sort 2>/dev/null | head -n 1)" == a ]]; then
+        LOC="$l"
+        break
+    fi
+done
+if [[ -n "$LOC" ]]; then
+    echo "[INFO] The first numbered run uses the locale $LOC of the caller."
+else
+    echo "[INFO] No locale that orders a before B: the numbered runs use the C locale only."
+fi
+with_loc() { if [[ -n "$LOC" ]]; then LC_ALL="$LOC" "$@"; else "$@"; fi; }
+
+echo tag > "$FAKE/mode"
+with_loc expect_ok "numbers: IP directory without an IP project (S1)" "FILE=$PN"
+expect_eq "numbers: the numbered design files directly in the destination, the headers under their paths (S2)" \
+    "$(printf '%s\n' include/x_defs.svh sub/z_h.svh u_t_num_001.sv u_t_num_002.v u_t_num_003.v \
+        u_t_num_004.sv u_t_num_005.v)" "$(results_of "$DN")"
+while read -r res src; do
+    expect_eq "numbers: $res comes from $src (byte order of the paths, LC_ALL=C; S2)" \
+        "$(src_sum "$NUM/$src")" "$(tag_of "$DN/$res")"
+done <<EOF
+u_t_num_001.sv B_top.sv
+u_t_num_002.v Sub2/d.V
+u_t_num_003.v _pre.v
+u_t_num_004.sv a_core.sv
+u_t_num_005.v sub/c_sub.v
+include/x_defs.svh include/x_defs.svh
+sub/z_h.svh sub/z_h.svh
+EOF
+expect_eq "numbers: no IP project was made or needed (S1)" "" "$(ls -d "$WS"/ip_projects/*/*/t_num 2>/dev/null)"
+expect_grep "numbers: the output names each numbered result (S4)" "^\[OK\] src/hdl/enc/v_src/peripheral/t_num/u_t_num_005\.v\$" \
+    "$LAST"
+expect_grep "numbers: the numbers line counts every design file of the IP (S4)" \
+    'of the 5 design file\(s\) below src/hdl/private/v_src/peripheral/t_num/' "$LAST"
+expect_no_names "numbers: the output names no source design file (S4)" "$LAST" a_core B_top _pre.v c_sub Sub2
+expect_no_names "numbers: the list given to the tool names no source design file (S4)" "$FAKE/list" \
+    a_core B_top _pre.v c_sub Sub2
+
+# S4: a run on a part takes its numbers from the whole list and
+# replaces only its own results.
+echo pass2 > "$FAKE/mode"
+expect_ok "partial: one file" "FILE=$PN/a_core.sv"
+expect_eq "partial: one file, its result has the number of its place in the whole list (004; S4)" \
+    "$PASS2_DATA" "$(tag_of "$DN/u_t_num_004.sv")"
+expect_eq "partial: one file, the other results are kept (S4)" \
+    "$(src_sum "$NUM/B_top.sv") $(src_sum "$NUM/sub/c_sub.v") 7" \
+    "$(tag_of "$DN/u_t_num_001.sv") $(tag_of "$DN/u_t_num_005.v") $(results_of "$DN" | wc -l | tr -d ' ')"
+expect_eq "partial: no warning while the destination holds no more numbered results than design files (CR-20010)" \
+    "0" "$(grep -c '^\[WARNING\]' "$LAST")"
+expect_ok "partial: subdirectory" "FILE=$PN/sub"
+expect_eq "partial: subdirectory, its design file has number 005 and its header keeps its path (S4)" \
+    "$PASS2_DATA $PASS2_DATA" "$(tag_of "$DN/u_t_num_005.v") $(tag_of "$DN/sub/z_h.svh")"
+expect_eq "partial: subdirectory, the other results are kept (S4)" \
+    "$(src_sum "$NUM/Sub2/d.V") $(src_sum "$NUM/include/x_defs.svh")" \
+    "$(tag_of "$DN/u_t_num_002.v") $(tag_of "$DN/include/x_defs.svh")"
+echo tag > "$FAKE/mode"
+
+# A design file that changes its extension keeps its number: a run on
+# a part stops while the result with the other extension is there.
+mv "$NUM/a_core.sv" "$NUM/a_core.v"
+expect_refused "partial: a result of the same number with another extension stops the run (S4)" \
+    'u_t_num_004\.sv has the number of u_t_num_004\.v with another extension: run make encryption on the whole IP directory' \
+    "FILE=$PN/a_core.v"
+# A run on a part removes no leftover.
+cp "$DN/u_t_num_001.sv" "$DN/u_t_num_008.v"
+expect_ok "partial: a run on a part with a leftover in the destination" "FILE=$PN/Sub2"
+expect_envelope "partial: the leftover stays (S4)" "$DN/u_t_num_008.v"
+# CR-20010: six numbered results (004.sv, 008.v left) for five design
+# files: a warning, and the run goes on. CR-20101: it names both
+# remedies.
+expect_grep "partial: more numbered results than design files give a warning with both remedies (CR-20010, CR-20101)" \
+    "^\[WARNING\] src/hdl/enc/v_src/peripheral/t_num/ holds 6 numbered result\(s\) for 5 design file\(s\), 1 numbered above 005: .*When a design file was removed, a run on the whole IP directory \(FILE=$PN\) renumbers and removes them; when another IP has the name t_num, give that IP or this one another NAME instead \(a run on the whole IP directory would remove the results of the other IP\)\.\$" \
+    "$LAST"
+
+# S4: a run on the whole IP directory removes the leftovers that are
+# protected envelopes.
+expect_ok "whole: IP directory with two leftovers" "FILE=$PN"
+expect_eq "whole: the leftovers u_t_num_004.sv and u_t_num_008.v are removed, the results written (S4)" \
+    "$(printf '%s\n' include/x_defs.svh sub/z_h.svh u_t_num_001.sv u_t_num_002.v u_t_num_003.v \
+        u_t_num_004.v u_t_num_005.v)" "$(results_of "$DN")"
+expect_grep "whole: each removed file is named (S4)" \
+    "^\[OK\] Removed src/hdl/enc/v_src/peripheral/t_num/u_t_num_004\.sv " "$LAST"
+expect_grep "whole: each removed file is named, the second (S4)" \
+    "^\[OK\] Removed src/hdl/enc/v_src/peripheral/t_num/u_t_num_008\.v " "$LAST"
+expect_eq "whole: u_t_num_004.v comes from a_core.v (S2)" "$(src_sum "$NUM/a_core.v")" "$(tag_of "$DN/u_t_num_004.v")"
+
+# The numbers shift when a design file is removed: _pre.v (003) goes,
+# a_core.v takes 003, sub/c_sub.v 004, and 005 is a leftover.
+rm -f "$NUM/_pre.v"
+expect_ok "whole: a design file was removed" "FILE=$PN"
+expect_eq "whole: the numbers shift, the last result is removed (S2, S4)" \
+    "$(printf '%s\n' include/x_defs.svh sub/z_h.svh u_t_num_001.sv u_t_num_002.v u_t_num_003.v u_t_num_004.v)" \
+    "$(results_of "$DN")"
+expect_eq "whole: u_t_num_003.v comes from a_core.v and u_t_num_004.v from sub/c_sub.v (S2)" \
+    "$(src_sum "$NUM/a_core.v") $(src_sum "$NUM/sub/c_sub.v")" \
+    "$(tag_of "$DN/u_t_num_003.v") $(tag_of "$DN/u_t_num_004.v")"
+
+# A leftover that is no envelope stops the run before any change.
+echo '// plain text' > "$DN/u_t_num_009.sv"
+echo 'notes' > "$DN/notes.txt"
+expect_refused "whole: a leftover that is no protected envelope stops the run before any change (S4)" \
+    'Not removed, it is not an encrypted file: src/hdl/enc/v_src/peripheral/t_num/u_t_num_009\.sv' "FILE=$PN"
+rm -f "$DN/u_t_num_009.sv"
+expect_ok "whole: after the plain leftover was removed by hand" "FILE=$PN"
+expect_eq "whole: a file of another name in the destination stays" "notes" "$(cat "$DN/notes.txt" 2>/dev/null)"
+
+# CR-20010: a result numbered above the count of design files is left
+# from an earlier numbering, also when there are not more results
+# than design files: 001 and 005 for four design files.
+rm -f "$DN/u_t_num_002.v" "$DN/u_t_num_003.v" "$DN/u_t_num_004.v"
+cp "$DN/u_t_num_001.sv" "$DN/u_t_num_005.v"
+expect_ok "partial: a run on a part with a result numbered above the design files" "FILE=$PN/Sub2"
+expect_grep "partial: a result numbered above the design files gives a warning (CR-20010)" \
+    "^\[WARNING\] src/hdl/enc/v_src/peripheral/t_num/ holds 2 numbered result\(s\) for 4 design file\(s\), 1 numbered above 004: " \
+    "$LAST"
+expect_ok "whole: the IP directory again after the warning" "FILE=$PN"
+expect_eq "whole: the result numbered above the design files is removed" \
+    "$(printf '%s\n' include/x_defs.svh notes.txt sub/z_h.svh u_t_num_001.sv u_t_num_002.v u_t_num_003.v \
+        u_t_num_004.v)" "$(results_of "$DN")"
+
+# S3: NAME.
+expect_ok "name: NAME given on the command line" "FILE=$PN" NAME=n_alt
+expect_eq "name: the results are below the given name (S3)" \
+    "$(printf '%s\n' include/x_defs.svh sub/z_h.svh u_n_alt_001.sv u_n_alt_002.v u_n_alt_003.v u_n_alt_004.v)" \
+    "$(results_of "$ENC/v_src/peripheral/n_alt")"
+expect_eq "name: the place of the default name is not touched (S3)" \
+    "$(printf '%s\n' include/x_defs.svh notes.txt sub/z_h.svh u_t_num_001.sv u_t_num_002.v u_t_num_003.v \
+        u_t_num_004.v)" "$(results_of "$DN")"
+runs="$(fake_runs)"
+if NAME=t_x enc "FILE=$PN" >"$LAST" 2>&1 </dev/null; then
+    cp "$LAST" "$OUT"
+    report fail "name: NAME from the environment is refused (unexpected success)"
+else
+    expect_grep "name: NAME from the environment is refused, with the remedy (S3, CR-20007)" \
+        'NAME is not from the command line \(origin: environment\): .*unset NAME in the shell .*or give NAME=<name> on the make command line' \
+        "$LAST"
+fi
+expect_eq "name: NAME from the environment, the tool is not started" "$runs" "$(fake_runs)"
+# CR-20009: a NAME set in a makefile named in MAKEFILES is refused
+# too; an unset NAME (origin file through the export line of the
+# Makefile, empty) is not.
+echo 'NAME := n_mk' > "$TMP/name.mk"
+if MAKEFILES="$TMP/name.mk" enc "FILE=$PN" >"$LAST" 2>&1 </dev/null; then
+    cp "$LAST" "$OUT"
+    report fail "name: NAME from a makefile named in MAKEFILES is refused (unexpected success)"
+else
+    expect_grep "name: NAME from a makefile named in MAKEFILES is refused (CR-20009)" \
+        'NAME is not from the command line \(origin: file\)' "$LAST"
+fi
+expect_eq "name: NAME from MAKEFILES, the tool is not started and nothing is written" "$runs " \
+    "$(fake_runs) $(ls -d "$ENC/v_src/peripheral/n_mk" 2>/dev/null)"
+expect_ok "name: without NAME the run goes on under the IP directory name (CR-20009)" "FILE=$PN"
+expect_grep "name: without NAME, the destination of the IP directory name (CR-20009)" \
+    "^\[INFO\] Destination: $DN/\$" "$LAST"
+# A NAME in MAKEFLAGS or GNUMAKEFLAGS of the environment counts as a
+# command-line value (a documented limit, as for make ip).
+MAKEFLAGS='NAME=n_mf' expect_ok "name: NAME through MAKEFLAGS counts as a command-line value (limit, CR-20009)" \
+    "FILE=$PN"
+expect_envelope "name: NAME through MAKEFLAGS, results below that name (limit, CR-20009)" \
+    "$ENC/v_src/peripheral/n_mf/u_n_mf_001.sv"
+rm -rf "$ENC/v_src/peripheral/n_mf"
+# CR-20013: NAME may hold upper case letters; a letter outside ASCII
+# is refused.
+expect_ok "name: NAME with upper case letters (S3, CR-20013)" "FILE=$PN" NAME=N_Up
+expect_eq "name: NAME with upper case letters, the results keep its case (S3, CR-20013)" \
+    "$(printf '%s\n' include/x_defs.svh sub/z_h.svh u_N_Up_001.sv u_N_Up_002.v u_N_Up_003.v u_N_Up_004.v)" \
+    "$(results_of "$ENC/v_src/peripheral/N_Up")"
+rm -rf "$ENC/v_src/peripheral/N_Up"
+expect_refused "name: NAME with a letter outside ASCII is refused (S3, CR-20013)" \
+    '^\[ERROR\] NAME must be a letter, then letters, digits, _' "FILE=$PN" "NAME=$(printf 'n\303\244me')"
+for n in 1abc _x a-b a.b 'a b' x/y; do
+    expect_refused "name: NAME=$n is refused (S3)" '^\[ERROR\] NAME must be a letter, then letters, digits, _' \
+        "FILE=$PN" "NAME=$n"
+done
+for n in common private import ai src hdl v_src vhd_src include enc instance rtl_common Common ENC; do
+    expect_refused "name: reserved NAME=$n is refused (S3)" '^\[ERROR\] NAME must be a letter, then letters, digits, _' \
+        "FILE=$PN" "NAME=$n"
+done
+# An IP directory name that cannot name the results asks for NAME.
+for d in t-dash 9lives enc Common; do
+    mkdir -p "$WS/src/hdl/private/v_src/peripheral/$d"
+    cp "$PRV/sub/t_enc_sub.v" "$WS/src/hdl/private/v_src/peripheral/$d/t_d.v"
+    expect_refused "name: the IP directory name $d is refused, NAME= is asked for (S3)" \
+        "The IP directory name $d cannot name the results .*give NAME=<name> on the make command line" \
+        "FILE=src/hdl/private/v_src/peripheral/$d"
+done
+expect_ok "name: NAME= for such an IP directory (S3)" "FILE=src/hdl/private/v_src/peripheral/t-dash" NAME=t_dash
+expect_envelope "name: NAME= for such an IP directory, result (S3)" "$ENC/v_src/peripheral/t_dash/u_t_dash_001.v"
+for d in t-dash 9lives enc Common; do
+    rm -rf "$WS/src/hdl/private/v_src/peripheral/$d"
+done
+rm -rf "$ENC/v_src/peripheral/t_dash" "$ENC/v_src/peripheral/n_alt"
+
+# S2: at most 999 design files. The files are empty and only listed:
+# one file is encrypted, and the refusal comes before the tool.
+MANY="$WS/src/hdl/private/v_src/peripheral/t_many"
+mkdir -p "$MANY"
+i=0
+while [[ $i -lt 999 ]]; do
+    printf -v fn 'f%04d.v' "$i"
+    : > "$MANY/$fn"
+    i=$((i+1))
+done
+echo '// MARK_SRC t_many' > "$MANY/f0998.v"
+echo pass > "$FAKE/mode"
+expect_ok "numbers: 999 design files, one of them encrypted" "FILE=src/hdl/private/v_src/peripheral/t_many/f0998.v"
+expect_envelope "numbers: 999 design files, the last file has number 999 (S2)" \
+    "$ENC/v_src/peripheral/t_many/u_t_many_999.v"
+: > "$MANY/f0999.v"
+expect_refused "numbers: 1000 design files are refused before the tool (S2)" \
+    'More than 999 design files below src/hdl/private/v_src/peripheral/t_many/' \
+    "FILE=src/hdl/private/v_src/peripheral/t_many/f0998.v"
+rm -rf "$MANY" "$ENC/v_src/peripheral/t_many"
+SRC_NAMES="$SRC_NAMES f0998"
+
+# ============================================================
+# Linked Worktree (fake tool)
+# ============================================================
+# S1: a run in a linked worktree of a scratch repository puts the
+# results into src/hdl/enc/ of the main checkout (the root that
+# private_root.sh names) and nothing into the worktree; the work
+# directory lies below src/hdl/<kind>/ of the worktree, which holds
+# the source. git reads the configuration of a home directory inside
+# the temporary directory.
+GM="$TMP_P/gm"
+GW="$TMP_P/gw"
+tgit() {
+    HOME="$TMP_P/home" XDG_CONFIG_HOME="$TMP_P/home/.config" GIT_CONFIG_NOSYSTEM=1 \
+        git -c user.name="RTL Test" -c user.email=rtl-test@example.invalid "$@"
+}
+mkdir -p "$TMP_P/home/.config" "$GM"
+cp "$RTL_ROOT/Makefile" "$GM/"
+cp -R "$RTL_ROOT/common" "$GM/"
+if { tgit init -q "$GM" && tgit -C "$GM" add -A && tgit -C "$GM" commit -q -m "test: scratch workspace" &&
+    tgit -C "$GM" worktree add -q -b t_wt "$GW"; } >"$TMP/wt_fixture.txt" 2>&1; then
+    cp "$TMP/wt_fixture.txt" "$OUT"
+    report ok "worktree: fixture, a scratch main checkout with a linked worktree"
+    mkdir -p "$GW/local" "$GW/src/hdl/import/v_src/peripheral/t_wimp"
+    cp "$WS/local/env.sh" "$GW/local/env.sh"
+    cp "$PRV/sub/t_enc_sub.v" "$GW/src/hdl/import/v_src/peripheral/t_wimp/t_wimp.v"
+    SRC_NAMES="$SRC_NAMES t_wimp.v"
+    if make -C "$GW" --no-print-directory encryption FILE=src/hdl/import/v_src/peripheral/t_wimp >"$OUT" 2>&1; then
+        report ok "worktree: make encryption runs in a linked worktree (S1)"
+    else
+        report fail "worktree: make encryption runs in a linked worktree (S1)"
+    fi
+    cp "$OUT" "$LAST"
+    cat "$OUT" >> "$ALL_OUT"
+    expect_envelope "worktree: the result is in src/hdl/enc/ of the main checkout (S1)" \
+        "$GM/src/hdl/enc/v_src/peripheral/t_wimp/u_t_wimp_001.v"
+    expect_absent "worktree: nothing in src/hdl/enc/ of the worktree (S1)" "$GW/src/hdl/enc"
+    expect_eq "worktree: no work directory is left in the worktree or the main checkout" "0 0" \
+        "$(find "$GW/src" -name 'enc_work.*' | wc -l | tr -d ' ') $(find "$GM" -name 'enc_work.*' | wc -l | tr -d ' ')"
+    expect_grep "worktree: the output names the main checkout as the destination (S1)" \
+        "^\[INFO\] Destination \(main checkout\): $GM/src/hdl/enc/v_src/peripheral/t_wimp/\$" "$LAST"
+else
+    cp "$TMP/wt_fixture.txt" "$OUT"
+    report fail "worktree: fixture, a scratch main checkout with a linked worktree"
+fi
 
 # ============================================================
 # Refused inputs (the tool is not started, nothing changes)
@@ -515,6 +884,8 @@ cp "$PRV/sub/t_enc_sub.v" "$WS/src/hdl/private/t_top.v"
 cp "$PRV/sub/t_enc_sub.v" "$WS/src/tb/common/t_tb.v" 2>/dev/null ||
     { mkdir -p "$WS/src/tb/common"; cp "$PRV/sub/t_enc_sub.v" "$WS/src/tb/common/t_tb.v"; }
 echo 'not HDL' > "$WS/src/hdl/private/v_src/peripheral/t_bare/empty/readme.txt"
+mkdir -p "$IP/src/hdl/enc/v_src"
+echo '// plain file of the project' > "$IP/src/hdl/enc/v_src/t_enc_wrapper.v"
 
 expect_refused "refused: kind ai" 'kind ai are uploaded as they are' \
     "FILE=src/hdl/ai/v_src/peripheral/t_ai/t_ai.v"
@@ -522,8 +893,11 @@ expect_refused "refused: file outside src/hdl" 'Not below the workspace src/hdl/
     "FILE=src/tb/common/t_tb.v"
 expect_refused "refused: file outside the workspace" 'Not below the workspace src/hdl/' \
     "FILE=$TMP_P/outside/t_out.v"
-expect_refused "refused: encrypted output of a project" 'Not below the workspace src/hdl/' \
-    "FILE=ip_projects/private/peripheral/t_enc/src/hdl/enc/vhd_src/t_enc_v.vhd"
+expect_refused "refused: file of a project's src/hdl/enc/" 'Not below the workspace src/hdl/' \
+    "FILE=ip_projects/private/peripheral/t_enc/src/hdl/enc/v_src/t_enc_wrapper.v"
+expect_refused "refused: result in the shared place src/hdl/enc/" 'Not below src/hdl/private/ or src/hdl/import/' \
+    "FILE=$R/u_t_enc_002.sv"
+rm -rf "$IP/src/hdl/enc"
 expect_refused "refused: file directly below the kind" 'Not below a language directory' \
     "FILE=src/hdl/private/t_top.v"
 expect_refused "refused: directory that is not a language directory" 'Not below a language directory' \
@@ -556,6 +930,7 @@ done
 expect_refused "refused: shared code of a category without a shared project (I6)" \
     'NOT IMPLEMENTED' "FILE=src/hdl/private/v_src/bus/common/c_bus.v"
 expect_absent "refused: no enc/ in the shared project (I6)" "$WS/ip_projects/private/peripheral/common/src/hdl/enc/v_src/c_shr.v"
+expect_absent "refused: no result of shared code in the shared place (I6)" "$ENC/v_src/peripheral/common"
 # Kind ai: refused as every ai source is (I6, nothing is encrypted).
 mkdir -p "$WS/src/hdl/ai/v_src/peripheral/common"
 cp "$PRV/sub/t_enc_sub.v" "$WS/src/hdl/ai/v_src/peripheral/common/c_ai.v"
@@ -567,14 +942,16 @@ make -C "$WS" --no-print-directory ip NAME=common_x CATEGORY=peripheral KIND=pri
     >"$TMP/make_ip_common_x.txt" 2>&1 ||
     { echo "[ERROR] make ip failed for common_x:"; cat "$TMP/make_ip_common_x.txt"; exit 1; }
 cp "$PRV/sub/t_enc_sub.v" "$WS/src/hdl/private/v_src/peripheral/common_x/c_x.v"
+SRC_NAMES="$SRC_NAMES c_x.v"
 expect_ok "boundary: the IP common_x is encrypted (I6)" "FILE=src/hdl/private/v_src/peripheral/common_x/c_x.v"
-expect_envelope "boundary: result in the project of common_x (I6)" \
-    "$WS/ip_projects/private/peripheral/common_x/src/hdl/enc/v_src/c_x.v"
+expect_envelope "boundary: result in the shared place under the name common_x (I6, S3)" \
+    "$ENC/v_src/peripheral/common_x/u_common_x_001.v"
 rm -rf "$WS/src/hdl/private/v_src/peripheral/common" "$WS/src/hdl/private/vhd_src/peripheral/common" \
     "$WS/src/hdl/import/v_src/peripheral/common" "$WS/src/hdl/import/vhd_src/peripheral/common" \
     "$WS/src/hdl/private/v_src/bus/common" "$WS/src/hdl/private/v_src/peripheral/common_x" "$WS/src/hdl/private/vhd_src/peripheral/common_x" \
     "$WS/ip_projects/private/peripheral/common" "$WS/ip_projects/import/peripheral/common" \
-    "$WS/ip_projects/private/peripheral/common_x" "$WS/src/fw/private/peripheral/common_x"
+    "$WS/ip_projects/private/peripheral/common_x" "$WS/src/fw/private/peripheral/common_x" \
+    "$ENC/v_src/peripheral/common_x"
 expect_refused "refused: category that is not in the list" 'Not a category of' \
     "FILE=src/hdl/private/v_src/analog/t_cat/t_cat.v"
 expect_refused "refused: category directory" 'Give a file or a directory of one IP' \
@@ -585,8 +962,11 @@ expect_refused "refused: kind directory" 'Not below a language directory' \
     "FILE=src/hdl/private"
 expect_refused "refused: path that does not exist" 'No such file or directory' \
     "FILE=$P/t_missing.sv"
-expect_refused "refused: IP without a project" 'No IP project ip_projects/private/peripheral/t_none' \
-    "FILE=src/hdl/private/v_src/peripheral/t_none/t_none.v"
+# S1: an IP without a project is encrypted all the same.
+SRC_NAMES="$SRC_NAMES t_none.v"
+expect_ok "no IP project: the IP is encrypted (S1)" "FILE=src/hdl/private/v_src/peripheral/t_none/t_none.v"
+expect_envelope "no IP project: result in the shared place (S1)" "$ENC/v_src/peripheral/t_none/u_t_none_001.v"
+expect_absent "no IP project: none was made (S1)" "$WS/ip_projects/private/peripheral/t_none"
 expect_refused "refused: file that is not HDL" 'Not an HDL file of v_src/' \
     "FILE=$P/notes.txt"
 expect_refused "refused: directory without HDL files" 'No HDL file of v_src/' \
@@ -599,8 +979,43 @@ expect_refused "refused: single file of the other language" \
     'Not an HDL file of v_src/|wrong language directory' "FILE=$P/sub/t_wrong.vhd"
 rm -f "$PRV/sub/t_wrong.vhd"
 
+# SR-20006: a name that a message prints while the list is built
+# shows each byte outside printable ASCII as ?, so a control
+# sequence in a file name does not reach the terminal.
+ESC_NAME="t_e$(printf '\033')]0;t$(printf '\007').vhd"
+cp "$PRV_VHD/t_enc_v.vhd" "$PRV/sub/$ESC_NAME"
+expect_refused "refused: a file name with an ESC byte is printed with ? for it (SR-20006)" \
+    'HDL file in the wrong language directory .*: sub/t_e\?\]0;t\?\.vhd$' "FILE=$P"
+expect_eq "refused: no ESC or BEL byte in the output (SR-20006)" "0" \
+    "$(LC_ALL=C grep -c "$(printf '[\033\007]')" "$LAST")"
+rm -f "$PRV/sub/$ESC_NAME"
+echo 'not HDL' > "$PRV/sub/t_n$(printf '\033')x.txt"
+expect_refused "refused: a single file whose name holds an ESC byte is printed with ? for it (SR-20006)" \
+    'Not an HDL file of v_src/ .*: sub/t_n\?x\.txt$' "FILE=$P/sub/t_n$(printf '\033')x.txt"
+expect_eq "refused: no ESC byte in the output of the single file (SR-20006)" "0" \
+    "$(LC_ALL=C grep -c "$(printf '\033')" "$LAST")"
+rm -f "$PRV/sub/t_n$(printf '\033')x.txt"
+# CR-20103: the same for a category directory whose name holds an
+# ESC byte, in the two messages that name the category.
+ESC_CAT="c$(printf '\033')x"
+mkdir -p "$WS/src/hdl/private/v_src/$ESC_CAT/t_cat" "$WS/src/hdl/private/v_src/$ESC_CAT/common"
+expect_refused "refused: a category with an ESC byte is printed with ? for it (CR-20103)" \
+    'Not a category of common/scripts/hdl_categories\.conf: c\?x$' "FILE=src/hdl/private/v_src/$ESC_CAT/t_cat"
+expect_eq "refused: no ESC byte in the output of the category (CR-20103)" "0" \
+    "$(LC_ALL=C grep -c "$(printf '\033')" "$LAST")"
+expect_refused "refused: the category of shared code with an ESC byte is printed with ? for it (CR-20103)" \
+    'Shared code of a category \(src/hdl/private/v_src/c\?x/common/\) belongs to no IP' \
+    "FILE=src/hdl/private/v_src/$ESC_CAT/common"
+expect_eq "refused: no ESC byte in the output of the shared code (CR-20103)" "0" \
+    "$(LC_ALL=C grep -c "$(printf '\033')" "$LAST")"
+rm -rf "$WS/src/hdl/private/v_src/$ESC_CAT"
+
 cp "$PRV/sub/t_enc_sub.v" "$PRV/sub/t space.v"
 expect_refused "refused: HDL file name with a space" 'HDL file name with other characters' "FILE=$P/sub"
+# S2: the numbers count every design file of the IP, so a name of
+# another design file that cannot be listed stops a run on a part.
+expect_refused "refused: HDL file name with a space elsewhere in the IP, run on one file (S2)" \
+    'HDL file name with other characters' "FILE=$P/t_enc.sv"
 rm -f "$PRV/sub/t space.v"
 
 ln -s t_enc.sv "$PRV/t_link.sv"
@@ -608,6 +1023,8 @@ expect_refused "refused: file that is a symbolic link" 'The path is a symbolic l
     "FILE=$P/t_link.sv"
 expect_refused "refused: symbolic link below the directory" 'Symbolic link below the directory' \
     "FILE=$P"
+expect_refused "refused: symbolic link elsewhere in the IP directory, run on a subdirectory (S2)" \
+    'Symbolic link below the IP directory' "FILE=$P/sub"
 rm -f "$PRV/t_link.sv"
 ln -s "$TMP_P/outside" "$WS/src/hdl/private/v_src/peripheral/t_out"
 expect_refused "refused: directory that is a symbolic link" 'The path is a symbolic link' \
@@ -619,12 +1036,12 @@ expect_refused "refused: file reached through a link to a place outside src/hdl"
 rm -f "$WS/src/hdl/private/v_src/peripheral/t_out"
 
 # A link on the way to the file is followed: the physical path
-# decides the IP and its project.
+# decides the IP and the name of its results.
 ln -s t_enc "$WS/src/hdl/private/v_src/peripheral/t_alias"
-rm -f "$ENC/v_src/t_enc.sv"
+rm -f "$DV/u_t_enc_002.sv"
 expect_ok "link on the way: the physical path decides" \
     "FILE=src/hdl/private/v_src/peripheral/t_alias/t_enc.sv"
-expect_envelope "link on the way: result in the project of the IP" "$ENC/v_src/t_enc.sv"
+expect_envelope "link on the way: result under the name of the IP directory" "$DV/u_t_enc_002.sv"
 rm -f "$WS/src/hdl/private/v_src/peripheral/t_alias"
 
 mkdir -p "$WS/src/hdl/private/v_src/peripheral/t+x"
@@ -633,22 +1050,27 @@ expect_refused "refused: IP name with another character" 'IP name with other cha
     "FILE=src/hdl/private/v_src/peripheral/t+x/t_x.v"
 rm -rf "$WS/src/hdl/private/v_src/peripheral/t+x"
 
-# Sources that are refused for their content.
+# Sources that are refused for their content; the message names the
+# result (S4). With sub/t_nul.v the design files are sub/t_enc_sub.v
+# (001), sub/t_nul.v (002), t_enc.sv (003); the same for t_prg.v.
+# The runs take the IP directory: a run on a part would stop first,
+# since the destination holds u_t_enc_002.sv (S4).
+SRC_NAMES="$SRC_NAMES t_nul.v t_prg.v t_prg.vhd"
 printf 'module t_nul; // \000\nendmodule\n' > "$PRV/sub/t_nul.v"
 expect_refused "refused: source with a NUL byte" \
-    'Not a text file \(it holds a NUL byte\): sub/t_nul\.v' "FILE=$P/sub/t_nul.v"
+    'Not a text file \(it holds a NUL byte\): u_t_enc_002\.v$' "FILE=$P"
 rm -f "$PRV/sub/t_nul.v"
 { echo 'module t_prg (input wire a, output wire b);'; echo '`pragma protect begin'
   echo 'assign b = a;'; echo '`pragma protect end'; echo 'endmodule'; } > "$PRV/sub/t_prg.v"
 expect_refused "refused: source with a protected region" \
-    'holds protect pragmas and is not encrypted.*: sub/t_prg\.v' "FILE=$P"
+    'holds protect pragmas and is not encrypted.*: u_t_enc_002\.v$' "FILE=$P"
 { echo '// pragma protect key_keyowner = "Other", key_method = "rsa", key_public_key'
   echo 'module t_prg; endmodule'; } > "$PRV/sub/t_prg.v"
 expect_refused "refused: source with a protect pragma in a comment" \
-    'holds protect pragmas and is not encrypted' "FILE=$P/sub/t_prg.v"
-cp "$ENC/v_src/t_enc.sv" "$PRV/sub/t_prg.v"
+    'holds protect pragmas and is not encrypted' "FILE=$P"
+cp "$DV/u_t_enc_002.sv" "$PRV/sub/t_prg.v"
 expect_refused "refused: source that is already encrypted" \
-    'holds protect pragmas and is not encrypted' "FILE=$P/sub/t_prg.v"
+    'holds protect pragmas and is not encrypted' "FILE=$P"
 rm -f "$PRV/sub/t_prg.v"
 { echo 'entity t_prg is end entity;'; echo '`protect begin'; echo 'architecture a of t_prg is begin end;'
   echo '`protect end'; } > "$PRV_VHD/t_prg.vhd"
@@ -667,10 +1089,20 @@ cp "$PRV_VHD/t_enc_v.vhd" "$PRV/sub/T_W.VHD"
 expect_refused "refused: HDL of the other language, upper case extension" \
     'HDL file in the wrong language directory .*: sub/T_W\.VHD' "FILE=$P"
 rm -f "$PRV/sub/T_W.VHD"
-cp "$PRV/sub/t_enc_sub.v" "$PRV/sub/T_UP.V"
-expect_ok "upper case extension: the file is encrypted" "FILE=$P/sub"
-expect_envelope "upper case extension: result" "$ENC/v_src/sub/T_UP.V"
-rm -f "$PRV/sub/T_UP.V" "$ENC/v_src/sub/T_UP.V"
+# sub/T_UP.V sorts before sub/t_enc_sub.v in byte order: 001.
+{ cat "$PRV/sub/t_enc_sub.v"; echo '// MARK_SRC upper'; } > "$PRV/sub/T_UP.V"
+SRC_NAMES="$SRC_NAMES T_UP.V"
+echo tag > "$FAKE/mode"
+expect_ok "upper case extension: the file is encrypted" "FILE=$P"
+expect_eq "upper case extension: result u_t_enc_001.v, extension in lower case (S2)" \
+    "$(printf '%s\n' include/t_enc_func.svh u_t_enc_001.v u_t_enc_002.v u_t_enc_003.sv)" "$(results_of "$DV")"
+expect_eq "upper case extension: u_t_enc_001.v comes from sub/T_UP.V (S2)" \
+    "$(src_sum "$PRV/sub/T_UP.V")" "$(tag_of "$DV/u_t_enc_001.v")"
+rm -f "$PRV/sub/T_UP.V"
+echo pass > "$FAKE/mode"
+expect_ok "upper case extension: the IP directory again, without the file" "FILE=$P"
+expect_eq "upper case extension: the IP directory again, the leftovers are removed (S4)" \
+    "$(printf '%s\n' include/t_enc_func.svh u_t_enc_001.v u_t_enc_002.sv)" "$(results_of "$DV")"
 
 if [[ "$(id -u)" != 0 ]]; then
     mkdir -p "$PRV/locked"
@@ -678,87 +1110,140 @@ if [[ "$(id -u)" != 0 ]]; then
     chmod 000 "$PRV/locked"
     expect_refused "refused: directory that cannot be read" \
         'Cannot read every directory below the path' "FILE=$P"
+    expect_refused "refused: directory of the IP that cannot be read, run on one file (S2)" \
+        'Cannot read every directory of the IP directory' "FILE=$P/t_enc.sv"
     chmod 755 "$PRV/locked"
     rm -rf "$PRV/locked"
 fi
 
-mv "$ENC/v_src/sub" "$TMP/enc_sub"
-: > "$ENC/v_src/sub"
-expect_refused "refused: a file at the place of a directory of enc/" \
+# S5: no link and no file on the way from the root to the place of a
+# result.
+mv "$DV/include" "$TMP/enc_inc"
+: > "$DV/include"
+expect_refused "refused: a file at the place of a directory of the destination" \
     'Symbolic link or file on the way' "FILE=$P"
-rm -f "$ENC/v_src/sub"
-mv "$TMP/enc_sub" "$ENC/v_src/sub"
+rm -f "$DV/include"
+mv "$TMP/enc_inc" "$DV/include"
+for d in "$ENC" "$ENC/v_src" "$ENC/v_src/peripheral" "$DV"; do
+    mv "$d" "$TMP/enc_moved"
+    ln -s "$TMP_P/outside" "$d"
+    expect_refused "refused: symbolic link on the way to the destination, ${d#"$WS"/} (S5)" \
+        'Symbolic link or file on the way' "FILE=$P/t_enc.sv"
+    rm -f "$d"
+    : > "$d"
+    expect_refused "refused: a file on the way to the destination, ${d#"$WS"/} (S5)" \
+        'Symbolic link or file on the way' "FILE=$P/t_enc.sv"
+    rm -f "$d"
+    mv "$TMP/enc_moved" "$d"
+done
+expect_absent "refused: nothing was written through the links" "$TMP/outside/u_t_enc_002.sv"
 
-# A plain file in enc/ (for example the wrapper) is never replaced.
-cp "$ENC/v_src/include/t_enc_func.svh" "$TMP/kept.svh"
-echo '// plain wrapper' > "$ENC/v_src/include/t_enc_func.svh"
-expect_refused "refused: plain file at the place of the result" \
-    'Not replaced, it is not an encrypted file: .*enc/v_src/include/t_enc_func\.svh' "FILE=$P"
-cp "$TMP/kept.svh" "$ENC/v_src/include/t_enc_func.svh"
-
-mv "$ENC/v_src" "$TMP/enc_v_src"
-ln -s "$TMP_P/outside" "$ENC/v_src"
-expect_refused "refused: enc/v_src/ is a symbolic link" 'Symbolic link or file on the way' \
-    "FILE=$P/t_enc.sv"
-rm -f "$ENC/v_src"
-mv "$TMP/enc_v_src" "$ENC/v_src"
+# A file written by hand at the place of a result is never replaced.
+cp "$DV/include/t_enc_func.svh" "$TMP/kept.svh"
+echo '// plain file' > "$DV/include/t_enc_func.svh"
+expect_refused "refused: plain file at the place of a header result" \
+    "Not replaced, it is not an encrypted file: $R/include/t_enc_func\.svh" "FILE=$P"
+cp "$TMP/kept.svh" "$DV/include/t_enc_func.svh"
+cp "$DV/u_t_enc_002.sv" "$TMP/kept.sv"
+echo '// plain file' > "$DV/u_t_enc_002.sv"
+expect_refused "refused: plain file at the place of a numbered result" \
+    "Not replaced, it is not an encrypted file: $R/u_t_enc_002\.sv" "FILE=$P/t_enc.sv"
+cp "$TMP/kept.sv" "$DV/u_t_enc_002.sv"
 
 write_env 0 "$FAKE/root"
 expect_refused "refused: Vivado disabled" 'Vivado is disabled on this machine' "FILE=$P/t_enc.sv"
 write_env 1 "$FAKE/root"
 
+# CR-20002: when private_root.sh cannot tell the root that holds
+# src/hdl/enc/ (here a .git entry that git cannot use), the run stops
+# before the tool and changes nothing.
+: > "$WS/.git"
+expect_refused "refused: the root that holds src/hdl/enc/ cannot be told (S1, CR-20002)" \
+    'Cannot tell the workspace root that holds src/hdl/enc/ \(see above\); nothing was encrypted\.' \
+    "FILE=$P/t_enc.sv"
+rm -f "$WS/.git"
+
 # ============================================================
 # Failed runs (nothing is put into enc/, no work directory stays)
 # ============================================================
 
-# enc/v_src/ is empty here, so a result that a failed run moved
-# would be seen.
+# src/hdl/enc/v_src/ is empty here, so a result that a failed run
+# moved would be seen. An envelope is kept for the leftover rows.
+cp "$DV/u_t_enc_002.sv" "$TMP/envelope.sv"
 rm -rf "$ENC/v_src"
 for case in \
-    "exit3:Vivado failed \(exit status 3\); nothing was put into enc/" \
-    "late3:Vivado failed \(exit status 3\); nothing was put into enc/" \
-    "empty:t_enc\.sv: no result \(missing or empty\)" \
-    "same:t_enc\.sv: the result equals the source" \
-    "plainline:t_enc\.sv: a line of the source appears in the result" \
-    "header:t_enc\.sv: the result is not one protected envelope" \
-    "two:t_enc\.sv: the result is not one protected envelope" \
-    "tail:t_enc\.sv: the result is not one protected envelope" \
-    "extrakey:t_enc\.sv: the pragma lines of the result are not those of the key file" \
-    "rights:t_enc\.sv: the pragma lines of the result are not those of the key file" \
-    "nokey:t_enc\.sv: the pragma lines of the result are not those of the key file" \
-    "appended:t_enc\.sv: the pragma lines of the result are not those of the key file" \
-    "onebad:2 file\(s\) failed the checks; nothing was put into enc/"; do
+    "exit3:Vivado failed \(exit status 3\); nothing was put into $R/" \
+    "late3:Vivado failed \(exit status 3\); nothing was put into $R/" \
+    "empty:u_t_enc_002\.sv: no result \(missing or empty\)" \
+    "same:u_t_enc_002\.sv: the result equals the source" \
+    "plainline:u_t_enc_002\.sv: a line of the source appears in the result" \
+    "header:u_t_enc_002\.sv: the result is not one protected envelope" \
+    "two:u_t_enc_002\.sv: the result is not one protected envelope" \
+    "tail:u_t_enc_002\.sv: the result is not one protected envelope" \
+    "extrakey:u_t_enc_002\.sv: the pragma lines of the result are not those of the key file" \
+    "rights:u_t_enc_002\.sv: the pragma lines of the result are not those of the key file" \
+    "nokey:u_t_enc_002\.sv: the pragma lines of the result are not those of the key file" \
+    "appended:u_t_enc_002\.sv: the pragma lines of the result are not those of the key file" \
+    "onebad:2 file\(s\) failed the checks; nothing was put into $R/"; do
     echo "${case%%:*}" > "$FAKE/mode"
     expect_failed "failed run (${case%%:*}): message, nothing changes" "${case#*:}" "FILE=$P"
-    expect_eq "failed run (${case%%:*}): no result in enc/, no work directory" "0 0" \
+    expect_eq "failed run (${case%%:*}): no result in src/hdl/enc/, no work directory" "0 0" \
         "$(find "$ENC/v_src" -type f 2>/dev/null | wc -l | tr -d ' ') $(work_dirs)"
 done
 
 # A source line that the tool gives back without its blanks and
-# its carriage return is found.
+# its carriage return is found. sub/t_crlf.v is design file 001.
+SRC_NAMES="$SRC_NAMES t_crlf.v"
 printf 'module t_crlf;\r\n  wire a;\r\n  endmodule\r\n' > "$PRV/sub/t_crlf.v"
 echo trimline > "$FAKE/mode"
 expect_failed "failed run (source line without blanks and carriage return)" \
-    'sub/t_crlf\.v: a line of the source appears in the result' "FILE=$P/sub/t_crlf.v"
+    'u_t_enc_001\.v: a line of the source appears in the result' "FILE=$P/sub/t_crlf.v"
 echo pass > "$FAKE/mode"
 expect_ok "source with carriage returns is encrypted" "FILE=$P/sub/t_crlf.v"
-rm -f "$PRV/sub/t_crlf.v" "$ENC/v_src/sub/t_crlf.v"
+rm -f "$PRV/sub/t_crlf.v" "$DV/u_t_enc_001.v"
 
 # A plain file that appears at the place of a result while the tool
-# runs (a wrapper) is not replaced, and no result is moved.
+# runs is not replaced, and no result is moved.
 echo wrapper > "$FAKE/mode"
-echo "$ENC/v_src/t_enc.sv" > "$FAKE/wrap_target"
+echo "$DV/u_t_enc_002.sv" > "$FAKE/wrap_target"
 if enc "FILE=$P" >"$LAST" 2>&1; then
     cp "$LAST" "$OUT"
     report fail "written during the run: a plain file is not replaced (unexpected success)"
 else
     expect_grep "written during the run: a plain file is not replaced" \
-        'Not replaced, it is not an encrypted file: .*enc/v_src/t_enc\.sv' "$LAST"
+        "Not replaced, it is not an encrypted file: $R/u_t_enc_002\.sv" "$LAST"
 fi
 cat "$LAST" >> "$ALL_OUT"
 expect_eq "written during the run: the file is kept, no result is moved, no work directory" \
-    "// wrapper written during the run 1 0" \
-    "$(cat "$ENC/v_src/t_enc.sv") $(find "$ENC/v_src" -type f | wc -l | tr -d ' ') $(work_dirs)"
+    "// plain file written during the run 1 0" \
+    "$(cat "$DV/u_t_enc_002.sv") $(find "$ENC/v_src" -type f | wc -l | tr -d ' ') $(work_dirs)"
+rm -rf "$ENC/v_src"
+echo pass > "$FAKE/mode"
+
+# CR-20001: a run on the whole IP directory that fails keeps the
+# leftovers (expect_failed compares src/hdl/enc/ too), and a leftover
+# that is no envelope any more when the results are moved stops the
+# run: no result is moved and nothing is removed.
+mkdir -p "$DV"
+cp "$TMP/envelope.sv" "$DV/u_t_enc_009.sv"
+for m in exit3 onebad; do
+    echo "$m" > "$FAKE/mode"
+    expect_failed "failed run ($m) with a leftover in the destination: the leftover stays (S4, CR-20001)" \
+        'nothing was put into src/hdl/enc/v_src/peripheral/t_enc/' "FILE=$P"
+done
+echo wrapper > "$FAKE/mode"
+echo "$DV/u_t_enc_009.sv" > "$FAKE/wrap_target"
+if enc "FILE=$P" >"$LAST" 2>&1; then
+    cp "$LAST" "$OUT"
+    report fail "leftover written during the run: the run stops (unexpected success)"
+else
+    expect_grep "leftover written during the run: the run stops before any move (S4, CR-20001)" \
+        "Not removed, it is not an encrypted file: $R/u_t_enc_009\.sv" "$LAST"
+fi
+cat "$LAST" >> "$ALL_OUT"
+expect_eq "leftover written during the run: it is kept, no result is moved, no work directory (CR-20001)" \
+    "// plain file written during the run u_t_enc_009.sv 0" \
+    "$(cat "$DV/u_t_enc_009.sv") $(results_of "$DV") $(work_dirs)"
 rm -rf "$ENC/v_src"
 echo pass > "$FAKE/mode"
 
@@ -777,7 +1262,7 @@ while [[ "$(work_dirs)" != 0 && "$tries" -lt 20 ]]; do
     tries=$((tries+1))
 done
 expect_eq "signal: the run was stopped while its work directory existed" "1" "$started"
-expect_eq "signal: no result in enc/, no work directory" "0 0" \
+expect_eq "signal: no result in src/hdl/enc/, no work directory" "0 0" \
     "$(find "$ENC/v_src" -type f 2>/dev/null | wc -l | tr -d ' ') $(work_dirs)"
 cat "$LAST" >> "$ALL_OUT"
 echo pass > "$FAKE/mode"
@@ -789,6 +1274,9 @@ expect_grep "failed run: the message names the log" \
     "Log \(it may name files of the design\): $WS/local/logs/vivado/encrypt_[0-9_]+\.log$" "$LAST"
 
 expect_no_fixed "no source line in any output of the script" "MARK_SRC" "$ALL_OUT"
+# shellcheck disable=SC2086
+expect_no_names "no name of a source design file in any output of the script (S4)" "$ALL_OUT" $SRC_NAMES
+expect_eq "nothing below the src/hdl of any IP project after every run (S1)" "" "$(ip_hdl_files)"
 
 # A work directory that a killed run leaves behind holds plain
 # copies: the tree check names its files.
@@ -818,40 +1306,52 @@ else
     : > "$ALL_OUT"
     expect_ok "vivado: IP directory is encrypted" "FILE=$P"
     ok=1
-    for f in t_enc.sv include/t_enc_func.svh sub/t_enc_sub.v; do
-        is_envelope "$ENC/v_src/$f" || ok=0
+    for f in u_t_enc_002.sv include/t_enc_func.svh u_t_enc_001.v; do
+        is_envelope "$DV/$f" || ok=0
     done
     expect_eq "vivado: results are envelopes" "1" "$ok"
     expect_ok "vivado: VHDL file is encrypted" \
         "FILE=src/hdl/private/vhd_src/peripheral/t_enc/t_enc_v.vhd"
-    expect_envelope "vivado: VHDL result is an envelope" "$ENC/vhd_src/t_enc_v.vhd"
+    expect_envelope "vivado: VHDL result is an envelope" "$DH/u_t_enc_001.vhd"
     expect_no_fixed "vivado: no source text in the results" "MARK_SRC" "$ENC"
     expect_no_fixed "vivado: no module name in the results" "t_enc_sub" "$ENC"
     expect_no_fixed "vivado: no source text in the output" "MARK_SRC" "$ALL_OUT"
     expect_no_fixed "vivado: no source text in the logs" "MARK_SRC" "$WS/local/logs"
+    # Every log of the runs above, and at least one (CR-20006).
+    vv_logs=0
+    : > "$TMP/vv_logs.txt"
+    for f in "$WS"/local/logs/vivado/encrypt_*.log; do
+        if [[ -f "$f" ]]; then
+            cat "$f" >> "$TMP/vv_logs.txt"
+            vv_logs=$((vv_logs+1))
+        fi
+    done
+    expect_eq "vivado: the runs wrote their logs (CR-20006)" "yes" "$( ((vv_logs >= 1)) && echo yes)"
+    expect_no_names "vivado: no name of a renamed source design file in any log (S4, CR-20006)" \
+        "$TMP/vv_logs.txt" t_enc.sv t_enc_sub.v t_enc_v.vhd
     expect_grep "vivado: rights of the results, bitstream" \
-        'control xilinx_enable_bitstream = "true"' "$ENC/v_src/t_enc.sv"
+        'control xilinx_enable_bitstream = "true"' "$DV/u_t_enc_002.sv"
     expect_no_fixed "vivado: rights of the results, simulation is not withheld" \
         "control decryption" "$ENC"
     expect_grep "vivado: rights of the results, no netlist export" \
-        'control xilinx_enable_netlist_export = "false"' "$ENC/vhd_src/t_enc_v.vhd"
+        'control xilinx_enable_netlist_export = "false"' "$DH/u_t_enc_001.vhd"
 
     : > "$PRV/sub/t_empty.v"
     expect_failed "vivado: empty source file fails, nothing is replaced" \
-        'Vivado failed \(exit status [0-9]+\); nothing was put into enc/' "FILE=$P"
+        "Vivado failed \(exit status [0-9]+\); nothing was put into $R/" "FILE=$P"
     rm -f "$PRV/sub/t_empty.v"
     expect_eq "vivado: no work directory stays" "0" "$(work_dirs)"
 
     cat > "$TMP/synth.tcl" <<'EOF'
 set enc [lindex $argv 0]
-read_verilog -sv [file join $enc t_enc.sv]
-read_verilog [file join $enc sub t_enc_sub.v]
+read_verilog -sv [file join $enc u_t_enc_002.sv]
+read_verilog [file join $enc u_t_enc_001.v]
 synth_design -top t_enc -part xc7z020clg484-1 -mode out_of_context \
     -include_dirs [file join $enc include]
 puts "SYNTH_ENC: ports=[llength [get_ports]]"
 EOF
     if (cd "$TMP" && RTL_VIVADO_LOG_DIR="$TMP/synth_logs" "$WS/common/scripts/run_vivado.sh" \
-        -mode batch -notrace -source "$TMP/synth.tcl" -tclargs "$ENC/v_src") >"$OUT" 2>&1; then
+        -mode batch -notrace -source "$TMP/synth.tcl" -tclargs "$DV") >"$OUT" 2>&1; then
         cp "$OUT" "$TMP/synth.txt"
         expect_grep "vivado: the encrypted IP (module, submodule, header) is synthesized" \
             '^SYNTH_ENC: ports=17$' "$TMP/synth.txt"
@@ -899,9 +1399,9 @@ quit
 EOF
     vv_tool() { ( source "$VV_ROOT/settings64.sh" >/dev/null 2>&1; exec "$VV_ROOT/bin/$1" "${@:2}" ); }
     if (cd "$TMP/xsim" &&
-        vv_tool xvlog -sv -i "$ENC/v_src/include" "$ENC/v_src/t_enc.sv" \
-            "$ENC/v_src/sub/t_enc_sub.v" tb.sv &&
-        vv_tool xvhdl "$ENC/vhd_src/t_enc_v.vhd" &&
+        vv_tool xvlog -sv -i "$DV/include" "$DV/u_t_enc_002.sv" \
+            "$DV/u_t_enc_001.v" tb.sv &&
+        vv_tool xvhdl "$DH/u_t_enc_001.vhd" &&
         vv_tool xelab tb -s sim -timescale 1ns/1ps -debug typical &&
         vv_tool xsim sim -tclbatch run.tcl) >"$OUT" 2>&1; then
         cp "$OUT" "$TMP/xsim.txt"

@@ -9,8 +9,9 @@ set -euo pipefail
 # holds the private code, src/hdl/private/ (common/rules/
 # DESIGN_RULES.md, Source Tree), on one line. The only place that
 # decides it: used by create_project.sh (make ip KIND=private),
-# ip_private.sh (make ip-private), common/make/ip.mk and
-# private_paths.sh (make lint, make sim).
+# ip_private.sh (make ip-private), common/make/ip.mk,
+# private_paths.sh (make lint, make sim), and run_encrypt.sh
+# (make encryption: the place of src/hdl/enc/).
 # Usage: private_root.sh   (no arguments)
 #
 # The workspace root is the directory two levels above this
