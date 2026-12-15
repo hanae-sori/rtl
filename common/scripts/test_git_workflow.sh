@@ -837,6 +837,30 @@ ign_matrix "tracking: IP lint summaries and src/hdl subdirectories ignored" yes 
 ign_matrix "tracking: system project report summaries not ignored" no \
     projects/t_bare/reports/lint/SUMMARY.md projects/t_bare/reports/sim/SUMMARY.md \
     projects/t_bare/reports/STA/SUMMARY.md
+# The top-level reports/ (local experiment results by topic) is never
+# tracked; the line is anchored, so the reports/ of a project keeps
+# its present result. No later '!' line (.gitkeep, .env.example)
+# opens a path below it. The plain path reports (no entry exists
+# there) matches only a line without the trailing slash, which also
+# ignores a file or a symbolic link of that name (CR-10104).
+ign_matrix "tracking: the top-level reports (also not a directory) and every path below it ignored" yes \
+    reports reports/t/a.png reports/t/run.log reports/t/notes.md reports/t/sub/deep/b.csv \
+    reports/t/NOTES reports/t/x.sv reports/.gitkeep reports/t/.env.example
+ign_matrix "tracking: the top-level reports/ rule is anchored, project report summaries not ignored" no \
+    projects/t_bare/reports/sim/SUMMARY.md projects/t_bare/reports/resource/SUMMARY.md \
+    ip_projects/private/cpu/t_ip/reports/sim/SUMMARY.md ip_projects/ai/mem/t_ip/reports/STA/SUMMARY.md \
+    ip_projects/private/bus/common/reports/sim/t_mod.md
+for f in reports/t/a.png reports/t/notes.md reports/t/sub/deep/b.csv reports/t/NOTES \
+    reports/t/x.sv reports/.gitkeep projects/t_bare/reports/sim/SUMMARY.md \
+    ip_projects/private/cpu/t_ip/reports/sim/SUMMARY.md; do
+    mk_src "$f" "x"
+done
+w add -A --dry-run >"$TMP/rep_dry.txt" 2>&1; REP_RC=$?
+expect_eq "tracking: git add -A (dry run, exit 0) adds the project summaries and nothing below the top-level reports/" \
+    "0:$(printf '%s\n' "add 'ip_projects/private/cpu/t_ip/reports/sim/SUMMARY.md'" \
+        "add 'projects/t_bare/reports/sim/SUMMARY.md'")" \
+    "$REP_RC:$(LC_ALL=C sort "$TMP/rep_dry.txt")"
+rm -rf "$WORK/reports"; trk_restore
 ign_matrix "tracking: HDL of an IP project without its own .gitignore ignored" yes \
     ip_projects/private/cpu/t_bare/src/hdl/top.sv ip_projects/private/cpu/t_bare/src/hdl/private/v_src/p.sv \
     ip_projects/private/cpu/t_bare/src/hdl/include/g.vh ip_projects/private/cpu/t_bare/src/hdl/instance/v_src/a.v \

@@ -439,6 +439,7 @@ src/app/<project_name>/                              # application sources
 src/tb/common/                                       # shared simulation helpers
 ip_projects/<kind>/<category>/<ip_name>/             # IP project
 ip_projects/<kind>/<category>/common/                # shared project of a category
+reports/<topic>/                                     # local experiments, not tracked
 ```
 
 ```bash
@@ -764,6 +765,18 @@ make test-private-root   # private_root.sh regression test
   it needs the same approval as a name added to the other
   two lists. A local project exists only in the working tree
   where it was created, and `TREE.md` does not list it.
+- Local experiment results go to the top-level `reports/`,
+  sorted by topic (`reports/<topic>/`: images, logs, notes;
+  not the `reports/` of a project). It is never tracked (root
+  `.gitignore`, section Reports) and exists only in the
+  working tree where it was made: it is in no clone, and
+  removing that working tree deletes it. Only the root
+  `.gitignore` keeps it out; the commit checks have no rule
+  for it (only their general ones apply: they refuse, for
+  example, files named `*.log` and HDL files), so
+  `git add -f` would get every other file there through (an
+  image, a note, a waveform, a log under another name):
+  force-add nothing there.
 - Limits of this protection:
   - Any `.gitignore` other than the root one overrides the
     root rules for the paths below it, the `.gitignore` of a
