@@ -431,6 +431,7 @@ src/hdl/<kind>/v_src/<category>/<ip_name>/include/   # .vh .svh
 src/hdl/<kind>/vhd_src/<category>/<ip_name>/         # .vhd .vhdl
 src/hdl/<kind>/{v_src,vhd_src}/<category>/common/    # code shared in a category
 src/hdl/private/v_src/common/                        # code shared by several IPs
+src/hdl/enc/{v_src,vhd_src}/<category>/<name>/       # encrypted IP, not tracked
 src/fw/<kind>/<category>/<ip_name>/common/           # register definitions
 src/fw/<kind>/<category>/<ip_name>/standalone/       # bare-metal driver
 src/fw/<kind>/<category>/<ip_name>/pynq/             # PYNQ driver
@@ -497,19 +498,25 @@ make test-private-root   # private_root.sh regression test
   `src/fw/`: not all of them are covered by an ignore rule
   yet, for example `*.ko` (rules:
   `common/rules/DESIGN_RULES.md`, Source Tree).
-- A project's own `src/hdl/` holds `enc/` (encrypted output
-  and the wrapper of the encrypted top module; generated, not
-  tracked) and, in system projects, `instance/` (modules for
-  block design Add Module), each with `v_src/` and
-  `vhd_src/`. Rules: `common/rules/DESIGN_RULES.md`, Source
-  Tree.
+- A project's own `src/hdl/` can hold `enc/` (not tracked)
+  and, in system projects, `instance/` (modules for block
+  design Add Module), each with `v_src/` and `vhd_src/`.
+  `make encryption` writes nothing into a project's own
+  `src/hdl/enc/`; that directory holds only a wrapper of the
+  project, where one exists. The encrypted
+  files of the IPs lie in the shared place
+  `src/hdl/enc/<lang>/<category>/<name>/` of the main
+  checkout (HDL Encryption). Rules:
+  `common/rules/DESIGN_RULES.md`, Source Tree.
 - Project layout: an IP project has `src/drivers/`,
   `src/hdl/`, `src/tb/`; a system project has `src/app/`,
   `src/constraints/`, `src/hdl/`, `src/tb/`.
 - Encrypted `enc/` sources as block design module references
   and the `encrypt` rules: see `common/rules/DESIGN_RULES.md`,
   Source Tree (VERIFIED for Vivado 2023.1 on fixtures).
-  `make encryption` fills `enc/` (HDL Encryption below).
+  `make encryption` puts its results into the shared place
+  `src/hdl/enc/` of the main checkout, not into a project
+  (HDL Encryption below).
 - The Vivado project flow adds every HDL file below the
   project's `src/hdl`; adding raw sources of the workspace
   `src/hdl` by a file list is NOT IMPLEMENTED yet.
@@ -532,9 +539,14 @@ make test-private-root   # private_root.sh regression test
   a whole: the directory itself is not in the repository, a
   new clone has none, and `make ip` creates it (with
   `KIND=private`, the default). Keep your own
-  backup of it. Released IP below `ip/hanaesori/` is
-  tracked only in the release directories of the release
-  list (see Upload by kind); there its files are tracked
+  backup of it. The shared place of the encrypted files,
+  `src/hdl/enc/`, is ignored as a whole as well, and the
+  commit checks refuse a file there that is force-added (an
+  empty `.gitkeep` excepted, as below every `src/hdl` outside
+  `private/`; HDL Encryption). Released IP below
+  `ip/hanaesori/` is tracked only in the release directories
+  of the release list (see Upload by kind); there its files
+  are tracked
   wherever they lie (Vivado project files, logs, and key
   files excepted). A release that is uploaded
   must hold encrypted HDL only, and that is checked weakly:
@@ -596,10 +608,12 @@ make test-private-root   # private_root.sh regression test
   names the main checkout directly is outside the workspace.
   They refuse to run when the worktree's own
   `src/hdl/private/` holds a file or a symbolic link (empty
-  directories are allowed). `make encryption` and
-  `make package` are not changed: a `private` IP is encrypted
-  in the main checkout (HDL Encryption), and packaging refuses
-  the kind `private`. Limits: a worktree has no local assistant
+  directories are allowed). `make package` is not changed:
+  packaging refuses the kind `private`. A `private` IP is
+  encrypted in the main checkout, and `make encryption` puts
+  its results into `src/hdl/enc/` of the main checkout also
+  when it runs in a linked worktree (HDL Encryption). Limits:
+  a worktree has no local assistant
   configuration of its own (it is not tracked), so the read
   restrictions that the main checkout has for the private code
   do not reach the full logs (`reports/lint/lint.log`,
@@ -883,9 +897,17 @@ make test-private-root   # private_root.sh regression test
   `<kind>/v_src/` or `<kind>/vhd_src/` (the directory of its
   language) below `<category>/<ip_name>/` (also
   `<category>/common/`, in every kind) or, in `private/`
-  only, `common/`; a category that is not in the list is
-  listed, and without a usable category list the check stops
-  with an error. In an IP
+  only, `common/`; below `enc/` (the shared place of
+  `make encryption`) in `enc/v_src/` or `enc/vhd_src/` below
+  `<category>/<name>/`, where `<name>` follows the rule of
+  `NAME` (HDL Encryption; `common` and the other reserved
+  names are listed), a design file only as
+  `u_<name>_<NNN>.<ext>` (three digits, the extension in
+  lower case) directly in `<name>/`, a header at any depth
+  (the check goes by names only: it does not tell an
+  encrypted file from a plain one); a category that is not
+  in the list is listed, and without a usable category list
+  the check stops with an error. In an IP
   project only `enc/` is in place (`instance/` there is
   listed). It checks the six extensions `.v .sv .vh
   .svh .vhd .vhdl` only, not copies such as `x.sv.bak`.
@@ -1272,6 +1294,8 @@ make test-package             # Packaging regression test (workspace root)
 ```bash
 make encryption                   # Asks for the path (workspace root)
 make encryption FILE=<path>       # A design file or an IP directory
+make encryption FILE=<path> NAME=<name>
+                                  # The same, results under <name>
 make test-encryption              # Encryption regression test
 ```
 
@@ -1279,14 +1303,91 @@ make test-encryption              # Encryption regression test
   `encrypt` command of Vivado (IEEE 1735 version 2;
   `common/scripts/run_encrypt.sh`,
   `common/tcl/encrypt_hdl.tcl`) and puts the results into the
-  IP project:
+  shared place `src/hdl/enc/` of the workspace; no IP project
+  is needed, and none is written:
 
-      src/hdl/<kind>/<lang>/<category>/<ip_name>/<path>
-        -> ip_projects/<kind>/<category>/<ip_name>/src/hdl/enc/<lang>/<path>
+      src/hdl/<kind>/<lang>/<category>/<ip_name>/<design file>
+        -> src/hdl/enc/<lang>/<category>/<name>/u_<name>_<NNN>.<ext>
+      src/hdl/<kind>/<lang>/<category>/<ip_name>/<path of a header>
+        -> src/hdl/enc/<lang>/<category>/<name>/<path of a header>
 
-  A result has the name of its source, so an `` `include ``
-  of an encrypted header still finds it. `enc/` is generated
-  and never tracked.
+  `src/hdl/enc/` is generated and never tracked: the root
+  `.gitignore` ignores it as a whole, and the commit checks
+  refuse a file there that is force-added (an empty
+  `.gitkeep` excepted). It exists in the main checkout only:
+  a run in a linked worktree puts its results into
+  `src/hdl/enc/` of the main checkout (the root that
+  `common/scripts/private_root.sh` names) and nothing into
+  the worktree, and the last line of a run that succeeded
+  names the destination. A run is complete by itself: it
+  creates no wrapper and needs none. `make encryption`
+  writes nothing into a project's own `src/hdl/enc/`; that
+  directory holds only a wrapper of the project, where one
+  exists. Results of the earlier version of the target in a
+  project's `src/hdl/enc/<lang>/` (under the names of their
+  sources) are not moved: remove them by hand.
+- Names: a design file (`.v .sv` below `v_src/`, `.vhd
+  .vhdl` below `vhd_src/`) becomes `u_<name>_<NNN>.<ext>`,
+  directly in the destination. `<ext>` is its extension in
+  lower case; `<NNN>` (three digits, from 001) is its
+  position in the list of all design files below the IP
+  directory of its language, sorted by their paths in byte
+  order (`LC_ALL=C`), whatever part of the IP a run takes.
+  So the names of the results show neither the names of the
+  design files nor their directories. The numbers hide the
+  names from a directory listing only: the module in each
+  file keeps its name (the name of its source file), and
+  Vivado shows it; a file list of the IP project gives the
+  order; the size of a result follows the size of its
+  source. A number shifts when a design file is added or
+  removed, or renamed so that its place in the order
+  changes: after such a change, run the target on the whole
+  IP directory, and check every file list that names a
+  `u_<name>_<NNN>` file. An IP directory with more than 999
+  design files is refused. A header (`.vh .svh`) keeps its
+  name and its path below the IP directory, so an
+  `` `include `` of an encrypted header still finds it. The
+  output has one line that says how the numbers are given;
+  once the list of a run is made, it names the results
+  only, never a source design file.
+- `<name>` is `NAME`, else the name of the IP directory.
+  `NAME` comes from the make command line only: a value that
+  is not empty and comes from anywhere else (the
+  environment, a makefile named in `MAKEFILES`) is refused,
+  and the message says how to unset it; one given through
+  `MAKEFLAGS` or `GNUMAKEFLAGS` in the environment counts as
+  a command-line value and is not; an empty value counts as
+  not given. It is a letter, then letters, digits, `_`, and no
+  reserved name of the tree (`common private import ai src
+  hdl v_src vhd_src include enc instance rtl_common`, in any
+  letter case). An IP directory whose name does not fit (for
+  example with a `-`) is refused, and the message asks for
+  `NAME=<name>`.
+- A run on one file or on a subdirectory of the IP encrypts
+  only those files and replaces only their results; the
+  other results stay. It stops before any change when the
+  destination holds the same number with the other design
+  extension of the language (a design file whose extension
+  changed, for example from `.sv` to `.v`): run the target
+  on the whole IP directory then. It prints a `[WARNING]`
+  line, and goes on, when the destination holds more
+  numbered results than the IP has design files of the
+  language, or a result numbered above that count (a design
+  file was removed, or another IP has the same `<name>`).
+  When a design file was removed, a run on the whole IP
+  directory renumbers and removes them; when another IP has
+  that `<name>`, give that IP or this one another `NAME`
+  instead (a run on the whole IP directory would remove the
+  results of the other IP). Fewer results are not warned
+  about, since an IP may be encrypted part by part, and a
+  number that an added design file shifted is not detected.
+  A run on the whole IP directory also removes the files
+  `u_<name>_<NNN>.<ext>` (design extensions) that it did not
+  write, the results of design files that are gone or
+  renumbered, after every result was moved, and names each
+  one in the output; when such a file is not a protected
+  envelope, the run stops before any change. Other files in
+  the destination stay.
 - `FILE` is one design file, the directory of an IP, or a
   directory in it; a relative path is taken from the
   workspace root. Without `FILE` the target asks for the
@@ -1301,31 +1402,42 @@ make test-encryption              # Encryption regression test
   whose name starts with a dot). Give the directory of the
   other language in a second run.
 - Only the kinds `private` and `import` are encrypted, and
-  only an IP that has its project (`make ip`) and a category
-  of the list. Refused before Vivado starts: the kind `ai`,
+  only an IP below a category of the list (an IP project is
+  not needed). Refused before Vivado starts: the kind `ai`,
   a path outside the language directories, shared code
   (`src/hdl/private/v_src/common/` and the shared code of a
   category, `src/hdl/<kind>/<lang>/<category>/common/`; NOT
   IMPLEMENTED: it belongs to no IP), a symbolic link (the path
-  itself, a file or directory below the directory, a
-  directory on the way to `enc/`), a directory that cannot be
-  read, an HDL file of the other language, an HDL file
-  name with other characters than `A-Z a-z 0-9 _ . -`, a
+  itself, a file or directory below the directory or
+  anywhere in the IP directory, since the numbers count all
+  its design files, and a link or a file on the way from the
+  root that holds `src/hdl/enc/`, the main checkout in a
+  linked worktree, to the place of a result), a directory
+  that cannot be read (also elsewhere in the IP directory),
+  an HDL file of the other language, an HDL file name with
+  other characters than `A-Z a-z 0-9 _ . -` (for a design
+  file anywhere in the IP directory), a
   source that holds a NUL byte, a source that holds a protect
   pragma in any letter case (the tool can take one as a
   directive, for example for a region or a second key; the
   comment form `// pragma protect` is refused with it; so a
-  file that is already encrypted is refused too), and a file
-  in `enc/` that would
-  be replaced and is not encrypted output (for example
-  `<top>_wrapper.v`). A symbolic link on the way to the path
-  is followed: the physical path decides the IP.
+  file that is already encrypted is refused too), a `NAME`
+  or an IP directory name that does not fit, and a file in
+  the destination that would be replaced and is not a
+  protected envelope (for example a file written there by
+  hand). A symbolic link on the way to the path is followed:
+  the physical path decides the IP and the default `<name>`.
 - The sources are never changed. `encrypt` overwrites its
   input, so it runs on copies in a work directory
   `src/hdl/<kind>/enc_work.<random>/`, which is removed when
   the target ends, also after a failure or a signal (the
-  target then ends when Vivado has ended). Nothing is moved
-  to `enc/` unless Vivado ended with exit status 0 and every
+  target then ends when Vivado has ended); the copies there
+  carry the names of the results, so the file list of the
+  tool and its log name no source design file (a module
+  name, which is the name of its file, can still appear in
+  a message of the tool there: NOT VERIFIED). Nothing is
+  moved to the destination, and nothing is removed there,
+  unless Vivado ended with exit status 0 and every
   file of the run passed these checks: the result is not
   empty and differs from the source; it is one protected
   envelope (first non-blank line `begin_protected`, last
@@ -1334,10 +1446,13 @@ make test-encryption              # Encryption regression test
   of the key file of the run, so it has one key and the
   rights below; no non-blank line of the source appears in
   it (compared without the blanks at both ends and a
-  carriage return). The places in `enc/` are checked again
-  before the results are moved. When a move itself fails
-  (for example a full disk), the target says whether `enc/`
-  is partly updated.
+  carriage return). The places in the destination and the
+  files to remove are checked again before the results are
+  moved. When a move or a removal itself fails (for example
+  a full disk), the target says how far the destination was
+  updated: how many results were moved or, for a removal,
+  that every result was moved and how many of the files to
+  remove were removed before.
 - Key and rights: the active public key of the running Vivado
   (`data/pubkey/xilinxt_*_active.*` of the installation;
   `xilinxt_2022_10` in Vivado 2023.1). Granted: synthesis,
@@ -1367,42 +1482,61 @@ make test-encryption              # Encryption regression test
   (other versions are NOT TESTED). Do not take the encrypted
   files as a defence against a determined attacker.
 - The target prints file names and verdicts, never a line of
-  a source and never the output of the tool. The Vivado log
+  a source and never the output of the tool; in the names
+  that it prints while the list of a run is made, each byte
+  outside printable ASCII is shown as `?`. The Vivado log
   is `local/logs/vivado/encrypt_<time>_<pid>.log`; it holds
   the number of files and, for a file that the tool refused,
-  its name and the message of the tool.
-- Limits: `src/hdl/private/` exists in one working tree
-  only, the main checkout (linked worktrees read it there for
-  `make lint` and `make sim` only, Source Tree), so a
-  `private` IP is encrypted there, into the project of that
-  working tree; a design file includes the
-  shared header `rtl_defs.svh`, which this target does not
-  encrypt, so the `enc/` of such an IP is not complete on
-  its own (open, with the packaging of `private` IPs); a
-  file of `enc/` whose source was renamed or removed stays
-  until it is deleted by hand; plain copies exist on disk
-  during a run: in the work directory, which a killed run
-  leaves behind (`make check-hdl-tree` lists its HDL files),
-  and in the temporary directory that Vivado makes below
-  `~/.Xilinx/` for the files it encrypts (its messages name
-  them there) and removes at its end (whether a killed
-  Vivado leaves it is NOT VERIFIED); the wrapper
-  `<top>_wrapper.v` and packaging
-  from `enc/` are not made by this target.
+  the name of its result and the message of the tool.
+- Limits: `src/hdl/private/` and `src/hdl/enc/` exist in one
+  working tree only, the main checkout (linked worktrees read
+  `src/hdl/private/` there for `make lint` and `make sim`
+  only, Source Tree), so a `private` IP is encrypted there; a
+  design file that includes the shared header
+  `rtl_defs.svh`, which this target does not encrypt, is not
+  complete in `src/hdl/enc/` on its own (open, with the
+  packaging of `private` IPs); two IPs that get the same
+  `<name>` in one language and category (one IP name in two
+  kinds, or one `NAME` given to two IPs), and the same IP
+  run from two working trees (one version of an imported IP
+  in each), write to the same place: the target does not
+  record which IP or working tree a place belongs to, so the
+  last run replaces and, on a whole IP directory, removes
+  the results of the other (a run on a part warns only when
+  more numbered results lie there than the IP has design
+  files, or one numbered above that count); two runs on one
+  destination are not serialized, so run one at a time per
+  destination in the whole workspace; the names of the
+  headers and of their directories stay visible; a result
+  whose source is gone or renumbered stays until a run on
+  the whole IP directory removes it; the tools that
+  would use the results (`make lint`, `make sim`,
+  `make package`, the Vivado project flow) do not read
+  `src/hdl/enc/` yet (NOT IMPLEMENTED); plain copies exist on
+  disk during a run: in the work directory, which a killed
+  run leaves behind (`make check-hdl-tree` lists its HDL
+  files), and in the temporary directory that Vivado makes
+  below `~/.Xilinx/` for the files it encrypts (its messages
+  name them there, under the names of the results) and
+  removes at its end (whether a killed Vivado leaves it is
+  NOT VERIFIED); packaging from `src/hdl/enc/` is not made by
+  this target.
 - Verified with Vivado 2023.1 on a small fixture: a
   SystemVerilog module, its Verilog submodule, a function
   header that the module includes, and a VHDL entity are
-  encrypted; the encrypted module, submodule, and header are
+  encrypted under the names of their results; the encrypted
+  module, submodule, and header are
   synthesized out of context, and all four are simulated
   with xsim below a plain testbench. NOT TESTED: Vivado
   2019.1 and 2025.2, implementation and bitstream of
   encrypted sources, whether Vivado enforces the rights that
   are not granted, a real IP, macOS host.
 - `make test-encryption` runs the checks with a stand-in for
-  Vivado and, when Vivado is enabled in `local/env.sh`, the
-  encryption itself, the synthesis, and the simulation
-  (about three minutes); without Vivado that part is NOT
-  TESTED.
+  Vivado (also from a linked worktree of a scratch
+  repository) and, when Vivado is enabled in
+  `local/env.sh`, the encryption itself, the synthesis, and
+  the simulation (about three minutes); without Vivado that
+  part is NOT TESTED.
 
 ### Encrypted Files in the Vivado Simulator
 

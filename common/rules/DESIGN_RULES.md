@@ -23,7 +23,10 @@ through symbolic links.
     │   │       ├── <category>/<ip_name>/   #   .vhd .vhdl
     │   │       └── <category>/common/
     │   ├── import/
-    │   └── ai/
+    │   ├── ai/
+    │   └── enc/                            # encrypted IPs, main checkout only:
+    │       ├── v_src/<category>/<name>/    #   u_<name>_<NNN>.v .sv, headers
+    │       └── vhd_src/<category>/<name>/  #   u_<name>_<NNN>.vhd .vhdl
     ├── fw/
     │   └── <kind>/<category>/<ip_name>/    # driver sources of one IP:
     │       ├── common/                     #   register definitions, shared
@@ -34,7 +37,7 @@ through symbolic links.
     └── tb/common/              # shared simulation helpers
 
     <project>/src/hdl/
-    ├── enc/                    # generated, not tracked
+    ├── enc/                    # not tracked; a wrapper, where one exists
     └── instance/               # system projects only: v_src/, vhd_src/
 
     ip_projects/<kind>/<category>/<ip_name>/   # IP project
@@ -79,7 +82,8 @@ project never blocks another IP name.
 | `src/hdl/private/` | Hand-written design code | User | Never |
 | `src/hdl/import/` | Public source taken from outside, for review and modification | Placed by the user; may be changed | Only for an IP in the import list |
 | `src/hdl/ai/` | Design attempts written with an AI assistant, for evaluation | AI assistant; the user reviews | Always (the language directories) |
-| `<project>/src/hdl/enc/` | Encrypted output of `private/` code and, beside it, the plain wrapper `<top>_wrapper.v` of the encrypted top module (`enc/v_src/`) | Tool (generated, not tracked); the wrapper also by hand | Never |
+| `src/hdl/enc/` | Encrypted files of `private/` and `import/` IPs, below `<lang>/<category>/<name>/`, in the main checkout only | `make encryption` (generated, not tracked) | Not tracked: the root `.gitignore` ignores the whole place; the commit checks refuse force-added files there, an empty `.gitkeep` excepted |
+| `<project>/src/hdl/enc/` | Only a plain wrapper of that project, where one exists (`enc/v_src/`); `make encryption` writes nothing there | Written by hand or generated (not tracked) | Never |
 | `<project>/src/hdl/instance/` | Simple modules for block design Add Module, in system projects | User or AI assistant | With the system project |
 
 The IP projects and the drivers are sorted like `src/hdl`, by
@@ -99,15 +103,19 @@ Upload lists below).
   (`v_src/<category>/<ip_name>/include/`). `vhd_src/` holds
   `.vhd` (and `.vhdl`) files. Subdirectories below an IP
   directory are allowed. A project's `enc/` and `instance/`
-  have `v_src/` and `vhd_src/` without the category level.
+  have `v_src/` and `vhd_src/` without the category level;
+  the shared place `src/hdl/enc/` has them with the category
+  and the name of the results (`<lang>/<category>/<name>/`).
 - Project directories: an IP project
   (`ip_projects/<kind>/<category>/<ip_name>/`)
   has `src/drivers/`, `src/hdl/`, and `src/tb/`; a system
   project (`projects/<project_name>/`) has `src/app/`,
   `src/constraints/`, `src/hdl/`, and `src/tb/`. The `src/hdl`
-  of an IP project holds only what packaging needs (`enc/`);
-  that of a system project also `instance/`. `import/` and
-  `ai/` are not used inside a project.
+  of an IP project holds at most `enc/`, that of a system
+  project also `instance/`. `make encryption` writes nothing
+  into a project's own `src/hdl/enc/`; that directory holds
+  only a wrapper of the project, where one exists. `import/`
+  and `ai/` are not used inside a project.
 - Projects name the files of `src/fw/` and `src/app/` by path
   in the same way; the project's own `src/drivers/` and
   `src/app/` are for files that exist only for that project.
@@ -238,8 +246,11 @@ Upload lists below).
   of the main checkout, in place. Never copy or link private
   code into a worktree: `make lint` and `make sim` refuse to
   run when the worktree's own `src/hdl/private/` holds a file
-  or a symbolic link. `make encryption` runs in the main
-  checkout. Details and limits: `README.md`, Source Tree.
+  or a symbolic link. `make encryption` encrypts a `private`
+  IP in the main checkout, and it puts its results into
+  `src/hdl/enc/` of the main checkout also when it runs in a
+  linked worktree. Details and limits: `README.md`, Source
+  Tree.
 - Change of kind: `make ip-private NAME=<ip_name>` (workspace
   root, in the working tree that holds the IP) moves one IP of
   the kind `ai` or `import` to `private`, one way: its HDL
@@ -333,6 +344,14 @@ Upload lists below).
   below `<category>/<ip_name>/` (`<category>/common/`
   included, in every kind) or, in `private/` only,
   `common/` (a category that is not in the list included);
+  below `src/hdl/enc/` everything outside `enc/v_src/` and
+  `enc/vhd_src/` or, there, not below `<category>/<name>/` (a
+  category of the list, `<name>` by the rule of `NAME` of
+  `make encryption`, so `common` is listed), and there a
+  design file under another name than `u_<name>_<NNN>.<ext>`
+  (three digits, the extension in lower case) directly in
+  `<name>/` (headers at any depth; the check goes by names
+  only and does not tell an encrypted file from a plain one);
   below a system project's `src/hdl` everything outside the
   language directories of `enc/` and `instance/`; below an IP
   project's `src/hdl`
@@ -364,20 +383,21 @@ Upload lists below).
   reference, several instances, IP packaging of encrypted
   sources (a block design with a module reference cannot be
   packaged as an IP, UG994).
-- Every encrypted top module has its wrapper
-  `enc/v_src/<top>_wrapper.v`, the module that is referenced
-  (Add Module) or packaged; it is required when the top is
-  SystemVerilog (module references need a Verilog or VHDL
-  top). The wrapper is plain Verilog-2001 with literal
+- Every encrypted top module has its wrapper, a project's
+  `src/hdl/enc/v_src/<top>_wrapper.v`, the module that is
+  referenced (Add Module) or packaged; it is required when
+  the top is SystemVerilog (module references need a Verilog
+  or VHDL top). The wrapper is plain Verilog-2001 with literal
   values, no `rtl_defs.svh` or `rtl_func.svh` (ports: see
   Types and Statements). It holds only the instance of the
   top module and the port and parameter mapping, no logic.
   Its header's `Dependencies` lists only `<top>_wrapper` and
   `<top>`, and no comment is copied from `private/`.
-- Apart from the wrappers, files in `enc/` are encrypted as a
+- Apart from the wrappers (a project's `src/hdl/enc/v_src/`),
+  files in the shared `src/hdl/enc/` are encrypted as a
   whole (no plain header region); headers they include are
   encrypted too; no plain `.vh` or `.svh` from `private/` goes
-  into `enc/`.
+  into `src/hdl/enc/`.
 - A fully encrypted file shows no module name or port as
   text; Vivado shows the cell's pins (direction, width) and
   parameters. Interface descriptions come from Vivado Tcl or
@@ -387,35 +407,66 @@ Upload lists below).
   key file with the version, common block, and tool block; a
   public key alone is refused).
 - Never run `encrypt` on the original file, and never put an
-  unencrypted copy of `private/` code into `enc/`. Make the
-  copy in a separate work directory below
-  `src/hdl/private/` (outside `v_src/` and `vhd_src/`), run
-  `encrypt` on that copy, and
+  unencrypted copy of `private/` code into `src/hdl/enc/` or
+  a project's `enc/`. Make the copy in a separate work
+  directory below `src/hdl/private/` (outside `v_src/` and
+  `vhd_src/`), run `encrypt` on that copy, and
   check the exit status, that the result is not empty, that
   it differs from the copy before encryption (kept in the
   work directory), and that no non-blank line of that copy
   other than `pragma protect` lines appears in it; only then
-  move the result to the project's `enc/` and remove the work
+  move the result to `src/hdl/enc/` and remove the work
   directory. The check is done by a script that prints only
-  a verdict, or by the author. `enc/` holds only encrypted
-  files and `<top>_wrapper.v`.
-- `make encryption [FILE=<path>]` (workspace root) is that
-  script, for the kinds `private` and `import`: it takes one
-  design file, or the directory of an IP or a directory in
-  it (below `src/hdl/<kind>/<lang>/<category>/<ip_name>/`;
-  without `FILE` it asks for the path), encrypts every HDL
-  file there as a whole, and moves the results, under their
-  names and with their path below the IP directory, to
-  `ip_projects/<kind>/<category>/<ip_name>/src/hdl/enc/<lang>/`.
-  Its work directory is `src/hdl/<kind>/enc_work.<random>/`.
+  a verdict, or by the author. `src/hdl/enc/` holds only
+  encrypted files. `make encryption` writes nothing into a
+  project's own `src/hdl/enc/`; that directory holds only a
+  wrapper of the project, where one exists.
+- `make encryption [FILE=<path>] [NAME=<name>]` (workspace
+  root) is that script, for the kinds `private` and `import`:
+  it takes one design file, or the directory of an IP or a
+  directory in it (below
+  `src/hdl/<kind>/<lang>/<category>/<ip_name>/`; without
+  `FILE` it asks for the path), encrypts every HDL file there
+  as a whole, and moves the results to the shared place
+  `src/hdl/enc/<lang>/<category>/<name>/` of the main
+  checkout (also from a linked worktree; not tracked; no IP
+  project is needed, and none is written). A design file
+  becomes `u_<name>_<NNN>.<ext>` there: `<ext>` is its
+  extension in lower case, `<NNN>` its position (001 to 999)
+  among all design files below the IP directory of its
+  language, sorted by path in byte order (`LC_ALL=C`), so a
+  number shifts when a design file is added, removed, or
+  renamed: check every file list that names such a file
+  after a run. A header keeps its name and its path below the
+  IP directory. The numbers hide the names from a directory
+  listing only: the module in each file keeps its name (the
+  name of its source file), and Vivado shows it; a file list
+  of the IP project gives the order; the size of a result
+  follows the size of its source. `<name>` is `NAME` (from
+  the make command line only), else the name of the IP
+  directory; it is a letter, then letters, digits, `_`, and
+  no reserved name of the tree in any letter case, and an IP
+  directory whose name does not fit is refused with a request
+  for `NAME=`. A run on a part of the IP replaces only its own
+  results, stops when the same number lies there with the
+  other design extension, and warns when the destination
+  holds more numbered results than the IP has design files,
+  or a result numbered above that count; a run on the whole
+  IP directory also removes the numbered results that it did
+  not write, and stops before any change when one of them is
+  not a protected envelope. A run is complete by itself; it
+  writes nothing into a project. Results of the earlier
+  version of the target in a project's `src/hdl/enc/<lang>/`
+  are not moved: remove them by hand. Its work directory is
+  `src/hdl/<kind>/enc_work.<random>/`.
   It refuses a source that holds a protect pragma (the tool
   can take one as a directive) or a NUL byte. It also
   checks that each result is one protected envelope from its
   first to its last line with the pragma lines of its key
   file (one key, the rights), moves nothing unless every
-  file of the run passed, and replaces a file in `enc/` only
-  when that file is itself such an envelope (so never a
-  wrapper). The key is the public key of the running Vivado;
+  file of the run passed, and replaces or removes a file in
+  the destination only when that file is itself such an
+  envelope. The key is the public key of the running Vivado;
   the rights are synthesis, implementation, bitstream
   generation, and simulation with xsim, not a view of the
   configuration, probing (debug probes in hardware), netlist
@@ -428,8 +479,19 @@ Upload lists below).
   knows the key can use the files in a design. Shared code
   (`src/hdl/private/v_src/common/` and
   `src/hdl/<kind>/<lang>/<category>/common/`) is refused: its
-  encryption for an IP is NOT IMPLEMENTED. The details and
-  limits are in `README.md`, HDL Encryption.
+  encryption for an IP is NOT IMPLEMENTED. Limits: two IPs
+  that get the same `<name>` in one language and category,
+  and the same IP run from two working trees, write to the
+  same place (the last run wins; a run on a part warns only
+  when more numbered results lie there than the IP has
+  design files, or one numbered above that count); two runs
+  on one destination are not serialized, so run one at a
+  time per destination in the whole workspace; the names of
+  headers and of their directories stay visible; the tools
+  that would use the results (`make lint`, `make sim`,
+  `make package`) do not read `src/hdl/enc/` yet (NOT
+  IMPLEMENTED). The details and limits are in `README.md`,
+  HDL Encryption.
 
 ## Shared RTL Sources
 
@@ -525,7 +587,8 @@ Code shared by several IPs has the reserved name `common`:
   `README.md`, IP Lint). Nothing else is checked: an `ai`
   project can still name other places that are never uploaded
   (the `common` of `import`, an imported IP that is not in the
-  import list, a project's `src/hdl/enc/`); such code builds
+  import list, a project's `src/hdl/enc/`, the shared place
+  `src/hdl/enc/`); such code builds
   here and fails in a clone. No check reads the code, so an
   `include` whose text names a path into `src/hdl/private/` is
   not detected either, and neither is a symbolic link inside

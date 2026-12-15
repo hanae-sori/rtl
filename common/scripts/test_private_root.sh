@@ -526,8 +526,8 @@ for f in "$RTL_ROOT"/common/scripts/*.sh "$RTL_ROOT"/common/make/*.mk "$RTL_ROOT
 done
 expect_eq "only private_root.sh asks git for the common git directory (P1, J1)" "private_root.sh" \
     "$(active_files 'git-common-dir' "${SCRIPTS[@]}" | tr '\n' ' ' | sed 's/ $//')"
-expect_eq "create_project.sh, ip.mk, ip_private.sh and private_paths.sh call private_root.sh (J1, K)" \
-    "create_project.sh ip.mk ip_private.sh private_paths.sh" \
+expect_eq "create_project.sh, ip.mk, ip_private.sh, private_paths.sh and run_encrypt.sh call private_root.sh (J1, K, S1)" \
+    "create_project.sh ip.mk ip_private.sh private_paths.sh run_encrypt.sh" \
     "$(for f in "${SCRIPTS[@]}"; do
         grep -v '^[[:space:]]*#' "$f" | grep -E '(^|[^A-Za-z0-9_])private_root\.sh' >/dev/null && echo "${f##*/}"; done |
         grep -vx 'private_root\.sh' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"

@@ -95,10 +95,12 @@ help:
 	@echo "                            regression test"
 	@echo " make test-project-flow   : Run system flow (make bitstream, make vitis,"
 	@echo "                            make run) regression test"
-	@echo " make encryption [FILE=<path>]"
+	@echo " make encryption [FILE=<path>] [NAME=<name>]"
 	@echo "                          : Encrypt HDL of a private or imported IP with"
-	@echo "                            Vivado into src/hdl/enc/ of its IP project"
-	@echo "                            (asks for the path without FILE)"
+	@echo "                            Vivado into src/hdl/enc/<lang>/<category>/<name>/"
+	@echo "                            of the main checkout (not tracked; design files"
+	@echo "                            become u_<name>_<NNN>.<ext>; NAME: default the"
+	@echo "                            IP directory name; asks for the path without FILE)"
 	@echo " make test-encryption     : Run HDL encryption regression test"
 	@echo " make check-hdl-tree      : List HDL files outside the src/hdl source tree"
 	@echo " make test-hdl-tree       : Run HDL tree check regression test"
@@ -199,11 +201,18 @@ test-project-flow:
 	@"$(SCRIPT_DIR)/test_project_flow.sh"
 
 # Encrypt design files of a private or imported IP with Vivado
-# (IEEE 1735) into src/hdl/enc/ of its IP project. Without FILE the
-# script asks for the path. FILE comes from the command line only.
+# (IEEE 1735) into the shared place src/hdl/enc/<lang>/<category>/
+# <name>/ of the main checkout (not tracked; no IP project needed).
+# <name> is NAME, else the name of the IP directory. Without FILE the
+# script asks for the path. FILE and NAME come from the command line
+# only. The export line above gives an unset NAME the origin file and
+# an empty value, so NAME is refused when it does not come from the
+# command line and is not empty (from the environment, or from a
+# makefile named in MAKEFILES).
 encryption:
 	@$(if $(filter-out undefined command,$(firstword $(origin FILE))),$(error FILE is given on the make command line only (from: $(origin FILE))))
-	@ENC_ARG_FILE="$$FILE" "$(SCRIPT_DIR)/run_encrypt.sh"
+	@$(if $(filter-out command,$(firstword $(origin NAME))),$(if $(value NAME),$(error NAME is not from the command line (origin: $(origin NAME)): make encryption takes NAME from its command line only; unset NAME in the shell (or remove it from the makefile that sets it) or give NAME=<name> on the make command line)))
+	@ENC_ARG_FILE="$$FILE" ENC_ARG_NAME="$$NAME" "$(SCRIPT_DIR)/run_encrypt.sh"
 
 test-encryption:
 	@"$(SCRIPT_DIR)/test_encrypt.sh"

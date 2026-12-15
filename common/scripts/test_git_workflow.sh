@@ -756,6 +756,19 @@ expect_eq "tracking: git status (untracked files shown) lists nothing below src/
 expect_eq "tracking: git add -A (dry run) adds nothing below src/hdl/private/ (R1)" "" \
     "$(w add -A --dry-run | grep -F "'$H/private")"
 trk_restore
+# S1: the shared place of encrypted files (make encryption),
+# src/hdl/enc/<lang>/<category>/<name>/, is not tracked: the line
+# /src/hdl/* ignores it as a whole, its .gitkeep files included.
+ENC_PATHS="$H/enc/v_src/cpu/t_ip/u_t_ip_001.sv $H/enc/v_src/cpu/t_ip/u_t_ip_002.v
+$H/enc/v_src/cpu/t_ip/include/t_ip_defs.svh $H/enc/vhd_src/bus/t_ip/u_t_ip_001.vhd
+$H/enc/v_src/cpu/t_ip/notes.txt $H/enc/.gitkeep $H/enc/v_src/cpu/t_ip/.gitkeep"
+for f in $ENC_PATHS; do mk_src "$f" "x"; done
+# shellcheck disable=SC2086
+ign_matrix "tracking: the shared encrypted place src/hdl/enc/ ignored as a whole, .gitkeep included (S1)" yes \
+    $H/enc $ENC_PATHS
+expect_eq "tracking: git add -A (dry run) adds nothing below src/hdl/enc/ (S1)" "" \
+    "$(w add -A --dry-run | grep -F "'$H/enc")"
+trk_restore
 # SR-005: with core.ignoreCase true (default on macOS) the earlier
 # rules re-opened case variants of src/hdl/private/ for .gitkeep;
 # now they are ignored (per-command setting, the repository
@@ -1444,6 +1457,12 @@ prot_case "git-commit refuses force-added non-HDL files below src/hdl (1)" 1 \
     ip_projects/private/cpu/t_ip/src/hdl/NOTES
 prot_case "git-commit refuses force-added misplaced workspace src/hdl files (1)" '[13]' \
     $H/top.sv $H/misc/u.sv $H/import/t/x.v $H/ai/t/rtl/a.sv $H/include/d.svh
+# S1: files of the shared encrypted place src/hdl/enc/ force-added are
+# refused (rule 1 for every path outside the readable places; HDL
+# files may also be reported by rule 3).
+prot_case "git-commit refuses force-added files of the shared encrypted place src/hdl/enc/ (1, S1)" '[13]' \
+    $H/enc/v_src/cpu/t_ip/u_t_ip_001.sv $H/enc/v_src/cpu/t_ip/include/t_ip_defs.svh \
+    $H/enc/vhd_src/bus/t_ip/u_t_ip_001.vhd $H/enc/v_src/cpu/t_ip/notes.txt
 prot_case "git-commit refuses force-added files of the earlier layout below import/ and ai/ (rule 1, A5)" 1 \
     $H/import/t/v_src/a.v $H/import/t/v_src/include/b.svh $H/ai/t/vhd_src/c.vhd \
     $H/ai/common/v_src/d.sv $H/import/t/v_src/README.md $H/ai/t/vhd_src/sub/e.vhdl

@@ -19,7 +19,9 @@ set -uo pipefail
 #   private/v_src/common/** and private/vhd_src/common/** (D8:
 #   not below import/ or ai/); kind private, import, or ai;
 #   category one of the names in common/scripts/hdl_categories.conf
-#   (B1, B2, B4, A6);
+#   (B1, B2, B4, A6); the shared place of encrypted files
+#   enc/v_src/<category>/<name>/** and enc/vhd_src/<category>/<name>/**
+#   with <name> as NAME of make encryption takes it (S6);
 # - projects/<project>/src/hdl: enc/v_src/**, enc/vhd_src/**,
 #   instance/v_src/**, instance/vhd_src/**;
 # - ip_projects/<kind>/<category>/<ip>/src/hdl: enc/v_src/**, enc/vhd_src/** only
@@ -329,6 +331,30 @@ expect_no_text "category common: no file contents printed" "$TOKEN"
 make -C "$WS" --no-print-directory check-hdl-tree >"$RUN" 2>&1; RC=$?
 expect_rc "make check-hdl-tree with category common in every kind: exit 0 (C7, I8)" 0
 
+# S6: the shared place of encrypted files (make encryption),
+# src/hdl/enc/<lang>/<category>/<name>/: numbered design files
+# u_<name>_<NNN>.<extension in lower case> directly in <name>/,
+# headers at any depth below it under any name (make encryption
+# keeps their names, extension case included), both language
+# directories, <name> as NAME of make encryption takes it (a letter,
+# then letters, digits, _; common_x is no reserved name). The files
+# stay for the rest of the test (no category mem, see above).
+ENC_OK="$WH/enc/v_src/peripheral/t_ip/u_t_ip_001.sv
+$WH/enc/v_src/peripheral/t_ip/u_t_ip_002.v
+$WH/enc/v_src/peripheral/t_ip/include/t_ip_defs.svh
+$WH/enc/v_src/peripheral/t_ip/sub/include/t_ip_x.vh
+$WH/enc/v_src/peripheral/t_ip/include/T_IP_UP.SVH
+$WH/enc/vhd_src/bus/t_ip/u_t_ip_001.vhd
+$WH/enc/vhd_src/bus/t_ip/u_t_ip_002.vhdl
+$WH/enc/v_src/cpu/Core_2/u_Core_2_001.sv
+$WH/enc/v_src/cpu/common_x/u_common_x_999.sv"
+mk_files "$ENC_OK"
+run_chk
+expect_rc "shared encrypted place: src/hdl/enc/<lang>/<category>/<name>/ in place: exit 0 (S6)" 0
+expect_out "shared encrypted place: src/hdl/enc/<lang>/<category>/<name>/ in place: summary only (S6)" \
+    "$(summary_line 0)"
+expect_no_text "shared encrypted place: no file contents printed (S6)" "$TOKEN"
+
 # ============================================================
 # Category List (one place, B2)
 # ============================================================
@@ -538,7 +564,78 @@ misplaced_case "workspace: Common in another letter case at the category positio
 misplaced_case "workspace: category above the language directory" "$WH/private/cpu/v_src/t_ip/x.sv"
 misplaced_case "workspace: category at the kind position" "$WH/cpu/v_src/t_ip/x.sv"
 misplaced_case "workspace: language directory directly below src/hdl" "$WH/v_src/cpu/t_ip/x.sv"
-misplaced_case "workspace: enc is not a workspace kind" "$WH/enc/v_src/cpu/t_ip/e.sv"
+# S6: src/hdl/enc/ is the shared place of encrypted files (it
+# replaces the row that listed it as no workspace kind; its accepted
+# places are in the correct tree above). Below it only
+# <lang>/<category>/<name>/ is a place, with a category of the list
+# and a name that make encryption takes as NAME. Each file below has
+# a name that would be in place but for the part that the row tests.
+misplaced_case "workspace: file directly below src/hdl/enc/ (S6)" "$WH/enc/u_t_ip_001.sv"
+misplaced_case "workspace: file directly in src/hdl/enc/v_src/ (S6)" "$WH/enc/v_src/u_t_ip_001.sv"
+misplaced_case "workspace: file directly in src/hdl/enc/<lang>/<category>/ (S6)" "$WH/enc/v_src/cpu/u_t_ip_001.sv"
+misplaced_case "workspace: language directory missing below src/hdl/enc/ (S6)" "$WH/enc/cpu/t_ip/u_t_ip_001.sv"
+misplaced_case "workspace: enc/<lang>/common/ is not a place (S6)" "$WH/enc/v_src/common/u_t_ip_001.sv"
+misplaced_case "workspace: enc/<lang>/common/<name>/ is not a place (S6)" \
+    "$WH/enc/vhd_src/common/t_ip/u_t_ip_001.vhd"
+misplaced_case "workspace: name common below src/hdl/enc/<lang>/<category>/ (S6)" \
+    "$WH/enc/v_src/cpu/common/u_common_001.sv"
+misplaced_case "workspace: name Common in another letter case below src/hdl/enc/ (S6)" \
+    "$WH/enc/v_src/cpu/Common/u_Common_001.sv"
+misplaced_case "workspace: reserved name enc below src/hdl/enc/ (S6)" "$WH/enc/v_src/bus/enc/u_enc_001.v"
+misplaced_case "workspace: reserved name rtl_common below src/hdl/enc/ (S6)" \
+    "$WH/enc/vhd_src/bus/rtl_common/u_rtl_common_001.vhd"
+misplaced_case "workspace: name with a hyphen below src/hdl/enc/ (S6)" "$WH/enc/v_src/cpu/t-ip/u_t-ip_001.sv"
+misplaced_case "workspace: name with a leading digit below src/hdl/enc/ (S6)" "$WH/enc/v_src/cpu/9ip/u_9ip_001.sv"
+misplaced_case "workspace: name with a leading _ below src/hdl/enc/ (S6)" "$WH/enc/v_src/cpu/_ip/u__ip_001.sv"
+misplaced_case "workspace: category outside the list below src/hdl/enc/ (S6)" "$WH/enc/v_src/dsp/t_ip/u_t_ip_001.sv"
+misplaced_case "workspace: category in another letter case below src/hdl/enc/ (S6)" \
+    "$WH/enc/v_src/CPU/t_ip/u_t_ip_001.sv"
+misplaced_case "workspace: .vhd below src/hdl/enc/v_src/ (S6)" "$WH/enc/v_src/cpu/t_ip/u_t_ip_001.vhd"
+misplaced_case "workspace: .sv below src/hdl/enc/vhd_src/ (S6)" "$WH/enc/vhd_src/cpu/t_ip/u_t_ip_001.sv"
+misplaced_case "workspace: .svh below src/hdl/enc/vhd_src/ (S6)" "$WH/enc/vhd_src/bus/t_ip/include/h.svh"
+misplaced_case "workspace: Enc in another letter case is not the shared place (S6)" \
+    "$WH/Enc/v_src/cpu/t_ip/u_t_ip_001.sv"
+# SR-20002: below <name>/ a design file is in place only under the
+# name that make encryption writes, so a plain copy under its own
+# name is listed (by name only: the check reads no content and does
+# not tell an encrypted file from a plain one).
+misplaced_case "workspace: design file under its own name below src/hdl/enc/ (SR-20002)" \
+    "$WH/enc/v_src/cpu/t_ip/core.sv"
+misplaced_case "workspace: design file under its own name below src/hdl/enc/vhd_src/ (SR-20002)" \
+    "$WH/enc/vhd_src/bus/t_ip/core.vhd"
+misplaced_case "workspace: numbered design file with an upper case extension below src/hdl/enc/ (SR-20002)" \
+    "$WH/enc/v_src/cpu/common_x/u_common_x_001.V"
+misplaced_case "workspace: numbered VHDL file with an upper case extension below src/hdl/enc/ (SR-20002)" \
+    "$WH/enc/vhd_src/bus/t_ip/u_t_ip_001.VHD"
+misplaced_case "workspace: two digits in a numbered name below src/hdl/enc/ (SR-20002)" \
+    "$WH/enc/v_src/cpu/t_ip/u_t_ip_01.sv"
+misplaced_case "workspace: four digits in a numbered name below src/hdl/enc/ (SR-20002)" \
+    "$WH/enc/v_src/cpu/t_ip/u_t_ip_0001.sv"
+misplaced_case "workspace: text after the number below src/hdl/enc/ (SR-20002)" \
+    "$WH/enc/v_src/cpu/t_ip/u_t_ip_001_x.sv"
+misplaced_case "workspace: numbered name of another name below src/hdl/enc/ (SR-20002)" \
+    "$WH/enc/v_src/cpu/t_ip/u_other_001.sv"
+misplaced_case "workspace: numbered name in another letter case below src/hdl/enc/ (SR-20002)" \
+    "$WH/enc/v_src/cpu/Core_2/u_core_2_001.sv"
+misplaced_case "workspace: numbered design file in a subdirectory below src/hdl/enc/ (SR-20002)" \
+    "$WH/enc/v_src/cpu/t_ip/sub/u_t_ip_001.sv"
+# CR-20102: the digits of the number are listed, so a digit of
+# another script is no digit there, also in a UTF-8 locale of the
+# caller (a range [0-9] can take it there).
+U8=""
+for l in en_US.UTF-8 en_US.utf8 en_GB.UTF-8 en_GB.utf8; do
+    if [[ "$(printf '\331\241' | LC_ALL="$l" wc -m 2>/dev/null | tr -d ' ')" == 1 ]]; then
+        U8="$l"
+        break
+    fi
+done
+if [[ -n "$U8" ]]; then
+    LC_ALL="$U8" misplaced_case \
+        "workspace: a digit outside ASCII in the number below src/hdl/enc/, locale $U8 (CR-20102)" \
+        "$WH/enc/v_src/cpu/t_ip/u_t_ip_$(printf '\331\241')23.sv"
+else
+    echo "[NOT TESTED] a digit outside ASCII in the number below src/hdl/enc/ (CR-20102): no UTF-8 locale of en_US or en_GB."
+fi
 misplaced_case "workspace: instance is not a workspace kind" "$WH/instance/v_src/cpu/t_ip/n.v"
 misplaced_case "workspace: former kind name review/" "$WH/review/v_src/cpu/t_ip/r.sv"
 misplaced_case "workspace: src/hdl/include" "$WH/include/x.svh"
