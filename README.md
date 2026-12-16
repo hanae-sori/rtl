@@ -209,14 +209,21 @@ make test-ip-private                          # IP move regression test
     wrapper the tool finds it. The advice of the tool is worded
     for these settings (for example: remove the generated
     wrapper, which names the top, instead of setting
-    `HDL_TOP`). The wrapper file is never one of the files
+    `HDL_TOP`). When there is no wrapper and the tool finds
+    several top candidates or none, set
+    `HDL_TOP := <module>` for one run of `make ip` (the wrapper
+    then names the top), then `HDL_TOP := <ip_name>_wrapper`
+    again. The wrapper file is never one of the files
     read. The files of the run lie in a temporary directory
-    outside every `src/hdl`, removed at the end; Vivado runs
-    there (also its temporary files), so nothing of it stays at
-    the workspace root; the Vivado log is
+    outside every `src/hdl`, removed at the end (it is made
+    below `TMPDIR`, default `/tmp`: a `TMPDIR` inside a working
+    tree puts it there, and a killed run can leave it); Vivado
+    runs there (also its temporary files), so nothing of it
+    stays at the workspace root; the Vivado log is
     `local/logs/vivado/wrapper_<ip_name>_<time>_<pid>.log`
-    (`RTL_VIVADO_LOG_DIR`, a relative value taken from the
-    directory of the caller), named when the run fails. The
+    (`RTL_VIVADO_LOG_DIR`, a relative value relative to the
+    workspace root, the directory in which make runs), named
+    when the run fails. The
     wrapper goes to `src/hdl/<kind>/v_src/<category>/<ip_name>/`
     and is tracked there like the other files of an `ai` IP.
     With `ENABLE_VIVADO=0` the run says that it needs Vivado.
@@ -242,9 +249,13 @@ make test-ip-private                          # IP move regression test
   top cannot be read, a design file name that the tool cannot
   take, a failed tool run or one that wrote no file, a name
   that the wrapper would declare twice, a top of the wrapper's
-  name, a bound that names a parameter of type real or string
-  or a vector with x or z digits, a packed array port of more
-  than 4096 elements, a header without `<engineer>`), an
+  name, an IP name with a letter outside A-Z and a-z, which
+  cannot name the module `<ip_name>_wrapper` (checked before
+  the tool run of an `ai` or `import` IP and before the text
+  of a private one), a bound that names a parameter
+  of type real or string or a vector with x or z digits, a
+  packed array port of more than 4096 elements, a header
+  without `<engineer>`), an
   `[ERROR]` line says why, no wrapper is made, a
   wrapper made before stays as it is, the rest of the run is
   done (the project and its directories stay), and the run
@@ -1230,10 +1241,12 @@ make test-lint                # Lint regression test (workspace root)
 
 ## IP Simulation
 
-    make sim                              # all three ways (IP project)
+    make sim                              # all four ways (IP project)
     make sim SIMULATOR=verilator TB=sv    # Verilator, Verilog/SystemVerilog testbench
     make sim SIMULATOR=verilator TB=cpp   # Verilator, C++ testbench
-    make sim SIMULATOR=xsim               # Vivado simulator, Verilog/SystemVerilog testbench
+    make sim SIMULATOR=xsim               # Vivado simulator: xsim-sv and xsim-enc
+    make sim SRC=plain                    # the three ways with the plain sources
+    make sim SRC=enc                      # xsim-enc: the IP's encrypted files
     make sim HDL_TOP=<module> [...]       # one module of a shared project
     make test-sim                         # Simulation regression test (workspace root)
 
@@ -1246,24 +1259,32 @@ and the testbench that the project Makefile names:
 | `SIM_FILES` | Its `.sv` and `.v` files, each named explicitly |
 | `SIM_CPP_FILES` | `.cpp` and `.cc` files of the C++ testbench; it drives the design top `HDL_TOP` |
 | `SIM_DEFINES` | Space-separated `NAME` or `NAME=VALUE` defines (also on the command line) |
+| `ENC_IPS` | Entries `<category>/<name>` of the encrypted files that `xsim-enc` reads below `src/hdl/enc/` (the line `ENC_IPS := ...` that `make ip` writes for a private IP, Project Generator; also on the command line, not from the environment); a private project without a value in its Makefile takes the default of `make ip`, `<category>/<ip_name>`; else empty: `xsim-enc` is NOT TESTED |
 
 | Way | Tool and options | Top |
 |---|---|---|
 | `verilator-sv` | Verilator `--binary --timing` | `SIM_TOP` |
 | `verilator-cpp` | Verilator `--cc --exe --build`, design files only | `HDL_TOP` |
 | `xsim-sv` | Vivado simulator: `xvlog -sv`, `xelab` (default time scale 1ns/1ps), `xsim -runall` | `SIM_TOP` |
+| `xsim-enc` | As `xsim-sv`, the design from the encrypted files of `ENC_IPS` (`xvlog -sv`, `xvhdl` for VHDL results) | `SIM_TOP` |
 
-- `SIMULATOR` (`verilator`, `xsim`) and `TB` (`sv`, `cpp`)
-  select the ways and come from the make command line only
-  (a value from the environment or a makefile is refused; one
-  given through `MAKEFLAGS` or `GNUMAKEFLAGS` in the
-  environment is a command-line value for make and is not
-  refused);
+- `SIMULATOR` (`verilator`, `xsim`), `TB` (`sv`, `cpp`) and
+  `SRC` (`plain`, `enc`) select the ways and come from the
+  make command line only (a value from the environment or a
+  makefile is refused; one given through `MAKEFLAGS` or
+  `GNUMAKEFLAGS` in the environment is a command-line value
+  for make and is not refused);
   one of them alone selects every way it fits (`TB=cpp` is
-  `verilator-cpp`), and without them all three run. `xsim`
-  with `TB=cpp` is refused.
+  `verilator-cpp`, `SIMULATOR=xsim` is `xsim-sv` and
+  `xsim-enc`, `SRC=plain` the three ways with the plain
+  sources, `SRC=enc` is `xsim-enc`), and without them all
+  four run. `xsim` with `TB=cpp`, and `SRC=enc` with
+  `SIMULATOR=verilator` or `TB=cpp`, are refused: Verilator
+  cannot read encrypted files, so there is no Verilator way
+  for them.
 - A way whose inputs are missing (`SIM_TOP` or `SIM_FILES`
-  for the two sv ways, `SIM_CPP_FILES` for the C++ way) or
+  for the three sv ways, `SIM_CPP_FILES` for the C++ way,
+  and for `xsim-enc` the reasons below) or
   whose tool is disabled, not installed, or does not start
   is NOT TESTED when several ways are selected, and an error
   when it is the only one selected. A disabled tool is never
@@ -1275,10 +1296,10 @@ and the testbench that the project Makefile names:
   The Vivado simulator ends with exit code 0 after `$fatal`
   and `$stop` and goes on after `$error` and a failed
   assertion (measured with 2023.1; Verilator ends with an
-  error code at each of them), so in `xsim-sv` a line of the
-  run that starts with `Fatal: `, `$stop called`, `Error: `
-  or `ERROR: Assertion failed` fails the run as well (what
-  the Vivado simulator does not show, for example
+  error code at each of them), so in the two xsim ways a line
+  of the run that starts with `Fatal: `, `$stop called`,
+  `Error: ` or `ERROR: Assertion failed` fails the run as
+  well (what the Vivado simulator does not show, for example
   `$fatal(0);` and deferred assertions: `TB_RULES.md`). The
   target ends with exit code 0
   when no way failed and at least one passed. A run has no
@@ -1298,10 +1319,129 @@ and the testbench that the project Makefile names:
   those of `make lint` (for `HDL_KIND` `ai` without
   `src/hdl/private/v_src/common/include`), then
   `src/tb/common/include` and the
-  project's `src/tb`, each only where it exists. Where
-  `src/tb/common/include/sim.svh` exists, the two sv ways
-  compile it first (see `common/rules/DESIGN_RULES.md`,
-  Shared RTL Sources); the C++ way does not.
+  project's `src/tb`, each only where it exists (`xsim-enc`:
+  below). Where `src/tb/common/include/sim.svh` exists, the
+  three sv ways compile it first (see
+  `common/rules/DESIGN_RULES.md`, Shared RTL Sources); the C++
+  way does not.
+- `xsim-enc` takes the design from the files that
+  `make encryption` encrypted (an IP of the kind `private` or
+  `import`; HDL Encryption) and the testbench as `xsim-sv`
+  does:
+  - Design files: for each entry of `ENC_IPS`, the numbered
+    results `u_<name>_<NNN>.<ext>` directly in
+    `src/hdl/enc/v_src/<category>/<name>/` (to `xvlog`) and
+    `src/hdl/enc/vhd_src/<category>/<name>/` (to `xvhdl`, this
+    way only), read in place below the main
+    checkout (also from a linked worktree; nothing is copied
+    or linked). Order: the tools need a package (and in VHDL
+    an entity that `entity work.<name>` instantiates) before
+    the files that use it, else the build fails (measured with
+    2023.1: `xvlog` and `xvhdl` stop; a VHDL component
+    instantiation passes in any order). The `.v` and `.sv`
+    results of an entry whose name is the IP directory of
+    files of `HDL_FILES` (the default `NAME` of
+    `make encryption`) come in the order of `HDL_FILES`: the
+    number of each file is computed as `make encryption`
+    gives it (its place among the design files of its IP
+    directory, by name, in the checkout the other ways read
+    it from; `enc_designs` of `common/scripts/enc_names.sh`),
+    and the results that `HDL_FILES` does not name follow in
+    number order. The results stay in number order (byte
+    order of their names) when the design files of the IP
+    and the results differ in count (results of an earlier
+    state: run `make encryption` on the whole IP directory),
+    for an entry made with another `NAME=`, and for every
+    VHDL result (`HDL_FILES` names no VHDL file): name such
+    files so that the number order is the order the tools
+    need, or use component instantiation. Between the groups:
+    `xvlog` gets the shared code and the wrapper (below) first,
+    then the entries in the order of `ENC_IPS`, then the
+    testbench; `xvhdl` runs after it, so name an entry that
+    holds a package before the entries that use it.
+    Shared code stays plain: the files of
+    `HDL_FILES` in a `common` place
+    (`src/hdl/<kind>/<lang>/common/`,
+    `src/hdl/<kind>/<lang>/<category>/common/`, which
+    `make encryption` refuses) are taken as in the other ways.
+    So is the top wrapper that `make ip` generates for a
+    private IP (`src/hdl/enc/v_src/<ip_name>_wrapper.v` of the
+    project with the mark of `make_wrapper.sh` as its first
+    line), when `HDL_FILES` names it: a testbench that
+    instantiates the wrapper needs it. Every other file of
+    `HDL_FILES` (the IP's own plain files, plain files of
+    another IP, a file of the wrapper's name without the mark
+    or at another place) is left out, so no plain file of the
+    IP comes from `HDL_FILES` (the generated wrapper is told
+    by its first line only, below); a module that no file of
+    the way defines stops the elaboration.
+  - Include directories: the directory of each entry in
+    `v_src/` and its `include/` first (the encrypted headers
+    keep their names; the first directory that holds a name
+    wins), then those of the other ways that lie in a `common`
+    place or in a testbench place (`src/tb/common/`, the
+    project's `src/tb`). The IP's own `include/` is left out.
+    The simulator searches the directory it runs in before
+    them; the build directory is emptied before each run.
+  - Before any tool is checked or started, the way fails, and
+    the output and its log name the file (the summary does
+    not), when a file with an HDL extension (any letter case;
+    headers included) below such a directory does not start
+    with a `begin_protected` line, a numbered result is not a
+    regular file, or a symbolic link lies on the way to such a
+    directory or below it. This check is weak: it reads only
+    the first non-blank line of a file and does not check the
+    envelope further (`make encryption` checks its results),
+    and a plain header without an HDL extension there is not
+    detected. Likewise the generated wrapper is told by its
+    place and its first line only: a hand-edited wrapper that
+    kept the mark is compiled plain as it is, whatever it
+    holds (`make ip` writes it anew from the top information).
+  - NOT TESTED (an error when it is the only selected way): a
+    project of the kind `ai` (by its kind or its place), a
+    shared project (below), no
+    `SIM_TOP` or `SIM_FILES`, `ENC_IPS` empty, an entry
+    without a numbered result (the output names the entry;
+    the note names only the default entry, the project
+    itself, since an entry on the command line can name an IP
+    that is not uploaded), Vivado disabled or not
+    installed, no `xvhdl` while a VHDL result exists. A
+    project of the kind `private` whose `Makefile` gives
+    `ENC_IPS` no value (no line, as in a project of an earlier
+    `make ip` or of `make ip-private`, or an empty one) takes
+    the default of `make ip`, `<category>/<ip_name>`
+    (`HDL_CATEGORY` and `PROJECT_NAME`; not in a shared
+    project); the note and a NOT TESTED reason say so, and a
+    default that is no name `make encryption` takes is NOT
+    TESTED with that reason. `import` needs the line, and an
+    empty `ENC_IPS` on the command line takes no default. An
+    entry that is not `<category>/<name>`
+    with a category of the list and a name as
+    `make encryption` takes it as `NAME`, an entry named twice,
+    and an `ENC_IPS` from the environment (also with
+    `make -e`) are refused before any way runs.
+  - The note of its row counts what it used (after the
+    default entry, when it was taken): the encrypted
+    files and their directories, the generated wrapper (only
+    when it was kept), the plain shared files, and the plain
+    files left out; the output also counts the include
+    directories. No file name, and no entry of `ENC_IPS` but
+    the default.
+  - The way proves the IP's encrypted files, not a design
+    without any plain file: shared code, the generated
+    wrapper, the testbench, and
+    `src/tb/common/include/sim.svh` are plain in it. Its raw
+    log `reports/sim/xsim-enc.log` and its build directory
+    `obj_dir/sim_xsim-enc/` stay local like the other raw
+    logs: the messages of the tools name the modules, VHDL
+    entities and architectures of the encrypted files and the
+    headers they include, and a failed compilation also names
+    macros and tokens of the inside with line numbers (no
+    whole source line was seen; measured with 2023.1). The
+    simulator shows no scope or signal of an encrypted
+    module; a testbench reads one through a hierarchical
+    reference (HDL Encryption, Encrypted Files in the Vivado
+    Simulator).
 - Each way builds and runs in `obj_dir/sim_<way>/` (not
   tracked): a file that the testbench opens by a relative
   name is read and written there, and the Vivado simulator
@@ -1315,7 +1455,9 @@ and the testbench that the project Makefile names:
 - `SIM_BUILD_JOBS` of `local/env.sh` sets the build jobs of
   Verilator.
 - Shared project (see IP Lint): `make sim HDL_TOP=<module>
-  [SIMULATOR=...] [TB=...]` simulates one module with
+  [SIMULATOR=verilator|xsim] [TB=sv|cpp] [SRC=enc|plain]`
+  simulates one module
+  with
   `HDL_FILES_<module>`, `SIM_TOP_<module>`,
   `SIM_FILES_<module>`, and `SIM_CPP_FILES_<module>` of the
   project Makefile in place of the four variables above
@@ -1332,18 +1474,35 @@ and the testbench that the project Makefile names:
   `obj_dir/sim_<way>/` keep their names (the next run
   overwrites them), so one `make sim` runs at a time there;
   module names that differ only in letter case are not
-  supported (see IP Lint).
+  supported (see IP Lint). `xsim-enc` in a shared project of
+  the kind `private` or `import` is NOT TESTED, also with
+  `ENC_IPS` (its code is shared code, which stays plain;
+  `make encryption` refuses it).
 - Verified with Verilator 5.053 and the Vivado simulator
-  2023.1 on a small test IP. NOT TESTED: other tool versions,
-  macOS, VHDL (NOT IMPLEMENTED: `HDL_FILES` and `SIM_FILES`
-  take `.sv` and `.v`), waveform output (NOT IMPLEMENTED). An
-  IP of the kind `private` simulates in the main checkout and
-  in its linked worktrees (Source Tree); in another clone its
-  sources do not exist.
+  2023.1 on a small test IP; `xsim-enc` with Vivado 2023.1 on
+  a fixture that `make test-sim` encrypts: an encrypted
+  SystemVerilog module, its Verilog submodule, an encrypted
+  header, a plain header and a plain module of the category's
+  `common` place, a VHDL entity, and the wrapper that
+  `make ip` generates, with hierarchical references into the
+  encrypted module (also through the wrapper) and the VHDL
+  entity, and a package that a file with a lower number
+  imports. NOT TESTED: the order of the results in a linked
+  worktree (the stand-ins check it in the main checkout
+  only), other tool versions, macOS, VHDL in the
+  plain ways (NOT IMPLEMENTED: `HDL_FILES` and `SIM_FILES`
+  take `.sv` and `.v`), VHDL-2008 results in `xsim-enc`
+  (`xvhdl` runs without `--2008`), the encrypted files of a
+  real IP, waveform output (NOT IMPLEMENTED). An IP of the
+  kind `private` simulates in the main checkout and in its
+  linked worktrees (Source Tree); in another clone its sources
+  and its encrypted files do not exist.
 - `make test-sim` checks the selection, the refusals, and the
-  result rule with stand-ins for the tools, and runs the
-  three ways with the tools that the machine has (otherwise
-  those rows are NOT TESTED).
+  result rule with stand-ins for the tools, and runs the ways
+  with the tools that the machine has (otherwise those rows
+  are NOT TESTED); for `xsim-enc` it encrypts its fixture with
+  `make encryption` and generates its wrapper with `make ip`
+  (Vivado).
 
 ## IP Packaging
 
@@ -1712,10 +1871,11 @@ make test-enc-top                 # Top information regression test
   file); the names of the
   headers and of their directories stay visible; a result
   whose source is gone or renumbered stays until a run on
-  the whole IP directory removes it; the tools that
-  would use the results (`make lint`, `make sim`,
-  `make package`, the Vivado project flow) do not read
-  `src/hdl/enc/` yet (NOT IMPLEMENTED); plain copies exist on
+  the whole IP directory removes it; `make sim` reads the
+  results of the entries of `ENC_IPS` in its way `xsim-enc`
+  (IP Simulation); `make lint`, `make package`, and the
+  Vivado project flow do not read `src/hdl/enc/` yet (NOT
+  IMPLEMENTED); plain copies exist on
   disk during a run: in the work directory, which a killed
   run leaves behind (`make check-hdl-tree` lists its HDL
   files), and in the temporary directory that Vivado makes
@@ -1994,9 +2154,11 @@ that module (`u_sec_sub`).
 - `make test-encryption` checks the three statements on its own
   fixture (no scope of an encrypted module or VHDL entity, the
   refused path, the value through a hierarchical reference).
-  NOT TESTED: writing through such a reference (`force`),
-  `$dumpvars`, VPI, a reference into an encrypted VHDL entity,
-  Vivado 2019.1 and 2025.2.
+  A reference from a SystemVerilog testbench into a signal of
+  an encrypted VHDL entity reads its value as well (measured
+  with 2023.1; `make test-sim` checks it in `xsim-enc`, IP
+  Simulation). NOT TESTED: writing through such a reference
+  (`force`), `$dumpvars`, VPI, Vivado 2019.1 and 2025.2.
 
 ## System Build and Software
 

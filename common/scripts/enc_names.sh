@@ -6,9 +6,12 @@
 # the names below src/hdl/enc/<lang>/<category>/<name>/ for every tool
 # that takes such a name: NAME and DEPS of make encryption
 # (run_encrypt.sh), ENC of make ip and ENC_IPS of a project Makefile
-# (create_project.sh, ip_wrapper.sh). The callers word their messages
-# themselves. The letters are listed one by one, so no locale widens
-# them. Compatible with macOS Bash 3.2.
+# (create_project.sh, ip_wrapper.sh, run_sim.sh), and the numbers of the
+# design files (enc_designs: run_sim.sh orders the results of
+# make sim SRC=enc by them; run_encrypt.sh numbers them itself, by the
+# same rule). The callers word their messages themselves. The letters
+# are listed one by one, so no locale widens them. Compatible with
+# macOS Bash 3.2.
 
 # enc_name_ok <name>: a name of encrypted results: a letter, then
 # letters, digits, _, and no reserved name of the tree (common private
@@ -65,4 +68,40 @@ enc_result_ok() {
         *) return 1 ;;
     esac
     [[ "$1" =~ $rule ]]
+}
+
+# enc_designs <IP directory> <v_src|vhd_src>: sets ENC_DESIGNS to the
+# design files below the IP directory in the order in which make
+# encryption numbers them (run_encrypt.sh): the paths below the
+# directory of every .v .sv (v_src) or .vhd .vhdl (vhd_src) file, any
+# letter case, in byte order (LC_ALL=C), without the top wrapper that
+# make ip generates (<ip_name>_wrapper.v directly in the directory whose
+# first line is the mark of make_wrapper.sh). The file at index i has
+# the number i + 1. Names only. Returns 1 with ENC_DESIGNS empty when
+# the directory holds a symbolic link, cannot be read in full, or holds
+# a name with a line feed (make encryption refuses each).
+enc_designs() {
+    local dir="$1" lang="$2" list path rel
+    local wrapper="${1##*/}_wrapper.v"
+    ENC_DESIGNS=()
+    [[ -d "$dir" && ! -L "$dir" ]] || return 1
+    list="$(find "$dir" -type l -print 2>/dev/null)" && [[ -z "$list" ]] || return 1
+    list="$(find "$dir" -type f -print 2>/dev/null | LC_ALL=C sort)" || return 1
+    while IFS= read -r path; do
+        [[ -n "$path" ]] || continue
+        rel="${path#"$dir"/}"
+        if [[ "$rel" == "$path" ]]; then
+            ENC_DESIGNS=()
+            return 1
+        fi
+        case "$lang/$rel" in
+            v_src/*.[vV]|v_src/*.[sS][vV]|vhd_src/*.[vV][hH][dD]|vhd_src/*.[vV][hH][dD][lL]) ;;
+            *) continue ;;
+        esac
+        if [[ "$lang" == v_src && "$rel" == "$wrapper" ]] &&
+            bash "$(dirname -- "${BASH_SOURCE[0]}")/make_wrapper.sh" generated "$path" >/dev/null 2>&1; then
+            continue
+        fi
+        ENC_DESIGNS+=("$rel")
+    done <<< "$list"
 }

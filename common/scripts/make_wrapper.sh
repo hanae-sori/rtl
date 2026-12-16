@@ -13,7 +13,7 @@ export LC_ALL=C
 # ============================================================
 # Prints the plain Verilog-2001 top wrapper <ip_name>_wrapper of an
 # IP (the top of its package) to stdout. Never writes or creates a
-# file: make ip (create_project.sh) writes the text.
+# file: make ip (common/scripts/ip_wrapper.sh) writes the text.
 # Usage: make_wrapper.sh text <top information file> <ip_name> <target>
 #        make_wrapper.sh generated <file>
 #        make_wrapper.sh top <file>
@@ -56,7 +56,8 @@ export LC_ALL=C
 # generated: exit 0 when <file> is a regular file (no symbolic link)
 #   whose first line is MARK, else exit 1; prints nothing.
 # top: the top that a generated wrapper instantiates, from its
-#   Dependencies lines (the line after //   <ip_name>_wrapper), printed
+#   Dependencies lines (the line after a line //   <name>_wrapper, any
+#   such name: the file is found by its name and carries MARK), printed
 #   when the file is generated and the line holds one module name (a
 #   letter or _, then letters, digits, _); else exit 1, nothing
 #   printed.
@@ -85,8 +86,8 @@ is_generated() {
 lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
 
 # wrapped_top <file>: TOP of a generated wrapper, from the three lines
-# "// Dependencies :", "//   <ip_name>_wrapper", "//     <top>" of its
-# header (lines 2 to 12).
+# "// Dependencies :", "//   <name>_wrapper" (any such name), "//     <top>"
+# of its header (lines 2 to 12).
 wrapped_top() {
     local head rule
     rule=$'\n''// Dependencies :'$'\n''//   [A-Za-z][A-Za-z0-9_]*_wrapper'$'\n''//     ([A-Za-z_][A-Za-z0-9_]*)'$'\n'

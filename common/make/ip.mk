@@ -144,12 +144,16 @@ lint:
 # ============================================================
 # Simulation (Verilator, Vivado simulator)
 # ============================================================
-# make sim [SIMULATOR=verilator|xsim] [TB=sv|cpp]
-#   make sim                              all three ways
+# make sim [SIMULATOR=verilator|xsim] [TB=sv|cpp] [SRC=enc|plain]
+#   make sim                              all four ways
 #   make sim SIMULATOR=verilator TB=sv    Verilator, Verilog/SystemVerilog testbench
 #   make sim SIMULATOR=verilator TB=cpp   Verilator, C++ testbench
-#   make sim SIMULATOR=xsim               Vivado simulator, Verilog/SystemVerilog testbench
-# SIMULATOR and TB come from the make command line only (a value
+#   make sim SIMULATOR=xsim               Vivado simulator, Verilog/SystemVerilog
+#                                         testbench, both xsim ways
+#   make sim SRC=plain                    the three ways with the plain sources
+#   make sim SRC=enc                      Vivado simulator, the encrypted files of
+#                                         ENC_IPS (xsim-enc)
+# SIMULATOR, TB and SRC come from the make command line only (a value
 # from the environment or a makefile is refused; one given through
 # MAKEFLAGS or GNUMAKEFLAGS in the environment is a command-line
 # value for make and is not refused). The project
@@ -163,19 +167,33 @@ lint:
 #   SIM_CPP_FILES  .cpp and .cc files of the C++ testbench (it
 #                  drives the design top HDL_TOP), same places.
 #   SIM_DEFINES    Space-separated NAME or NAME=VALUE defines.
+#   ENC_IPS        Space-separated entries <category>/<name>: the
+#                  encrypted files that make encryption put into
+#                  src/hdl/enc/{v_src,vhd_src}/<category>/<name>/ of
+#                  the main checkout, the design of the way xsim-enc
+#                  (with the files of HDL_FILES in a common place and
+#                  the generated wrapper; the IP's other plain files
+#                  are left out). From the project Makefile (make ip
+#                  writes it for a private IP) or the command line; a
+#                  value from the environment is refused. A private
+#                  project without a value in its Makefile takes the
+#                  default of make ip, $(HDL_CATEGORY)/$(PROJECT_NAME).
 # In a shared project (see Lint) make sim HDL_TOP=<module> takes
 # SIM_TOP_<module>, SIM_FILES_<module> and SIM_CPP_FILES_<module>,
 # whose files lie in the project's src/tb/<module>/ or the
 # workspace src/tb/common/; SIM_DEFINES stays one for the project.
 # Include directories: those of lint, then
 # $(RTL_SRC_DIR)/tb/common/include and the project's src/tb (in a
-# shared project its src/tb/<module>), each only where it exists.
+# shared project its src/tb/<module>), each only where it exists
+# (xsim-enc puts the directories of ENC_IPS first and keeps of these
+# only those of shared code and of the testbench).
 # Result rule, outputs and the ways: common/scripts/run_sim.sh.
 
 SIM_TOP        ?=
 SIM_FILES      ?=
 SIM_CPP_FILES  ?=
 SIM_DEFINES    ?=
+ENC_IPS        ?=
 SIM_INCDIR_CANDIDATES = $(LINT_INCDIR_CANDIDATES) \
     $(RTL_SRC_DIR)/tb/common/include \
     $(PROJECT_DIR)/src/tb$(if $(IP_SHARED),/$(HDL_TOP))
@@ -195,13 +213,18 @@ sim: export SIM_ARG_DEFINES   = $(SIM_DEFINES)
 sim: export SIM_ARG_INCDIRS   = $(SIM_INCDIRS)
 sim: export SIM_ARG_SIMULATOR = $(SIMULATOR)
 sim: export SIM_ARG_TB        = $(TB)
+sim: export SIM_ARG_SRC       = $(SRC)
+sim: export SIM_ARG_ENC_IPS   = $(ENC_IPS)
+sim: export SIM_ARG_ENC_DEFAULT = $(if $(or $(strip $(ENC_IPS)),$(filter command,$(firstword $(origin ENC_IPS)))),,$(strip $(HDL_CATEGORY))/$(strip $(PROJECT_NAME)))
 sim:
-	@$(call args_check,SIM_ARG_PROJECT SIM_ARG_SHARED SIM_ARG_KIND SIM_ARG_TOP SIM_ARG_FILES SIM_ARG_TB_TOP SIM_ARG_TB_FILES SIM_ARG_CPP_FILES SIM_ARG_DEFINES SIM_ARG_INCDIRS SIM_ARG_SIMULATOR SIM_ARG_TB)
+	@$(call args_check,SIM_ARG_PROJECT SIM_ARG_SHARED SIM_ARG_KIND SIM_ARG_TOP SIM_ARG_FILES SIM_ARG_TB_TOP SIM_ARG_TB_FILES SIM_ARG_CPP_FILES SIM_ARG_DEFINES SIM_ARG_INCDIRS SIM_ARG_SIMULATOR SIM_ARG_TB SIM_ARG_SRC SIM_ARG_ENC_IPS SIM_ARG_ENC_DEFAULT)
 	@$(if $(filter-out undefined command,$(firstword $(origin SIMULATOR)) $(firstword $(origin TB))),$(error SIMULATOR and TB are given on the make command line only (from: $(origin SIMULATOR), $(origin TB))))
+	@$(if $(filter-out undefined command,$(firstword $(origin SRC))),$(error SRC is given on the make command line only (from: $(origin SRC))))
+	@$(if $(filter environment,$(firstword $(origin ENC_IPS))),$(error ENC_IPS is given in the project Makefile or on the make command line only (from: $(origin ENC_IPS))))
 	@$(if $(call lint_value_ok,HDL_KIND,$(HDL_KINDS)),,$(error HDL_KIND must be set in the project Makefile to one of: $(HDL_KINDS), as make ip writes it (value: '$(HDL_KIND)', from: $(origin HDL_KIND))))
 	@$(if $(filter ERROR,$(HDL_CATEGORIES)),$(error The category list is refused (see the [ERROR] line above): common/scripts/hdl_categories.conf))
 	@$(if $(call lint_value_ok,HDL_CATEGORY,$(filter-out ERROR,$(HDL_CATEGORIES))),,$(error HDL_CATEGORY must be set in the project Makefile to one of: $(filter-out ERROR,$(HDL_CATEGORIES)) (common/scripts/hdl_categories.conf), as make ip writes it (value: '$(HDL_CATEGORY)', from: $(origin HDL_CATEGORY))))
-	@$(call shared_top_check,make sim HDL_TOP=<module> [SIMULATOR=verilator|xsim] [TB=sv|cpp])
+	@$(call shared_top_check,make sim HDL_TOP=<module> [SIMULATOR=verilator|xsim] [TB=sv|cpp] [SRC=enc|plain])
 	@$(if $(filter ERROR,$(PRIVATE_ROOT)),$(error The working tree that holds src/hdl/private/ cannot be told (see the [ERROR] line above): common/scripts/private_root.sh))
 	@"$(SCRIPT_DIR)/run_sim.sh"
 

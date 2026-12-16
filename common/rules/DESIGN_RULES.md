@@ -521,11 +521,35 @@ Upload lists below).
   design files, or one numbered above that count); two runs
   on one destination are not serialized, so run one at a
   time per destination in the whole workspace; the names of
-  headers and of their directories stay visible; the tools
-  that would use the results (`make lint`, `make sim`,
-  `make package`) do not read `src/hdl/enc/` yet (NOT
-  IMPLEMENTED). The details and limits are in `README.md`,
-  HDL Encryption.
+  headers and of their directories stay visible; `make lint`
+  and `make package` do not read `src/hdl/enc/` yet (NOT
+  IMPLEMENTED); `make sim` reads it in one way (next bullet).
+  The details and limits are in `README.md`, HDL Encryption.
+- `make sim SRC=enc` (an IP project; the way `xsim-enc`,
+  Vivado simulator only) simulates the encrypted files of the
+  entries `<category>/<name>` of `ENC_IPS` (the line that
+  `make ip` writes into the project `Makefile` of a private
+  IP, or the make command line; never the environment;
+  without a value in the `Makefile` of a private IP the
+  default of `make ip`, `<category>/<ip_name>`), read
+  in place below `src/hdl/enc/` of the main checkout, with the
+  project's testbench. Shared code (the files of `HDL_FILES`
+  in a `common` place, and the include directories there)
+  stays plain in that way, and so does the top wrapper that
+  `make ip` generated into the project's `src/hdl/enc/v_src/`
+  when `HDL_FILES` names it (told by its place and its first
+  line only: a hand-edited copy that kept the mark is compiled
+  as it is); the IP's own plain files and its
+  own `include/` are left out, so the run cannot pass on
+  them. A file with an HDL extension below such a directory
+  whose first non-blank line is not a `begin_protected` line,
+  or a symbolic link there, fails the way before any tool
+  runs (a weak check: that line only). The way proves the IP's
+  encrypted files, not a design without any plain file. Its
+  log `reports/sim/xsim-enc.log` and `obj_dir/sim_xsim-enc/`
+  stay local (they name modules, headers, and on a failed
+  compilation macros of the encrypted files). Details and
+  limits: `README.md`, IP Simulation.
 
 ## Shared RTL Sources
 
