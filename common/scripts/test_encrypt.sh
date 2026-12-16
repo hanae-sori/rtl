@@ -688,6 +688,24 @@ u_t_num_005.v sub/c_sub.v
 include/x_defs.svh include/x_defs.svh
 sub/z_h.svh sub/z_h.svh
 EOF
+# enc_designs of enc_names.sh (the order of make sim SRC=enc) gives
+# each design file the number of its result, also in the caller's
+# locale.
+designs_match() {  # designs_match <IP directory> <destination>: "<design files> <those whose result has their number>"
+    local n=0 same=0 src res
+    while IFS= read -r src; do
+        [[ -n "$src" ]] || continue
+        n=$((n+1))
+        res="$(printf 'u_%s_%03d.%s' "$(basename "$1")" "$n" "$(printf '%s' "${src##*.}" | tr 'A-Z' 'a-z')")"
+        if [[ "$(tag_of "$2/$res")" == "$(src_sum "$1/$src")" ]]; then
+            same=$((same+1))
+        fi
+    done <<< "$(with_loc bash -c 'source "$1" && enc_designs "$2" v_src && printf "%s\n" "${ENC_DESIGNS[@]}"' _ \
+        "$WS/common/scripts/enc_names.sh" "$1")"
+    echo "$n $same"
+}
+expect_eq "numbers: enc_designs of enc_names.sh numbers the design files as make encryption does (CR-23001)" \
+    "5 5" "$(designs_match "$NUM" "$DN")"
 expect_eq "numbers: no IP project was made or needed (S1)" "" "$(ls -d "$WS"/ip_projects/*/*/t_num 2>/dev/null)"
 expect_grep "numbers: the output names each numbered result (S4)" "^\[OK\] src/hdl/enc/v_src/peripheral/t_num/u_t_num_005\.v\$" \
     "$LAST"
@@ -1643,6 +1661,8 @@ expect_eq "wrapper: no result of the wrapper, the numbers count the design files
     "$(printf '%s\n' u_t_wrp_001.sv u_t_wrp_002.sv)" "$(results_of "$DW")"
 expect_eq "wrapper: u_t_wrp_002.sv is the result of t_wrp_x.sv" "$(src_sum "$TW/t_wrp_x.sv")" \
     "$(tag_of "$DW/u_t_wrp_002.sv")"
+expect_eq "wrapper: enc_designs leaves the generated wrapper out as make encryption does (CR-23101)" "2 2" \
+    "$(designs_match "$TW" "$DW")"
 expect_eq "wrapper: the wrapper is not copied or encrypted (two files in the list of the tool)" "2" \
     "$(wc -l < "$FAKE/list" | tr -d ' ')"
 expect_eq "wrapper: one [WARNING] line says that it was left out and is to be removed (review SR-22002)" "1|0" \
@@ -1680,6 +1700,8 @@ expect_ok "wrapper: a marked file of the wrapper's name in a subdirectory" "FILE
 expect_eq "wrapper: that file is a design file (numbered), the wrapper of the IP directory is not" \
     "$(printf '%s\n' u_t_wrp_001.v u_t_wrp_002.sv u_t_wrp_003.sv)|$(src_sum "$TW/sub/t_wrp_wrapper.v")" \
     "$(results_of "$DW")|$(tag_of "$DW/u_t_wrp_001.v")"
+expect_eq "wrapper: enc_designs counts that file and leaves the wrapper out (CR-23101)" "3 3" \
+    "$(designs_match "$TW" "$DW")"
 rm -f "$TW/sub/t_wrp_wrapper.v"
 
 # A file of the wrapper's name without the mark is a design file.
@@ -1688,6 +1710,8 @@ expect_ok "wrapper: a file of the wrapper's name without the mark" "FILE=$PW"
 expect_eq "wrapper: without the mark it is encrypted and numbered like any design file" \
     "$(printf '%s\n' u_t_wrp_001.sv u_t_wrp_002.v u_t_wrp_003.sv)|$(src_sum "$TW/t_wrp_wrapper.v")" \
     "$(results_of "$DW")|$(tag_of "$DW/u_t_wrp_002.v")"
+expect_eq "wrapper: enc_designs counts a file of the wrapper's name without the mark (CR-23101)" "3 3" \
+    "$(designs_match "$TW" "$DW")"
 expect_eq "wrapper: without the mark no line says that it was left out" "0" \
     "$(grep -c -E '^\[(INFO|WARNING)\] Left out: ' "$LAST")"
 expect_ok "wrapper: FILE naming a file of the wrapper's name without the mark" "FILE=$PW/t_wrp_wrapper.v"

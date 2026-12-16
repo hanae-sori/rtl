@@ -3571,6 +3571,52 @@ if command -v timeout >/dev/null 2>&1; then
 else
     echo "[NOT TESTED] An interrupted wrapper step (review CR-22003): no timeout command on this machine."
 fi
+# SIGINT to the whole process group of make, as a terminal sends it,
+# while the stand-in sleeps between the temporary file and the rename:
+# the step ends through the signal, so make ip prints no end line of a
+# failed wrapper step (review CR-22103). perl starts make in a process
+# group of its own with SIGINT at its default (a job of a script shell
+# ignores SIGINT).
+if command -v perl >/dev/null 2>&1; then
+    echo sleep > "$TMP/wr_hdr_act"
+    rm -f "$TMP/wr_hdr_sleeping"
+    perl -e '$SIG{INT} = "DEFAULT"; setpgrp(0, 0); exec(@ARGV) or exit 127' -- \
+        make -C "$WR" --no-print-directory ip NAME=t_wa CATEGORY=peripheral STEP=wrapper >"$TMP/wr_sigint.txt" 2>&1 &
+    WR_PID=$!
+    for (( i = 0; i < 150; i++ )); do
+        [[ ! -e "$TMP/wr_hdr_sleeping" ]] || break
+        sleep 0.1
+    done
+    if [[ -e "$TMP/wr_hdr_sleeping" ]]; then
+        kill -s INT -- "-$WR_PID" 2>/dev/null || :
+    else
+        kill -s TERM -- "-$WR_PID" 2>/dev/null || :
+    fi
+    WR_RC=0
+    wait "$WR_PID" || WR_RC=$?
+    echo none > "$TMP/wr_hdr_act"
+    if [[ -e "$TMP/wr_hdr_sleeping" ]]; then
+        expect_eq "wrapper: t_wa interrupted by SIGINT between the temporary file and the rename: the run ends through the signal, no line of a failed wrapper step, no temporary file (review CR-22103)" \
+            "fail|0|$WAS|t_wa_wrapper.v" \
+            "$([[ "$WR_RC" -ne 0 ]] && echo fail || echo ok)|$(grep -c 'wrapper step failed' "$TMP/wr_sigint.txt")|$(cksum < "$WA_W")|$(ls -A "$WA_D")"
+    else
+        echo "[NOT TESTED] SIGINT during the wrapper step (review CR-22103): the run did not reach the stand-in of rtl_header.sh within 15 s."
+    fi
+else
+    echo "[NOT TESTED] SIGINT during the wrapper step (review CR-22103): no perl on this machine."
+fi
+# An IP name with a letter outside A-Z a-z that the name check of a
+# UTF-8 locale accepts cannot name the module <name>_wrapper: with the
+# results and the top information of t_wa there, the step says so
+# before it writes anything (review CR-22102).
+if [[ -n "$LOC_UTF8" ]] && env LC_ALL="$LOC_UTF8" bash -c '[[ "$1" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]' _ "$LOC_NA"; then
+    expect_fail "wrapper: the step for an IP name with a non-ASCII letter (review CR-22102)" \
+        "^\\[ERROR\\] No wrapper was made: the IP name $LOC_NA cannot name the Verilog module ${LOC_NA}_wrapper " \
+        env LC_ALL="$LOC_UTF8" bash "$WR/common/scripts/ip_wrapper.sh" make private peripheral "$LOC_NA" peripheral/t_wa "$WR"
+    expect_eq "  nothing made for that name (review CR-22102)" "" "$(ls -d "$WR/ip_projects/private/peripheral/$LOC_NA" 2>/dev/null)"
+else
+    echo "[NOT TESTED] The wrapper step for an IP name with a non-ASCII letter (review CR-22102): no UTF-8 locale whose name check accepts it."
+fi
 cp -p "$WR/common/scripts/rtl_header.real.sh" "$RH"
 rm -f "$WR/common/scripts/rtl_header.real.sh"
 cp "$CONF_FULL" "$WA_CONF"
@@ -3838,7 +3884,7 @@ mw_top "a generated wrapper" 0 dev_core "$TMP/wr_gen_dir/marked.v"
 mw_top "a file without the mark" 1 "" "$TMP/wr_gen_dir/second.v"
 mw_top "a symbolic link to a generated wrapper" 1 "" "$TMP/wr_gen_dir/link.v"
 mw_top "a top that is no module name" 1 "" "$TMP/wr_gen_dir/bad_top.v"
-mw_top "a Dependencies line without <ip_name>_wrapper" 1 "" "$TMP/wr_gen_dir/bad_dep.v"
+mw_top "a Dependencies line without a line <name>_wrapper" 1 "" "$TMP/wr_gen_dir/bad_dep.v"
 mw_top "a top line with a second word" 1 "" "$TMP/wr_gen_dir/two_words.v"
 mw_top "a missing file" 1 "" "$TMP/wr_gen_dir/none.v"
 
@@ -4259,13 +4305,14 @@ fv_reason "the elaboration failed, the top from the wrapper" "$R_ELAB" \
 expect_eq "  the wrapper made before stays (review CR-22004)" "$AI0S" "$(cksum < "$AI0_W")"
 rm -f "$AI0_W"
 fv_reason "several top candidates, no wrapper" "$R_CAND" \
-    "[ERROR] No wrapper was made: 2 top candidates among the files of the run: put back the generated wrapper $AI0_REL/t_wai0_wrapper.v, which names the top (with HDL_TOP := t_wai0_wrapper make ip takes the top from it)"
+    "[ERROR] No wrapper was made: 2 top candidates among the files of the run: set HDL_TOP := <module> in $AI0_MKREL for one run of make ip (the wrapper then names the top), then set HDL_TOP := t_wai0_wrapper again"
 fv_reason "no top candidate, no wrapper" "$R_NONE" \
-    "[ERROR] No wrapper was made: no top candidate among the files of the run: put back the generated wrapper $AI0_REL/t_wai0_wrapper.v, which names the top (with HDL_TOP := t_wai0_wrapper make ip takes the top from it)"
-expect_eq "  with HDL_TOP := t_wai0_wrapper no advice says to set HDL_TOP (review CR-22004)" 0 \
-    "$(grep -c 'set HDL_TOP' "$TMP/fv_out.txt")"
-# CR-22007: a relative RTL_VIVADO_LOG_DIR is taken from the directory of
-# the caller (make -C: the workspace root); the log stays there.
+    "[ERROR] No wrapper was made: no top candidate among the files of the run: set HDL_TOP := <module> in $AI0_MKREL for one run of make ip (the wrapper then names the top), then set HDL_TOP := t_wai0_wrapper again"
+expect_eq "  without a wrapper no advice says to put one back (review CR-22101)" 0 \
+    "$(grep -c 'put back' "$TMP/fv_out.txt")"
+# CR-22007, CR-22106: a relative RTL_VIVADO_LOG_DIR is relative to the
+# workspace root (the directory in which make runs, also with make -C);
+# the log stays there.
 ai0_top 'HDL_TOP := t_core'
 printf '%s\n' "$R_NOTOP" > "$TMP/fv_reason"
 fv_run "wrapper: t_wai0 with a relative RTL_VIVADO_LOG_DIR (review CR-22007)" fail RTL_VIVADO_LOG_DIR=wr_rel_logs

@@ -98,7 +98,8 @@ fi
 WRAP_DIR="$RTL_ROOT/$WRAP_REL"
 WRAP_FILE="$WRAP_DIR/${NAME}_wrapper.v"
 # REAL_DIR: the physical path that WRAP_DIR must have.
-REAL_DIR="$(cd -P "$RTL_ROOT" && pwd -P)/$WRAP_REL"
+REAL_ROOT="$(cd -P "$RTL_ROOT" && pwd -P)"
+REAL_DIR="$REAL_ROOT/$WRAP_REL"
 
 # shown_path <path>: relative to the workspace root below it, else
 # absolute (the main checkout of a linked worktree).
@@ -172,7 +173,20 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-trap 'exit 1' INT TERM HUP
+# on_signal <signal>: after the cleanup the step ends through the
+# signal itself, so make ip (and make) see an interrupted step, not a
+# failed one.
+on_signal() {
+    cleanup
+    WRAP_TMP=""
+    WRAP_WORK=""
+    trap - "$1" EXIT
+    kill -s "$1" $$
+}
+trap 'on_signal INT' INT
+trap 'on_signal TERM' TERM
+trap 'on_signal HUP' HUP
+
 
 wrapper_skip() {
     echo "[WARNING] No wrapper was made: $1."
@@ -183,19 +197,47 @@ wrapper_fail() {
     FAILED=1
 }
 
+# wrapper_name_ok: the wrapper declares the Verilog module
+# <name>_wrapper, so the name must hold the explicit letters only,
+# whatever the locale let make ip accept. Checked before the first work
+# for a wrapper (the tool run of ai and import, the text of private);
+# when nothing is there yet the step ends as before.
+wrapper_name_ok() {
+    [[ "$NAME" =~ ^[abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ][abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_]*$ ]] && return 0
+    wrapper_fail "the IP name $NAME cannot name the Verilog module ${NAME}_wrapper (a letter A-Z or a-z, then A-Z, a-z, 0-9, _)"
+    return 1
+}
+
 # write_wrapper <top information file>: the text of make_wrapper.sh
 # goes to a temporary file in WRAP_DIR, which replaces WRAP_FILE by a
-# rename (complete or not at all) unless it is equal; the directories
-# made on the way are removed again when it fails.
+# rename (complete or not at all) unless it is equal. The missing
+# directories are made one at a time, each in a parent that is its own
+# physical path; those made are removed again when it fails.
 write_wrapper() {
-    local conf="$1" d top i missing=() moved="no longer the directory of the wrapper (a symbolic link on the way since the start of the run)"
-    d="$WRAP_DIR"
-    while [[ ! -e "$d" && ! -L "$d" ]]; do
-        missing=("$d" ${missing[@]+"${missing[@]}"})
-        d="$(dirname "$d")"
+    local conf="$1" top i made=() path="$REAL_ROOT" rest="$WRAP_REL/" part err=""
+    local moved="no longer the directory of the wrapper (a symbolic link on the way since the start of the run)"
+    while [[ -n "$rest" && -z "$err" ]]; do
+        part="${rest%%/*}"
+        rest="${rest#*/}"
+        if [[ "$(cd -P "$path" 2>/dev/null && pwd -P)" != "$path" ]]; then
+            err="$(shown_path "$WRAP_DIR")/ is $moved"
+            break
+        fi
+        path="$path/$part"
+        if [[ -L "$path" ]]; then
+            err="$(shown_path "$WRAP_DIR")/ is $moved"
+        elif [[ ! -e "$path" ]]; then
+            if mkdir "$path"; then
+                made+=("$path")
+            else
+                err="cannot create $(shown_path "$WRAP_DIR")/"
+            fi
+        elif [[ ! -d "$path" ]]; then
+            err="cannot create $(shown_path "$WRAP_DIR")/"
+        fi
     done
-    if ! mkdir -p "$WRAP_DIR"; then
-        wrapper_fail "cannot create $(shown_path "$WRAP_DIR")/"
+    if [[ -n "$err" ]]; then
+        wrapper_fail "$err"
     elif ! real_dir_ok; then
         wrapper_fail "$(shown_path "$WRAP_DIR")/ is $moved"
     elif ! WRAP_TMP="$(mktemp "$REAL_DIR/.${NAME}_wrapper.XXXXXX")"; then
@@ -228,8 +270,8 @@ write_wrapper() {
         rm -f "$WRAP_TMP"
         WRAP_TMP=""
     fi
-    for (( i = ${#missing[@]} - 1; i >= 0; i-- )); do
-        rmdir "${missing[$i]}" 2>/dev/null || break
+    for (( i = ${#made[@]} - 1; i >= 0; i-- )); do
+        rmdir "${made[$i]}" 2>/dev/null || break
     done
 }
 
@@ -311,6 +353,7 @@ private_wrapper() {
         wrapper_fail "$(shown_path "$conf") is refused: $msg"
         return 0
     fi
+    wrapper_name_ok || return 0
     write_wrapper "$conf"
 }
 
@@ -372,6 +415,7 @@ source_wrapper() {
         echo "[INFO]   $(wrapper_command)"
         return 0
     fi
+    wrapper_name_ok || return 0
     while IFS= read -r f; do [[ -z "$f" ]] || common_files+=("$f"); done < <(design_files "$common_v" v_src; design_files "$common_h" vhd_src)
     for f in "${ip_files[@]}" ${other_files[@]+"${other_files[@]}"} ${common_files[@]+"${common_files[@]}"}; do
         rel="${f#"$RTL_ROOT"/}"
@@ -406,9 +450,10 @@ source_wrapper() {
         echo "[INFO] Vivado is disabled on this machine (local/env.sh): the top information of the sources needs it, so no wrapper was made. Run $(wrapper_command) where Vivado is enabled."
         return 0
     fi
-    # The log place: RTL_VIVADO_LOG_DIR (relative to the directory of the
-    # caller) or local/logs/vivado/, made absolute before Vivado runs in
-    # the temporary directory.
+    # The log place: RTL_VIVADO_LOG_DIR (a relative value is relative to
+    # the workspace root, the directory in which make runs) or
+    # local/logs/vivado/, made absolute before Vivado runs in the
+    # temporary directory.
     log_dir="${RTL_VIVADO_LOG_DIR:-$RTL_ROOT/local/logs/vivado}"
     if ! mkdir -p "$log_dir" || ! log_dir="$(cd "$log_dir" && pwd)"; then
         wrapper_fail "cannot create the log directory $log_dir/"
@@ -478,7 +523,7 @@ source_wrapper() {
             case "$top_from" in
                 hdl_top) give_top="set HDL_TOP := <module> in $mk_rel" ;;
                 wrapper) give_top="remove the generated wrapper $(shown_path "$WRAP_FILE"), which names the top, and make ip finds the top" ;;
-                *) give_top="put back the generated wrapper $(shown_path "$WRAP_FILE"), which names the top (with HDL_TOP := ${NAME}_wrapper make ip takes the top from it)" ;;
+                *) give_top="set HDL_TOP := <module> in $mk_rel for one run of make ip (the wrapper then names the top), then set HDL_TOP := ${NAME}_wrapper again" ;;
             esac
             reason="${reason//"$TOOL_GIVE_TOP"/$give_top}"
             reason="${reason//"$TOOL_GIVE_DEPS"/make ip reads the sources of the IP and of $common_rel only}"

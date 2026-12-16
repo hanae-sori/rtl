@@ -16,7 +16,9 @@ set -uo pipefail
 # that record their arguments and print a prepared output) cover
 # the decisions of run_sim.sh. The cases that need a tool run with
 # the Verilator and the Vivado of the real local/env.sh; without
-# one of them those cases are NOT TESTED.
+# one of them those cases are NOT TESTED. The encrypted fixtures of
+# the way xsim-enc are made with make encryption (Vivado) in the
+# temporary workspaces.
 # Compatible with macOS Bash 3.2.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -45,6 +47,8 @@ unset HDL_KIND HDL_CATEGORY CATEGORY KIND NAME PART LOCAL ENC STEP
 unset SIM_TOP SIM_FILES SIM_CPP_FILES SIM_DEFINES SIMULATOR TB SIM_BUILD_JOBS
 unset SIM_ARG_PROJECT SIM_ARG_TOP SIM_ARG_FILES SIM_ARG_TB_TOP SIM_ARG_TB_FILES
 unset SIM_ARG_CPP_FILES SIM_ARG_DEFINES SIM_ARG_INCDIRS SIM_ARG_SIMULATOR SIM_ARG_TB
+unset SRC ENC_IPS SIM_ARG_SRC SIM_ARG_ENC_IPS FILE TOP DEPS ENC_ARG_FILE ENC_ARG_NAME ENC_ARG_TOP ENC_ARG_DEPS
+unset RTL_VIVADO_LOG_DIR
 
 TMP_P="$(cd "$TMP" && pwd -P)"
 WS="$TMP_P/ws"
@@ -165,7 +169,7 @@ set_sim() {
 run_output() { printf '%s\n' "$1" > "$FAKE/run_output${2:+_$2}"; }
 run_rc() { echo "$1" > "$FAKE/run_rc"; }
 fake_reset() {
-    rm -f "$FAKE"/run_output* "$FAKE/build_fail" "$FAKE/verilator_calls" "$FAKE/xsim_calls"
+    rm -f "$FAKE"/run_output* "$FAKE/build_fail" "$FAKE/xvhdl_fail" "$FAKE/verilator_calls" "$FAKE/xsim_calls"
     rm -f "$FAKE/run_cwd" "$FAKE/version_text" "$FAKE/version_fail"
     run_output "SIM_RESULT: PASS"
     run_rc 0
@@ -189,11 +193,12 @@ cp -R "$RTL_ROOT/common" "$WS/"
 REAL_CFG=""
 if [[ -f "$RTL_ROOT/local/env.sh" ]]; then
     REAL_CFG="$( (source "$RTL_ROOT/local/env.sh" >/dev/null 2>&1
-        printf '%s\n%s\n%s\n%s\n' "${ENABLE_VERILATOR:-0}" "${RTL_VERILATOR_BIN:-}" \
-            "${ENABLE_VIVADO:-0}" "${VIVADO_ROOT:-}") )"
+        printf '%s\n%s\n%s\n%s\n%s\n' "${ENABLE_VERILATOR:-0}" "${RTL_VERILATOR_BIN:-}" \
+            "${ENABLE_VIVADO:-0}" "${VIVADO_ROOT:-}" "${VIVADO_VERSION:-}") )"
 fi
 VL_BIN="$(printf '%s\n' "$REAL_CFG" | sed -n 2p)"
 VV_ROOT="$(printf '%s\n' "$REAL_CFG" | sed -n 4p)"
+VV_VERSION="$(printf '%s\n' "$REAL_CFG" | sed -n 5p)"
 HAVE_VL=0
 if [[ "$(printf '%s\n' "$REAL_CFG" | sed -n 1p)" == 1 && -n "$VL_BIN" ]] &&
     "$VL_BIN" --version >/dev/null 2>&1; then
@@ -209,6 +214,15 @@ if [[ "$(printf '%s\n' "$REAL_CFG" | sed -n 3p)" == 1 && -f "$VV_ROOT/settings64
     echo "[INFO] Vivado simulator: $VV_ROOT"
 else
     echo "[INFO] Vivado simulator not available: its tool cases are NOT TESTED."
+fi
+# The encrypted fixtures of xsim-enc are made with make encryption
+# (Vivado itself and its version).
+HAVE_ENC=0
+if [[ $HAVE_VV -eq 1 && -n "$VV_VERSION" && -x "$VV_ROOT/bin/vivado" && -x "$VV_ROOT/bin/xvhdl" ]]; then
+    HAVE_ENC=1
+    echo "[INFO] Vivado for the encrypted fixtures: $VV_VERSION"
+else
+    echo "[INFO] Vivado (encrypt, xvhdl) not available: the xsim-enc tool cases are NOT TESTED."
 fi
 
 # Stand-in for Verilator: one line per call in verilator_calls; a
@@ -244,9 +258,10 @@ EOF
 chmod +x "$FAKE/verilator"
 
 # Stand-ins for the Vivado simulator tools: one line per call in
-# xsim_calls.
+# xsim_calls; the run prints run_output_<way> (the way from the name
+# of the build directory), else run_output.
 : > "$FAKE/vivado/settings64.sh"
-for tool in xvlog xelab xsim; do
+for tool in xvlog xvhdl xelab xsim; do
     cat > "$FAKE/vivado/bin/$tool" <<EOF
 #!/usr/bin/env bash
 FAKE="$FAKE"
@@ -266,8 +281,12 @@ if [[ "$TOOL" == xvlog && -f "$FAKE/build_fail" ]]; then
     echo "ERROR: stand-in build failure"
     exit 1
 fi
+if [[ "$TOOL" == xvhdl && -f "$FAKE/xvhdl_fail" ]]; then
+    echo "ERROR: stand-in VHDL build failure"
+    exit 1
+fi
 if [[ "$TOOL" == xsim ]]; then
-    f="$FAKE/run_output_xsim-sv"; [[ -f "$f" ]] || f="$FAKE/run_output"
+    f="$FAKE/run_output_${PWD##*/sim_}"; [[ -f "$f" ]] || f="$FAKE/run_output"
     cat "$f"
     exit "$(cat "$FAKE/run_rc")"
 fi
@@ -539,7 +558,7 @@ expect_fail "inputs: no C++ testbench, that way alone" "verilator-cpp: SIM_CPP_F
 set_sim 'SIM_CPP_FILES = src/tb/tb_t_sim.cpp'
 expect_ok "inputs: only a C++ testbench, all ways" sim
 expect_eq "inputs: the sv ways are NOT TESTED" "NOT TESTED|SIM_TOP is not set PASS| NOT TESTED|SIM_TOP is not set" "$(results)"
-expect_fail "inputs: no testbench top, that way alone" "xsim-sv: SIM_TOP is not set" sim SIMULATOR=xsim
+expect_fail "inputs: no testbench top, that way alone" "xsim-sv: SIM_TOP is not set" sim SIMULATOR=xsim SRC=plain
 set_sim 'SIM_TOP   := tb_t_sim'
 expect_fail "inputs: no testbench at all" "Simulation NOT TESTED: no way could run" sim
 expect_eq "inputs: three NOT TESTED rows" \
@@ -551,7 +570,7 @@ fake_reset
 expect_ok "tools: Vivado disabled, all ways" sim
 expect_eq "tools: xsim-sv is NOT TESTED" "PASS| PASS| NOT TESTED|Vivado is disabled on this machine" "$(results)"
 expect_eq "tools: no call of a disabled tool" "0" "$([[ -f "$FAKE/xsim_calls" ]] && echo 1 || echo 0)"
-expect_fail "tools: Vivado disabled, that way alone" "xsim-sv: Vivado is disabled on this machine" sim SIMULATOR=xsim
+expect_fail "tools: Vivado disabled, that way alone" "xsim-sv: Vivado is disabled on this machine" sim SIMULATOR=xsim SRC=plain
 write_env 0 "$FAKE/verilator" 1 "$FAKE/vivado"
 fake_reset
 expect_ok "tools: Verilator disabled, all ways" sim
@@ -567,7 +586,7 @@ fake_reset
 expect_ok "tools: Vivado simulator that does not run, all ways" sim
 expect_eq "tools: the other ways keep their result" \
     "PASS| PASS| NOT TESTED|xsim does not run (xsim -version failed)" "$(results)"
-expect_fail "tools: Vivado simulator that does not run, that way alone" "xsim-sv: xsim does not run" sim SIMULATOR=xsim
+expect_fail "tools: Vivado simulator that does not run, that way alone" "xsim-sv: xsim does not run" sim SIMULATOR=xsim SRC=plain
 expect_eq "tools: no build with that simulator" "0" "$([[ -f "$FAKE/xsim_calls" ]] && echo 1 || echo 0)"
 fake_reset
 
@@ -1388,6 +1407,685 @@ fake_reset
 expect_ok "CR-2202 control: the ai project t_pa PASS" psim ai t_pa TB=sv
 
 # ============================================================
+# Encrypted Files: the Way xsim-enc (part S-4: X1 to X6)
+# ============================================================
+# The private project t_enc (category peripheral): the plain design
+# t_enc.sv includes t_enc_defs.svh (the IP's own include/) and
+# t_cmn.svh (the include/ of the category common place) and uses the
+# submodule sub/t_enc_sub.v and the shared module c_enc_add.sv of the
+# category common place; the VHDL entity t_enc_v.vhd is instantiated
+# by the testbench (TB_ENC_VHD). xsim-enc takes the design from
+# src/hdl/enc/{v_src,vhd_src}/peripheral/t_enc/ (ENC_IPS
+# peripheral/t_enc), the shared module and the shared headers plain,
+# and leaves out the IP's own plain files and include/. The stand-in
+# rows use fake envelopes (a begin_protected first line); the tool rows
+# encrypt the fixture with make encryption.
+
+EP="$WS/ip_projects/private/peripheral/t_enc"
+ES="$WS/src/hdl/private/v_src/peripheral/t_enc"
+ESH="$WS/src/hdl/private/vhd_src/peripheral/t_enc"
+ECAT="$WS/src/hdl/private/v_src/peripheral/common"
+EV="$WS/src/hdl/enc/v_src/peripheral/t_enc"
+EH="$WS/src/hdl/enc/vhd_src/peripheral/t_enc"
+ESUM="$EP/reports/sim/SUMMARY.md"
+EUSED="encrypted: 3 files of 2 directories; plain shared: 1 file; plain left out: 2 files"
+esim() { make -C "$EP" --no-print-directory sim "$@"; }
+# erow <way>: "<result>|<note>" in the summary of t_enc.
+erow() { awk -F' *[|] *' -v w="$1" '$2 == w { print $4 "|" $5 }' "$ESUM" 2>/dev/null; }
+eresults() { printf '%s %s %s %s' "$(erow verilator-sv)" "$(erow verilator-cpp)" "$(erow xsim-sv)" "$(erow xsim-enc)"; }
+# The calls of the Vivado simulator stand-ins, joined with |.
+ecalls() { tr '\n' '|' < "$FAKE/xsim_calls" 2>/dev/null | sed 's/|$//'; }
+xsim_called() { if [[ -f "$FAKE/xsim_calls" ]]; then echo 1; else echo 0; fi; }
+# fake_envelope <file> [<prefix>]: a stand-in for an encrypted file.
+fake_envelope() {
+    local p="${2:-\`pragma protect}"
+    mkdir -p "$(dirname "$1")" &&
+        printf '%s begin_protected\n%s data_block\nU1RBTkQtSU4=\n%s end_protected\n' "$p" "$p" "$p" > "$1"
+}
+estray() {
+    (cd "$EP" && ls | grep -v -e '^Makefile$' -e '^README.md$' -e '^TREE.md$' -e '^docs$' -e '^obj_dir$' \
+        -e '^package$' -e '^reports$' -e '^src$' -e '^vivado$' | tr '\n' ' ')
+}
+
+fake_env
+expect_ok "S-4 fixture: make ip NAME=t_enc CATEGORY=peripheral KIND=private" \
+    make -C "$WS" --no-print-directory ip NAME=t_enc CATEGORY=peripheral KIND=private
+expect_grep "  the project Makefile names its encrypted files in ENC_IPS (make ip)" '^ENC_IPS := peripheral/t_enc$' \
+    "$EP/Makefile"
+# The shared project of the category (kind private) for CR-23002.
+ECP="$WS/ip_projects/private/peripheral/common"
+expect_ok "S-4 fixture: make ip NAME=common CATEGORY=peripheral KIND=private" \
+    make -C "$WS" --no-print-directory ip NAME=common CATEGORY=peripheral KIND=private
+mkdir -p "$ES/sub" "$ES/include" "$ESH" "$ECAT/include" "$EP/src/tb" "$WS/src/tb/common/include"
+echo '`define RTL_SIM' > "$WS/src/tb/common/include/sim.svh"
+cat > "$ES/t_enc.sv" <<'EOF'
+`timescale 1ns/1ps
+`include "t_cmn.svh"
+`include "t_enc_defs.svh"
+module t_enc (
+    input  wire logic       clk,
+    input  wire logic       rstn,
+    input  wire logic       en_i,
+    output logic [7:0]      cnt_o,
+    output logic            sim_o
+);
+    logic [7:0] enc_hidden;
+    logic [7:0] enc_nxt;
+    t_enc_sub #(.STEP(`T_ENC_STEP)) u_sub (.a_i(enc_hidden), .y_o(enc_nxt));
+    c_enc_add #(.K(`T_CMN_ADD)) u_add (.a_i(enc_hidden), .y_o(cnt_o));
+    always_ff @(posedge clk or negedge rstn)
+        if (!rstn)     enc_hidden <= `D_FF '0;
+        else if (en_i) enc_hidden <= `D_FF enc_nxt;
+`ifdef RTL_SIM
+    assign sim_o = 1'b1;
+`else
+    assign sim_o = 1'b0;
+`endif
+endmodule
+EOF
+cat > "$ES/include/t_enc_defs.svh" <<'EOF'
+`ifndef T_ENC_DEFS_SVH
+`define T_ENC_DEFS_SVH
+`define T_ENC_STEP 1
+`endif
+EOF
+cat > "$ES/sub/t_enc_sub.v" <<'EOF'
+`timescale 1ns/1ps
+module t_enc_sub #(parameter STEP = 1) (
+    input  wire [7:0] a_i,
+    output wire [7:0] y_o
+);
+    assign y_o = a_i + STEP;
+endmodule
+EOF
+cat > "$ESH/t_enc_v.vhd" <<'EOF'
+library ieee;
+use ieee.std_logic_1164.all;
+entity t_enc_v is
+    port (clk : in std_logic; d_i : in std_logic; q_o : out std_logic);
+end entity;
+architecture rtl of t_enc_v is
+    signal enc_v_hidden : std_logic := '0';
+begin
+    process (clk) begin
+        if rising_edge(clk) then enc_v_hidden <= d_i; end if;
+    end process;
+    q_o <= enc_v_hidden;
+end architecture;
+EOF
+cat > "$ECAT/include/t_cmn.svh" <<'EOF'
+`ifndef T_CMN_SVH
+`define T_CMN_SVH
+`define T_CMN_ADD 2
+`ifndef D_FF
+`define D_FF
+`endif
+`endif
+EOF
+cat > "$ECAT/c_enc_add.sv" <<'EOF'
+`timescale 1ns/1ps
+module c_enc_add #(parameter int unsigned K = 1) (
+    input  wire logic [7:0] a_i,
+    output logic [7:0]      y_o
+);
+    assign y_o = a_i + 8'(K);
+endmodule
+EOF
+cat > "$EP/src/tb/tb_t_enc.sv" <<'EOF'
+`timescale 1ns/1ps
+module tb_t_enc;
+    logic       clk  = 1'b0;
+    logic       rstn = 1'b0;
+    logic       en   = 1'b0;
+    logic [7:0] cnt;
+    logic       sim_flag;
+    int         errors = 0;
+`ifdef TB_WRAP
+    t_enc_wrapper u_wrap (.clk(clk), .rstn(rstn), .en_i(en), .cnt_o(cnt), .sim_o(sim_flag));
+`else
+    t_enc u_dut (.clk(clk), .rstn(rstn), .en_i(en), .cnt_o(cnt), .sim_o(sim_flag));
+`endif
+`ifdef TB_ENC_VHD
+    logic       v;
+    t_enc_v u_vhd (.clk(clk), .d_i(en), .q_o(v));
+`endif
+    always #5 clk = ~clk;
+    initial begin
+        #12 rstn = 1'b1;
+        @(negedge clk) en = 1'b1;
+        repeat (5) @(negedge clk);
+`ifdef TB_WRAP
+        $display("SIM_PEEK: %0d", tb_t_enc.u_wrap.u_t_enc.enc_hidden);
+        if (tb_t_enc.u_wrap.u_t_enc.enc_hidden !== 8'd5) errors++;
+`else
+        $display("SIM_PEEK: %0d", tb_t_enc.u_dut.enc_hidden);
+        if (tb_t_enc.u_dut.enc_hidden !== 8'd5) errors++;
+`endif
+        if (cnt !== 8'd7) errors++;
+        if (sim_flag !== 1'b1) errors++;
+`ifdef TB_ENC_VHD
+        $display("SIM_PEEK_V: %0b", tb_t_enc.u_vhd.enc_v_hidden);
+        if (v !== 1'b1 || tb_t_enc.u_vhd.enc_v_hidden !== 1'b1) errors++;
+`endif
+`ifdef TB_BREAK
+        errors++;
+`endif
+        if (errors == 0) $display("SIM_RESULT: PASS");
+        else             $display("SIM_RESULT: FAIL %0d errors", errors);
+        $finish;
+    end
+endmodule
+EOF
+cp "$EP/Makefile" "$TMP/enc_mk.orig"
+# eset <line>...: the project Makefile of t_enc with these lines before
+# its include line.
+eset() {
+    {
+        grep -v -e '^include ' -e '^ENC_IPS' "$TMP/enc_mk.orig"
+        printf '%s\n' "$@"
+        grep '^include ' "$TMP/enc_mk.orig"
+    } > "$EP/Makefile"
+}
+E_BASE=('HDL_TOP   := t_enc'
+    'HDL_FILES  = $(RTL_SRC_DIR)/hdl/private/v_src/peripheral/common/c_enc_add.sv $(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_enc/sub/t_enc_sub.v $(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_enc/t_enc.sv'
+    'SIM_TOP   := tb_t_enc'
+    'SIM_FILES  = src/tb/tb_t_enc.sv')
+E_ENC='ENC_IPS := peripheral/t_enc'
+eset "${E_BASE[@]}"
+
+# X4, X5: without results the way is NOT TESTED; the present ways run.
+# A private project without ENC_IPS takes the default of make ip,
+# <category>/<ip_name>; an empty ENC_IPS on the command line takes none.
+E_DEF_NONE="no numbered result in src/hdl/enc/ for the ENC_IPS entry peripheral/t_enc (the default: the project Makefile names no ENC_IPS)"
+fake_reset
+expect_ok "S-4 X4 (stand-ins): no ENC_IPS line, no results, all ways" esim
+expect_eq "  xsim-enc is NOT TESTED for the default entry; the present ways ran (X1, X4)" \
+    "PASS| NOT TESTED|SIM_CPP_FILES is empty PASS| NOT TESTED|$E_DEF_NONE" "$(eresults)"
+expect_fail "S-4 X4 (stand-ins): no ENC_IPS line, no results, SRC=enc alone is an error" \
+    "xsim-enc: no numbered result in src/hdl/enc/ for the ENC_IPS entry peripheral/t_enc \\(the default: the project Makefile names no ENC_IPS\\)\\.$" \
+    esim SRC=enc
+fake_reset
+expect_ok "S-4 X4 (stand-ins): ENC_IPS empty on the make command line, all ways" esim ENC_IPS=
+expect_eq "  xsim-enc is NOT TESTED: ENC_IPS is empty (no default)" "NOT TESTED|ENC_IPS is empty" "$(erow xsim-enc)"
+expect_fail "S-4 X4 (stand-ins): ENC_IPS empty on the make command line, SRC=enc alone is an error" \
+    'xsim-enc: ENC_IPS is empty\.$' esim SRC=enc ENC_IPS=
+
+# The fake encrypted files of t_enc in byte order: u_t_enc_001.v
+# (sub/t_enc_sub.v), u_t_enc_002.sv (t_enc.sv), the header
+# include/t_enc_defs.svh, the VHDL result u_t_enc_001.vhd, and a file
+# without an HDL extension (not read).
+fake_envelope "$EV/u_t_enc_001.v"
+fake_envelope "$EV/u_t_enc_002.sv"
+fake_envelope "$EV/include/t_enc_defs.svh"
+fake_envelope "$EH/u_t_enc_001.vhd" '`protect'
+printf 'top t_enc\n' > "$EV/u_t_enc_top.conf"
+# The default entry of a private project without ENC_IPS (also with
+# an empty line, as make ip takes it); none for the kind import, and
+# none when the default is no name that make encryption takes.
+for line in '' 'ENC_IPS :='; do
+    eset "${E_BASE[@]}" ${line:+"$line"}
+    fake_reset
+    expect_ok "S-4 X2 (stand-ins): make sim SRC=enc, the project Makefile with '$line'" esim SRC=enc
+    expect_eq "  the default peripheral/t_enc is taken and said in the note" \
+        "PASS|ENC_IPS default peripheral/t_enc; $EUSED" "$(erow xsim-enc)"
+done
+eset "${E_BASE[@]}"
+expect_fail "S-4 X2 (stand-ins): no ENC_IPS line, the kind import: no default" 'xsim-enc: ENC_IPS is empty\.$' \
+    esim SRC=enc HDL_KIND=import
+expect_fail "S-4 X2 (stand-ins): no ENC_IPS line, a default name that make encryption does not take" \
+    "xsim-enc: ENC_IPS is empty, and the default peripheral/src is no entry that make encryption takes" \
+    esim SRC=enc PROJECT_NAME=src
+eset "${E_BASE[@]}" "$E_ENC"
+fake_reset
+expect_ok "S-4 X2 (stand-ins): make sim SRC=enc" esim SRC=enc
+cp "$OUT" "$TMP/enc_out.txt"
+expect_eq "  xvlog (the encrypted include directories first, then shared code and the testbench; sim.svh, the shared module, the encrypted files in byte order, the testbench), xvhdl, xelab, xsim in sim_xsim-enc; the IP's own plain files and include/ left out (X2, X3)" \
+    "xvlog -sv -i $EV -i $EV/include -i $PINC -i $ECAT/include -i $WS/src/tb/common/include -i $EP/src/tb $WS/src/tb/common/include/sim.svh $ECAT/c_enc_add.sv $EV/u_t_enc_001.v $EV/u_t_enc_002.sv $EP/src/tb/tb_t_enc.sv [cwd sim_xsim-enc]|xvhdl $EH/u_t_enc_001.vhd [cwd sim_xsim-enc]|xelab tb_t_enc -s sim -timescale 1ns/1ps [cwd sim_xsim-enc]|xsim sim -runall [cwd sim_xsim-enc]" \
+    "$(ecalls)"
+expect_eq "  only xsim-enc ran; its note counts what it used (X3, X5)" \
+    "NOT TESTED|not selected NOT TESTED|not selected NOT TESTED|not selected PASS|$EUSED" "$(eresults)"
+expect_grep "  the output counts the include directories (X3)" \
+    '^\[INFO\] xsim-enc: include directories: 2 of the encrypted files, 4 of shared code or the testbench, 1 left out$' \
+    "$TMP/enc_out.txt"
+expect_eq "  the summary has four rows and names no file and no path (X5)" "4 0" \
+    "$(grep -c '^| [a-z]*-[a-z]* |' "$ESUM") $(grep -c -e "$TMP_P" -e 'u_t_enc' -e 'enc_add' -e '\.s\?v' "$ESUM")"
+expect_grep "  the log of the way (X5)" '^EXIT: 0$' "$EP/reports/sim/xsim-enc.log"
+expect_grep "  the tool in the summary (X5)" '^[|] xsim-enc [|] Vivado Simulator stand-in [|]' "$ESUM"
+
+# X5: selection.
+fake_reset
+expect_ok "S-4 X5 (stand-ins): make sim without arguments tries all four ways" esim
+expect_eq "  results" "PASS| NOT TESTED|SIM_CPP_FILES is empty PASS| PASS|$EUSED" "$(eresults)"
+fake_reset
+expect_ok "S-4 X5 (stand-ins): SIMULATOR=xsim selects both xsim ways" esim SIMULATOR=xsim
+expect_eq "  results, no Verilator call" "NOT TESTED|not selected NOT TESTED|not selected PASS| PASS|$EUSED 0" \
+    "$(eresults) $([[ -f "$FAKE/verilator_calls" ]] && echo 1 || echo 0)"
+fake_reset
+expect_ok "S-4 X5 (stand-ins): SRC=plain selects the three present ways" esim SRC=plain
+expect_eq "  results, no call in sim_xsim-enc" "PASS| NOT TESTED|SIM_CPP_FILES is empty PASS| NOT TESTED|not selected 0" \
+    "$(eresults) $(grep -c 'sim_xsim-enc' "$FAKE/xsim_calls")"
+fake_reset
+expect_ok "S-4 X5 (stand-ins): TB=sv selects the three ways with a Verilog/SystemVerilog testbench" esim TB=sv
+expect_eq "  results" "PASS| NOT TESTED|not selected PASS| PASS|$EUSED" "$(eresults)"
+fake_reset
+expect_ok "S-4 X5 (stand-ins): SIMULATOR=xsim SRC=enc" esim SIMULATOR=xsim SRC=enc
+expect_eq "  only xsim-enc" "NOT TESTED|not selected NOT TESTED|not selected NOT TESTED|not selected PASS|$EUSED" "$(eresults)"
+p_refused "S-4 X5: SRC=enc with TB=cpp refused" "SIMULATOR= with TB=cpp and SRC=enc is not supported" "$EP" SRC=enc TB=cpp
+p_refused "S-4 X5: SIMULATOR=verilator with SRC=enc refused" "SIMULATOR=verilator with TB= and SRC=enc is not supported" \
+    "$EP" SIMULATOR=verilator SRC=enc
+p_refused "S-4 X5: an unknown SRC refused" "Invalid SRC: 'both' \(enc or plain\)" "$EP" SRC=both
+s15_refused "S-4 X5: SRC from the environment refused" 'SRC is given on the make command line only \(from: environment\)' \
+    "$EP" env SRC=enc make -C "$EP" --no-print-directory sim
+eset "${E_BASE[@]}" "$E_ENC" 'SRC := enc'
+p_refused "S-4 X5: SRC set in the project Makefile refused" 'SRC is given on the make command line only \(from: file\)' "$EP"
+eset "${E_BASE[@]}" "$E_ENC"
+for v in SIM_ARG_SRC SIM_ARG_ENC_IPS SIM_ARG_ENC_DEFAULT; do
+    p_refused "S-4 X5: $v on the make command line refused" "$(i14_pat "$v")" "$EP" "$v=x"
+done
+
+# ENC_IPS comes from the project Makefile or the make command line; a
+# value from the environment is refused.
+ENC_ENV_PAT='ENC_IPS is given in the project Makefile or on the make command line only'
+eset "${E_BASE[@]}"
+s15_refused "S-4 X5: ENC_IPS from the environment refused" "$ENC_ENV_PAT \\(from: environment\\)" \
+    "$EP" env ENC_IPS=peripheral/t_enc make -C "$EP" --no-print-directory sim
+eset "${E_BASE[@]}" "$E_ENC"
+s15_refused "S-4 X5: ENC_IPS from the environment with make -e refused" "$ENC_ENV_PAT \\(from: environment override\\)" \
+    "$EP" env "${SIM_ENV_UNSET[@]}" ENC_IPS=peripheral/t_enc make -C "$EP" --no-print-directory -e sim
+fake_reset
+expect_ok "S-4 X5 (stand-ins): ENC_IPS of the project Makefile, another value in the environment" \
+    env ENC_IPS=peripheral/t_none make -C "$EP" --no-print-directory sim SRC=enc
+expect_eq "  the value of the project Makefile is used" "PASS|$EUSED" "$(erow xsim-enc)"
+eset "${E_BASE[@]}"
+fake_reset
+expect_ok "S-4 X5 (stand-ins): ENC_IPS on the make command line" esim SRC=enc ENC_IPS=peripheral/t_enc
+expect_eq "  PASS" "PASS|$EUSED" "$(erow xsim-enc)"
+eset "${E_BASE[@]}" "$E_ENC"
+
+# CR-23002: a shared project of the kind private holds shared code,
+# which stays plain: xsim-enc is NOT TESTED there, also with ENC_IPS.
+mkdir -p "$ECP/src/tb/c_enc_add"
+printf 'module tb_c_enc_add;\nendmodule\n' > "$ECP/src/tb/c_enc_add/tb_c_enc_add.sv"
+{
+    grep -v '^include ' "$ECP/Makefile"
+    echo 'HDL_FILES_c_enc_add = $(RTL_SRC_DIR)/hdl/private/v_src/peripheral/common/c_enc_add.sv'
+    echo 'SIM_TOP_c_enc_add  := tb_c_enc_add'
+    echo 'SIM_FILES_c_enc_add = src/tb/c_enc_add/tb_c_enc_add.sv'
+    grep '^include ' "$ECP/Makefile"
+} > "$TMP/ecp_mk" && cp "$TMP/ecp_mk" "$ECP/Makefile"
+fake_reset
+expect_ok "S-4 X4 (stand-ins): a shared project of the kind private with ENC_IPS, all ways (CR-23002)" \
+    make -C "$ECP" --no-print-directory sim HDL_TOP=c_enc_add TB=sv ENC_IPS=peripheral/t_enc
+expect_eq "  xsim-sv runs, xsim-enc NOT TESTED, no call in sim_xsim-enc" \
+    "PASS| NOT TESTED|a shared project holds shared code, which stays plain 0" \
+    "$(awk -F' *[|] *' '$2 == "xsim-sv" || $2 == "xsim-enc" { printf "%s ", $4 "|" $5 }' "$ECP/reports/sim/c_enc_add.md" |
+        sed 's/ $//') $(grep -c 'sim_xsim-enc' "$FAKE/xsim_calls")"
+expect_fail "S-4 X4 (stand-ins): the same with SRC=enc alone (CR-23002)" \
+    'xsim-enc: a shared project holds shared code, which stays plain\.$' \
+    make -C "$ECP" --no-print-directory sim HDL_TOP=c_enc_add SRC=enc ENC_IPS=peripheral/t_enc
+
+# The top wrapper that make ip generates for a private IP (the
+# project's src/hdl/enc/v_src/t_enc_wrapper.v, whose first line is the
+# mark of make_wrapper.sh) is kept and counted when HDL_FILES names it;
+# a file of that name without the mark, and the marked file at another
+# place, are left out like the IP's own files; when HDL_FILES does not
+# name it, nothing changes.
+EW="$EP/src/hdl/enc/v_src/t_enc_wrapper.v"
+EWUSED="encrypted: 3 files of 2 directories; generated wrapper: 1 file; plain shared: 1 file; plain left out: 2 files"
+W_MARK="$(sed -n "s/^MARK='\\(.*\\)'\$/\\1/p" "$WS/common/scripts/make_wrapper.sh")"
+mkdir -p "$EP/src/hdl/enc/v_src"
+printf '%s\nmodule t_enc_wrapper;\nendmodule\n' "$W_MARK" > "$EW"
+expect_ok "S-4 X3 fixture: the stand-in wrapper has the mark that make_wrapper.sh generated accepts" \
+    bash "$WS/common/scripts/make_wrapper.sh" generated "$EW"
+eset "${E_BASE[0]}" "${E_BASE[1]} $EW" "${E_BASE[2]}" "${E_BASE[3]}" "$E_ENC"
+fake_reset
+expect_ok "S-4 X3 (stand-ins): HDL_FILES names the generated wrapper" esim SRC=enc
+expect_eq "  xvlog: the wrapper after the shared module, before the encrypted files (X3)" \
+    "xvlog -sv -i $EV -i $EV/include -i $PINC -i $ECAT/include -i $WS/src/tb/common/include -i $EP/src/tb $WS/src/tb/common/include/sim.svh $ECAT/c_enc_add.sv $EW $EV/u_t_enc_001.v $EV/u_t_enc_002.sv $EP/src/tb/tb_t_enc.sv [cwd sim_xsim-enc]" \
+    "$(grep '^xvlog ' "$FAKE/xsim_calls")"
+expect_eq "  the note counts the wrapper (X3)" "PASS|$EWUSED" "$(erow xsim-enc)"
+printf 'module t_enc_wrapper;\nendmodule\n' > "$EW"
+fake_reset
+expect_ok "S-4 X3 (stand-ins): a file of the wrapper's name without the mark" esim SRC=enc
+expect_eq "  left out and counted, not on a call (X3)" \
+    "0 PASS|encrypted: 3 files of 2 directories; plain shared: 1 file; plain left out: 3 files" \
+    "$(grep -c -F "$EW" "$FAKE/xsim_calls") $(erow xsim-enc)"
+printf '%s\nmodule t_enc_wrapper;\nendmodule\n' "$W_MARK" > "$EW"
+cp "$EW" "$ES/t_enc_wrapper.v"
+eset "${E_BASE[0]}" "${E_BASE[1]} \$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_enc/t_enc_wrapper.v" \
+    "${E_BASE[2]}" "${E_BASE[3]}" "$E_ENC"
+fake_reset
+expect_ok "S-4 X3 (stand-ins): the marked wrapper in the IP's source directory" esim SRC=enc
+expect_eq "  left out and counted, not on a call (X3)" \
+    "0 PASS|encrypted: 3 files of 2 directories; plain shared: 1 file; plain left out: 3 files" \
+    "$(grep -c -F "$ES/t_enc_wrapper.v" "$FAKE/xsim_calls") $(erow xsim-enc)"
+rm -f "$ES/t_enc_wrapper.v"
+eset "${E_BASE[@]}" "$E_ENC"
+fake_reset
+expect_ok "S-4 X3 (stand-ins): the generated wrapper exists, HDL_FILES does not name it" esim SRC=enc
+expect_eq "  nothing changes: not on a call, the note without it (X3)" "0 PASS|$EUSED" \
+    "$(grep -c -F "$EW" "$FAKE/xsim_calls") $(erow xsim-enc)"
+rm -f "$EW"
+
+# ENC_IPS entries: <category>/<name>, a category of the list and a name
+# as make encryption gives it; refused before any tool runs, also when
+# xsim-enc is not selected.
+for ev in t_enc nocat/t_enc peripheral/common peripheral/COMMON peripheral/1x peripheral/t-enc peripheral/a/b \
+    peripheral/ /t_enc; do
+    p_refused "S-4 X2: ENC_IPS entry '$ev' refused" "Invalid ENC_IPS entry: '$ev'" "$EP" "ENC_IPS=$ev"
+done
+p_refused "S-4 X2: an ENC_IPS entry named twice refused" "ENC_IPS names 'peripheral/t_enc' twice" "$EP" \
+    "ENC_IPS=peripheral/t_enc peripheral/t_enc"
+p_refused "S-4 X2: an invalid ENC_IPS refused also with SRC=plain" "Invalid ENC_IPS entry: 'nocat/t_enc'" "$EP" \
+    SRC=plain ENC_IPS=nocat/t_enc
+
+# X4: the NOT TESTED reasons of xsim-enc; each is an error when the way
+# is the only one selected.
+fake_reset
+expect_ok "S-4 X4 (stand-ins): an entry without a numbered result, all ways" esim TB=sv "ENC_IPS=peripheral/t_enc peripheral/t_none"
+cp "$OUT" "$TMP/enc_none.txt"
+expect_eq "  xsim-enc NOT TESTED, the note without the entry (X4, SR-23001)" \
+    "NOT TESTED|an ENC_IPS entry has no numbered result (named in the output)" "$(erow xsim-enc)"
+expect_grep "  the output names the entry (SR-23001)" \
+    '^\[INFO\] xsim-enc: no numbered result in src/hdl/enc/ for the ENC_IPS entry peripheral/t_none\.$' "$TMP/enc_none.txt"
+expect_eq "  the summary does not hold the entry (SR-23001)" "0" "$(grep -c 't_none' "$ESUM")"
+expect_fail "S-4 X4 (stand-ins): an entry without a numbered result, SRC=enc alone" \
+    "xsim-enc: no numbered result in src/hdl/enc/ for the ENC_IPS entry peripheral/t_none" \
+    esim SRC=enc "ENC_IPS=peripheral/t_enc peripheral/t_none"
+# A directory with a header, names that are not numbered results of
+# t_hdr, and a file without an HDL extension only.
+fake_envelope "$WS/src/hdl/enc/v_src/peripheral/t_hdr/include/t_hdr.svh"
+fake_envelope "$WS/src/hdl/enc/v_src/peripheral/t_hdr/u_t_hdr_01.sv"
+fake_envelope "$WS/src/hdl/enc/v_src/peripheral/t_hdr/u_t_enc_001.sv"
+fake_envelope "$WS/src/hdl/enc/v_src/peripheral/t_hdr/u_t_hdr_001.svh"
+printf 'top t_hdr\n' > "$WS/src/hdl/enc/v_src/peripheral/t_hdr/u_t_hdr_top.conf"
+expect_fail "S-4 X4 (stand-ins): a directory that holds no numbered result of its entry" \
+    "xsim-enc: no numbered result in src/hdl/enc/ for the ENC_IPS entry peripheral/t_hdr" esim SRC=enc ENC_IPS=peripheral/t_hdr
+rm -rf "$WS/src/hdl/enc/v_src/peripheral/t_hdr"
+write_env 1 "$FAKE/verilator" 0 "$FAKE/vivado"
+fake_reset
+expect_ok "S-4 X4 (stand-ins): Vivado disabled, all ways" esim TB=sv
+expect_eq "  both xsim ways NOT TESTED, no xsim call (X4)" \
+    "NOT TESTED|Vivado is disabled on this machine NOT TESTED|Vivado is disabled on this machine 0" \
+    "$(erow xsim-sv) $(erow xsim-enc) $(xsim_called)"
+expect_fail "S-4 X4 (stand-ins): Vivado disabled, SRC=enc alone" "xsim-enc: Vivado is disabled on this machine" esim SRC=enc
+fake_env
+mv "$FAKE/vivado/bin/xvhdl" "$TMP/xvhdl.keep"
+fake_reset
+expect_ok "S-4 X4 (stand-ins): no xvhdl in the installation while a VHDL result exists" esim SIMULATOR=xsim
+expect_eq "  xsim-sv runs, xsim-enc is NOT TESTED (X4)" "PASS| NOT TESTED|xvhdl not found in the Vivado installation" \
+    "$(erow xsim-sv) $(erow xsim-enc)"
+mv "$EH" "$TMP/enc_vhd.keep"
+fake_reset
+expect_ok "S-4 X2 (stand-ins): without a VHDL result xvhdl is not needed" esim SRC=enc
+expect_eq "  PASS, no xvhdl call (X2)" \
+    "PASS|encrypted: 2 files of 1 directory; plain shared: 1 file; plain left out: 2 files 0" \
+    "$(erow xsim-enc) $(grep -c '^xvhdl ' "$FAKE/xsim_calls")"
+mv "$TMP/enc_vhd.keep" "$EH"
+mv "$TMP/xvhdl.keep" "$FAKE/vivado/bin/xvhdl"
+eset 'HDL_TOP   := t_enc' "${E_BASE[1]}" "$E_ENC"
+fake_reset
+expect_fail "S-4 X4 (stand-ins): no testbench top, all ways" "Simulation NOT TESTED: no way could run" esim
+expect_eq "  xsim-enc NOT TESTED (X4)" "NOT TESTED|SIM_TOP is not set" "$(erow xsim-enc)"
+expect_fail "S-4 X4 (stand-ins): no testbench top, SRC=enc alone" "xsim-enc: SIM_TOP is not set" esim SRC=enc
+eset 'HDL_TOP   := t_enc' "${E_BASE[1]}" 'SIM_TOP   := tb_t_enc' "$E_ENC"
+expect_fail "S-4 X4 (stand-ins): no testbench files, SRC=enc alone" "xsim-enc: SIM_FILES is empty" esim SRC=enc
+eset "${E_BASE[@]}" "$E_ENC"
+fake_reset
+expect_ok "S-4 X4 (stand-ins): a project of the kind ai, all ways" sim TB=sv ENC_IPS=peripheral/t_enc
+expect_eq "  xsim-enc NOT TESTED (X4)" "NOT TESTED|a project of the kind ai has no encrypted files" "$(row xsim-enc)"
+expect_fail "S-4 X4 (stand-ins): a project of the kind ai, SRC=enc alone" \
+    "xsim-enc: a project of the kind ai has no encrypted files" sim SRC=enc ENC_IPS=peripheral/t_enc
+
+# X3, X4: a file of ENC_IPS that is not a protected envelope, a symbolic
+# link, or a numbered result that is no regular file stops the way
+# before any tool runs; the output and the log name the file, the
+# summary does not.
+# e_stop <name> <reason> <path below the root>: make sim SRC=enc.
+e_stop() {
+    local name="$1" why="$2" path="$3"
+    fake_reset
+    expect_fail "$name" 'Simulation FAIL: 0 passed, 1 failed' esim SRC=enc
+    cp "$OUT" "$TMP/e_stop.txt"
+    expect_grep "  the output names the file" "^\\[ERROR\\] xsim-enc: $why: $path\$" "$TMP/e_stop.txt"
+    expect_grep "  the log names the file" "^STOP: $why: $path\$" "$EP/reports/sim/xsim-enc.log"
+    expect_eq "  FAIL row without a file name, no xsim tool called" \
+        "FAIL|$why (named in the log); nothing was compiled 0" "$(erow xsim-enc) $(xsim_called)"
+}
+R_ENV="a file of ENC_IPS is not a protected envelope"
+R_LNK="a symbolic link in a directory of ENC_IPS"
+printf 'module t_plain;\nendmodule\n' > "$TMP/t_plain.sv"
+cp "$TMP/t_plain.sv" "$EV/u_t_enc_003.sv"
+e_stop "S-4 X4 (stand-ins): a plain file under a numbered name stops the way" "$R_ENV" \
+    "src/hdl/enc/v_src/peripheral/t_enc/u_t_enc_003.sv"
+# X1: the fault leaves the present ways alone (CR-23005).
+fake_reset
+expect_ok "S-4 X1 (stand-ins): the same plain file, SRC=plain (CR-23005)" esim SRC=plain
+expect_eq "  the three ways pass or are NOT TESTED as without it, xsim-enc not selected, no call in sim_xsim-enc" \
+    "PASS| NOT TESTED|SIM_CPP_FILES is empty PASS| NOT TESTED|not selected 0" \
+    "$(eresults) $(grep -c 'sim_xsim-enc' "$FAKE/xsim_calls")"
+fake_reset
+expect_fail "S-4 X1 (stand-ins): the same plain file, all ways (CR-23005)" 'Simulation FAIL: 2 passed, 1 failed' esim
+expect_eq "  the three present rows as without it, xsim-enc FAIL" \
+    "PASS| NOT TESTED|SIM_CPP_FILES is empty PASS| FAIL|$R_ENV (named in the log); nothing was compiled" "$(eresults)"
+write_env 1 "$FAKE/verilator" 0 "$FAKE/vivado"
+e_stop "S-4 X4 (stand-ins): the same with Vivado disabled is FAIL, not NOT TESTED" "$R_ENV" \
+    "src/hdl/enc/v_src/peripheral/t_enc/u_t_enc_003.sv"
+fake_env
+rm -f "$EV/u_t_enc_003.sv"
+cp "$TMP/t_plain.sv" "$EV/include/t_plain.svh"
+e_stop "S-4 X4 (stand-ins): a plain header that -i would reach stops the way" "$R_ENV" \
+    "src/hdl/enc/v_src/peripheral/t_enc/include/t_plain.svh"
+rm -f "$EV/include/t_plain.svh"
+cp "$TMP/t_plain.sv" "$EV/T_PLAIN.SV"
+e_stop "S-4 X4 (stand-ins): a plain file with an HDL extension in upper case stops the way" "$R_ENV" \
+    "src/hdl/enc/v_src/peripheral/t_enc/T_PLAIN.SV"
+rm -f "$EV/T_PLAIN.SV"
+cp "$TMP/t_plain.sv" "$EH/u_t_enc_002.vhd"
+e_stop "S-4 X4 (stand-ins): a plain VHDL file under a numbered name stops the way" "$R_ENV" \
+    "src/hdl/enc/vhd_src/peripheral/t_enc/u_t_enc_002.vhd"
+rm -f "$EH/u_t_enc_002.vhd"
+ln -s u_t_enc_002.sv "$EV/u_t_enc_003.sv"
+e_stop "S-4 X4 (stand-ins): a numbered result that is a symbolic link stops the way" "$R_LNK" \
+    "src/hdl/enc/v_src/peripheral/t_enc/u_t_enc_003.sv"
+rm -f "$EV/u_t_enc_003.sv"
+ln -s .. "$EV/include/up"
+e_stop "S-4 X4 (stand-ins): a symbolic link to a directory below the directory stops the way" "$R_LNK" \
+    "src/hdl/enc/v_src/peripheral/t_enc/include/up"
+rm -f "$EV/include/up"
+mkdir "$EV/u_t_enc_004.sv"
+e_stop "S-4 X4 (stand-ins): a numbered result that is a directory stops the way" \
+    "a numbered result of ENC_IPS is not a regular file" "src/hdl/enc/v_src/peripheral/t_enc/u_t_enc_004.sv"
+rmdir "$EV/u_t_enc_004.sv"
+mv "$EV" "$WS/enc_real"
+ln -s "$WS/enc_real" "$EV"
+e_stop "S-4 X4 (stand-ins): the directory of an entry that is a symbolic link stops the way" \
+    "a symbolic link or a file on the way to a directory of ENC_IPS" "src/hdl/enc/v_src/peripheral/t_enc"
+rm -f "$EV"
+mv "$WS/enc_real" "$EV"
+mv "$WS/src/hdl/enc" "$WS/enc_top"
+ln -s "$WS/enc_top" "$WS/src/hdl/enc"
+e_stop "S-4 X4 (stand-ins): src/hdl/enc that is a symbolic link stops the way" \
+    "a symbolic link or a file on the way to a directory of ENC_IPS" "src/hdl/enc"
+rm -f "$WS/src/hdl/enc"
+mv "$WS/enc_top" "$WS/src/hdl/enc"
+{ echo ''; cat "$EV/u_t_enc_002.sv"; } > "$EV/u_t_enc_003.sv"
+fake_reset
+expect_ok "S-4 X4 (stand-ins): an envelope after a blank first line is accepted" esim SRC=enc
+expect_eq "  four encrypted files" "PASS|encrypted: 4 files of 2 directories; plain shared: 1 file; plain left out: 2 files" \
+    "$(erow xsim-enc)"
+rm -f "$EV/u_t_enc_003.sv"
+
+# CR-23001: the .v and .sv results of an entry come in the order of
+# HDL_FILES (the number of a source as make encryption gives it), the
+# rest after them in number order. Number order stays when the design
+# files of the IP and the results differ in count, and for an entry
+# whose name is no IP directory of HDL_FILES (made with another NAME=).
+# t_enc_pk.sv (003) imports the package of t_enc_pkg.sv (004).
+cat > "$TMP/t_enc_pkg.sv" <<'EOF'
+`timescale 1ns/1ps
+package t_enc_pkg;
+    localparam int unsigned PK_STEP = 3;
+endpackage
+EOF
+cat > "$TMP/t_enc_pk.sv" <<'EOF'
+`timescale 1ns/1ps
+module t_enc_pk
+    import t_enc_pkg::*;
+(
+    output logic [7:0] y_o
+);
+    assign y_o = 8'(PK_STEP);
+endmodule
+EOF
+cp "$TMP/t_enc_pkg.sv" "$TMP/t_enc_pk.sv" "$ES/"
+fake_envelope "$EV/u_t_enc_003.sv"
+fake_envelope "$EV/u_t_enc_004.sv"
+E_PK="HDL_FILES  = \$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/common/c_enc_add.sv \$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_enc/t_enc_pkg.sv \$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_enc/t_enc.sv \$(RTL_SRC_DIR)/hdl/private/v_src/peripheral/t_enc/t_enc_pk.sv"
+eset "${E_BASE[0]}" "$E_PK" "${E_BASE[2]}" "${E_BASE[3]}" "$E_ENC"
+# The design files of the call to xvlog (after sim.svh).
+e_files() { grep '^xvlog ' "$FAKE/xsim_calls" | sed -e 's#^.*/sim\.svh ##' -e 's# \[cwd .*$##'; }
+fake_reset
+expect_ok "S-4 X2 (stand-ins): HDL_FILES names a package before the file that imports it (CR-23001)" esim SRC=enc
+expect_eq "  xvlog: the results in the order of HDL_FILES, the one HDL_FILES does not name after them" \
+    "$ECAT/c_enc_add.sv $EV/u_t_enc_004.sv $EV/u_t_enc_002.sv $EV/u_t_enc_003.sv $EV/u_t_enc_001.v $EP/src/tb/tb_t_enc.sv" \
+    "$(e_files)"
+expect_eq "  the counts" "PASS|encrypted: 5 files of 2 directories; plain shared: 1 file; plain left out: 3 files" \
+    "$(erow xsim-enc)"
+mv "$EV/u_t_enc_003.sv" "$TMP/u_t_enc_003.keep"
+fake_reset
+expect_ok "S-4 X2 (stand-ins): fewer results than design files (CR-23001)" esim SRC=enc
+expect_eq "  xvlog: number order" "$ECAT/c_enc_add.sv $EV/u_t_enc_001.v $EV/u_t_enc_002.sv $EV/u_t_enc_004.sv $EP/src/tb/tb_t_enc.sv" \
+    "$(e_files)"
+mv "$TMP/u_t_enc_003.keep" "$EV/u_t_enc_003.sv"
+mkdir -p "$WS/src/hdl/enc/v_src/peripheral/t_oth"
+fake_envelope "$WS/src/hdl/enc/v_src/peripheral/t_oth/u_t_oth_001.sv"
+fake_envelope "$WS/src/hdl/enc/v_src/peripheral/t_oth/u_t_oth_002.sv"
+fake_reset
+expect_ok "S-4 X2 (stand-ins): an entry whose name is no IP directory of HDL_FILES (CR-23001)" esim SRC=enc ENC_IPS=peripheral/t_oth
+expect_eq "  xvlog: number order" \
+    "$ECAT/c_enc_add.sv $WS/src/hdl/enc/v_src/peripheral/t_oth/u_t_oth_001.sv $WS/src/hdl/enc/v_src/peripheral/t_oth/u_t_oth_002.sv $EP/src/tb/tb_t_enc.sv" \
+    "$(e_files)"
+rm -rf "$WS/src/hdl/enc/v_src/peripheral/t_oth"
+rm -f "$ES/t_enc_pkg.sv" "$ES/t_enc_pk.sv" "$EV/u_t_enc_003.sv" "$EV/u_t_enc_004.sv"
+eset "${E_BASE[@]}" "$E_ENC"
+
+# X5: the verdict rules of xsim-sv apply to xsim-enc; the note keeps
+# the counts.
+fake_reset
+run_output "SIM_RESULT: PASS
+Fatal: stopped after the PASS line" xsim-enc
+expect_fail "S-4 X5 (stand-ins): xsim-enc run that stops with \$fatal after the PASS line" \
+    'Simulation FAIL: 1 passed, 1 failed' esim SIMULATOR=xsim
+expect_eq "  only xsim-enc reads that line" "PASS| FAIL|stopped with \$fatal or \$stop; $EUSED" \
+    "$(erow xsim-sv) $(erow xsim-enc)"
+fake_reset
+run_output "SIM_RESULT: PASS
+ERROR: Assertion failed. " xsim-enc
+expect_fail "S-4 X5 (stand-ins): xsim-enc run with a failed concurrent assertion" 'Simulation FAIL' esim SRC=enc
+expect_eq "  FAIL" "FAIL|\$error or a failed assertion; $EUSED" "$(erow xsim-enc)"
+fake_reset
+run_output "no result line" xsim-enc
+expect_fail "S-4 X5 (stand-ins): xsim-enc run without a result line" 'Simulation FAIL' esim SRC=enc
+expect_eq "  FAIL" "FAIL|no SIM_RESULT: PASS line; $EUSED" "$(erow xsim-enc)"
+fake_reset
+run_rc 1
+expect_fail "S-4 X5 (stand-ins): xsim-enc run with exit code 1" 'Simulation FAIL' esim SRC=enc
+expect_eq "  FAIL" "FAIL|run ended with an error; $EUSED" "$(erow xsim-enc)"
+fake_reset
+: > "$FAKE/build_fail"
+expect_fail "S-4 X5 (stand-ins): xvlog fails" 'Simulation FAIL' esim SRC=enc
+expect_eq "  build failed, no further call" "FAIL|build failed; $EUSED 1" "$(erow xsim-enc) $(wc -l < "$FAKE/xsim_calls" | tr -d ' ')"
+fake_reset
+: > "$FAKE/xvhdl_fail"
+expect_fail "S-4 X5 (stand-ins): xvhdl fails" 'Simulation FAIL' esim SRC=enc
+expect_eq "  build failed, no xelab call" "FAIL|build failed; $EUSED 0" "$(erow xsim-enc) $(grep -c '^xelab ' "$FAKE/xsim_calls")"
+fake_reset
+for p in reports/sim/xsim-enc.log obj_dir/sim_xsim-enc; do
+    rm -rf "${EP:?}/$p"
+    mkdir -p "$(dirname "$EP/$p")"
+    ln -s "$TMP/outside" "$EP/$p"
+    p_refused "S-4 X5: $p that is a symbolic link refused" "Simulation output must not be a symbolic link: $p" "$EP"
+    rm -f "${EP:?}/$p"
+done
+
+# X1 to X3 with the tools: the fixture encrypted by make encryption.
+if [[ $HAVE_ENC -eq 1 ]]; then
+    tool_env
+    printf 'export VIVADO_VERSION=%s\n' "$VV_VERSION" >> "$WS/local/env.sh"
+    rm -rf "$EV" "$EH"
+    # The whole v_src directory (with its top information for the
+    # wrapper); the VHDL entity as one file (no top information there).
+    expect_ok "S-4 X6 (Vivado): make encryption of the fixture, v_src, TOP=t_enc" \
+        make -C "$WS" --no-print-directory encryption FILE=src/hdl/private/v_src/peripheral/t_enc TOP=t_enc
+    expect_ok "S-4 X6 (Vivado): make encryption of the fixture, the VHDL file" \
+        make -C "$WS" --no-print-directory encryption FILE=src/hdl/private/vhd_src/peripheral/t_enc/t_enc_v.vhd
+    expect_eq "  the results" "include/t_enc_defs.svh u_t_enc_001.v u_t_enc_002.sv u_t_enc_top.conf |u_t_enc_001.vhd " \
+        "$(cd "$EV" && find . -type f | sed 's#^\./##' | grep -E '\.s?vh?$|_top\.conf$' | LC_ALL=C sort | tr '\n' ' ')|$(cd "$EH" &&
+            find . -type f | sed 's#^\./##' | grep -E '\.vhdl?$|_top\.conf$' | tr '\n' ' ')"
+    expect_ok "S-4 X1 (xsim): encrypted .sv, .v and .vhd, an encrypted and a plain header, sim.svh, a hierarchical reference (X1, X2, X3)" \
+        esim SRC=enc SIM_DEFINES=TB_ENC_VHD
+    expect_eq "  xsim-enc PASS with its counts" "PASS|$EUSED" "$(erow xsim-enc)"
+    expect_grep "  the testbench read the signal inside the encrypted module (X1)" '^SIM_PEEK: 5$' \
+        "$EP/reports/sim/xsim-enc.log"
+    expect_grep "  the testbench read the signal inside the encrypted VHDL entity (X1)" '^SIM_PEEK_V: 1$' \
+        "$EP/reports/sim/xsim-enc.log"
+    expect_grep "  the tool in the summary" '^[|] xsim-enc [|] Vivado Simulator v[0-9]' "$ESUM"
+    expect_ok "S-4 X1 (xsim): both xsim ways pass with the same testbench" esim SIMULATOR=xsim
+    expect_eq "  xsim-sv and xsim-enc PASS" "PASS| PASS|$EUSED" "$(erow xsim-sv) $(erow xsim-enc)"
+    # The generated wrapper: make ip writes it from u_t_enc_top.conf; a
+    # testbench that instantiates it runs when HDL_FILES names it.
+    expect_ok "S-4 X3 (Vivado): make ip STEP=wrapper writes the wrapper of t_enc" \
+        make -C "$WS" --no-print-directory ip NAME=t_enc CATEGORY=peripheral KIND=private STEP=wrapper
+    expect_ok "  the wrapper carries the mark" bash "$WS/common/scripts/make_wrapper.sh" generated "$EW"
+    expect_ok "S-4 X3 (xsim): a testbench that instantiates the generated wrapper" \
+        esim SRC=enc SIM_DEFINES="TB_ENC_VHD TB_WRAP" "HDL_FILES=$ECAT/c_enc_add.sv $ES/sub/t_enc_sub.v $ES/t_enc.sv $EW"
+    expect_eq "  xsim-enc PASS, the wrapper counted" "PASS|$EWUSED" "$(erow xsim-enc)"
+    expect_grep "  the testbench read the signal inside the encrypted module through the wrapper (X1)" '^SIM_PEEK: 5$' \
+        "$EP/reports/sim/xsim-enc.log"
+    expect_fail "S-4 X3 (xsim): the same testbench when HDL_FILES does not name the wrapper" 'Simulation FAIL' \
+        esim SRC=enc SIM_DEFINES="TB_ENC_VHD TB_WRAP"
+    expect_eq "  xsim-enc FAIL: the build finds no wrapper" "FAIL|build failed; $EUSED" "$(erow xsim-enc)"
+    rm -f "$EW"
+    # The IP's own plain files and include/ are left out: a plain design
+    # file that does not compile and a plain header with another step
+    # break xsim-sv, not xsim-enc.
+    cp "$ES/t_enc.sv" "$TMP/t_enc.sv.keep"
+    cp "$ES/include/t_enc_defs.svh" "$TMP/t_enc_defs.svh.keep"
+    echo 'module t_enc_broken (' >> "$ES/t_enc.sv"
+    sed 's/T_ENC_STEP 1/T_ENC_STEP 3/' "$TMP/t_enc_defs.svh.keep" > "$ES/include/t_enc_defs.svh"
+    expect_fail "S-4 X3 (xsim): a broken plain design file and a plain header with another value in the IP" \
+        'Simulation FAIL: 1 passed, 1 failed' esim SIMULATOR=xsim
+    expect_eq "  xsim-sv fails, xsim-enc passes: it used no plain file of the IP (X3)" "FAIL|build failed PASS|$EUSED" \
+        "$(erow xsim-sv) $(erow xsim-enc)"
+    cp "$TMP/t_enc.sv.keep" "$ES/t_enc.sv"
+    cp "$TMP/t_enc_defs.svh.keep" "$ES/include/t_enc_defs.svh"
+    expect_fail "S-4 X3 (xsim): a failing check" 'Simulation FAIL' esim SRC=enc SIM_DEFINES=TB_BREAK
+    expect_eq "  xsim-enc FAIL" "FAIL|SIM_RESULT: FAIL line; $EUSED" "$(erow xsim-enc)"
+    # CR-23001: t_enc_pk.sv (003) imports the package of t_enc_pkg.sv
+    # (004); in number order xvlog stops (measured), in the order of
+    # HDL_FILES it passes.
+    cp "$TMP/t_enc_pkg.sv" "$TMP/t_enc_pk.sv" "$ES/"
+    expect_ok "S-4 X6 (Vivado): make encryption of the fixture with a package, v_src, TOP=t_enc" \
+        make -C "$WS" --no-print-directory encryption FILE=src/hdl/private/v_src/peripheral/t_enc TOP=t_enc
+    expect_ok "S-4 X2 (xsim): HDL_FILES names a package before the file with a lower number that imports it (CR-23001)" \
+        esim SRC=enc SIM_DEFINES=TB_ENC_VHD \
+        "HDL_FILES=$ECAT/c_enc_add.sv $ES/sub/t_enc_sub.v $ES/t_enc_pkg.sv $ES/t_enc_pk.sv $ES/t_enc.sv"
+    expect_eq "  xsim-enc PASS" "PASS|encrypted: 5 files of 2 directories; plain shared: 1 file; plain left out: 4 files" \
+        "$(erow xsim-enc)"
+    rm -f "$ES/t_enc_pkg.sv" "$ES/t_enc_pk.sv" "$EV/u_t_enc_003.sv" "$EV/u_t_enc_004.sv"
+    rm -f "$WS/src/tb/common/include/sim.svh"
+    expect_fail "S-4 X3 (xsim): without sim.svh the encrypted file sees no RTL_SIM" 'Simulation FAIL' esim SRC=enc
+    expect_eq "  xsim-enc FAIL" "FAIL|SIM_RESULT: FAIL line; $EUSED" "$(erow xsim-enc)"
+    expect_eq "S-4 X5 (xsim): tool files and the files of the runs stay in the build directory" "" "$(estray)"
+    fake_env
+else
+    not_tested "S-4 xsim-enc: encryption of the fixture, the way with the tools (X1, X2, X3, X6)" "Vivado (encrypt, xvhdl)"
+fi
+rm -rf "$WS/src/tb/common/include"
+fake_reset
+
+# ============================================================
 # Linked Worktree: Private Code from the Main Checkout (part L: L1-L4, J4-J8)
 # ============================================================
 # A scratch main checkout GM (git init, one commit of a copy of the
@@ -1746,6 +2444,38 @@ if [[ $SW_OK -eq 1 ]]; then
     done
     fake_reset
 
+    # S-4 X2, X6: in the worktree xsim-enc reads the encrypted files below
+    # the main checkout's src/hdl/enc/ in place; a src/hdl/enc/ of the
+    # worktree itself (here with a plain file, which would stop the way)
+    # is not read.
+    ENC_M="$GM/src/hdl/enc/v_src/peripheral/t_ws"
+    fake_envelope "$ENC_M/u_t_ws_001.sv"
+    mkdir -p "$GW/src/hdl/enc/v_src/peripheral/t_ws"
+    cp "$TMP/t_plain.sv" "$GW/src/hdl/enc/v_src/peripheral/t_ws/u_t_ws_002.sv"
+    MB="$(sw_tree "$GM")"
+    fake_reset
+    expect_ok "worktree sim (stand-ins): xsim-enc of t_ws from the main checkout's src/hdl/enc/ (S-4 X2, X6)" \
+        wsim private/t_ws SRC=enc ENC_IPS=peripheral/t_ws
+    expect_eq "  xvlog: the directory of the encrypted files in the main checkout, the private shared include, src/tb; the IP's own include left out" \
+        "$(printf '%s\n' "$ENC_M" "$PRIV_M/common/include" "$PD_W/src/tb")" "$(xv_incs | sw_resolve "$PD_W")"
+    expect_eq "  xvlog: the encrypted file of the main checkout and the testbench; the IP's plain file left out" \
+        "$(printf '%s\n' "$ENC_M/u_t_ws_001.sv" "$PD_W/src/tb/tb_t_ws.sv")" "$(xv_srcs | sw_resolve "$PD_W")"
+    expect_eq "  PASS with its counts" "PASS|encrypted: 1 file of 1 directory; plain shared: 0 files; plain left out: 1 file" \
+        "$(awk -F' *[|] *' '$2 == "xsim-enc" { print $4 "|" $5 }' "$PD_W/reports/sim/SUMMARY.md")"
+    expect_eq "  nothing changed in the main checkout, nothing below the worktree's own src/hdl/private/" "$MB" \
+        "$(sw_tree "$GM")$(sw_no_private)"
+    cp "$TMP/t_plain.sv" "$ENC_M/u_t_ws_002.sv"
+    fake_reset
+    expect_fail "worktree sim (stand-ins): a plain file in the main checkout's src/hdl/enc/ stops xsim-enc (S-4 X4)" \
+        'Simulation FAIL: 0 passed, 1 failed' wsim private/t_ws SRC=enc ENC_IPS=peripheral/t_ws
+    cp "$OUT" "$TMP/out_keep.txt"
+    expect_grep "  the output names the file and the main checkout" \
+        '^\[ERROR\] xsim-enc: a file of ENC_IPS is not a protected envelope: src/hdl/enc/v_src/peripheral/t_ws/u_t_ws_002\.sv \(main checkout\)$' \
+        "$TMP/out_keep.txt"
+    expect_eq "  no tool called" "0 0" "$(sw_called)"
+    rm -rf "$GW/src/hdl/enc" "$GM/src/hdl/enc"
+    fake_reset
+
     # The tools: the same results in the worktree as in the main
     # checkout.
     if [[ $HAVE_VL -eq 1 ]]; then
@@ -1769,6 +2499,24 @@ if [[ $SW_OK -eq 1 ]]; then
         expect_eq "  xsim-sv PASS (L1, J4)" "PASS|" \
             "$(awk -F' *[|] *' '$2 == "xsim-sv" { print $4 "|" $5 }' "$PD_W/reports/sim/SUMMARY.md")"
         expect_eq "  nothing below the worktree's own src/hdl/private/ (L1, J4)" "" "$(sw_no_private)"
+        if [[ $HAVE_ENC -eq 1 ]]; then
+            # A private IP is encrypted in the main checkout (its one
+            # design file: no top information is read).
+            printf 'export VIVADO_VERSION=%s\n' "$VV_VERSION" >> "$GM/local/env.sh"
+            expect_ok "main checkout (Vivado): make encryption of t_ws (S-4 X6)" \
+                make -C "$GM" --no-print-directory encryption FILE=src/hdl/private/v_src/peripheral/t_ws/t_ws.sv
+            expect_eq "  the result is in the main checkout, the worktree has no src/hdl/enc/" "yes " \
+                "$([[ -f "$ENC_M/u_t_ws_001.sv" ]] && echo yes || echo no) $(ls -d "$GW/src/hdl/enc" 2>/dev/null)"
+            expect_ok "worktree sim (xsim): xsim-enc of t_ws PASS from the main checkout's encrypted file (S-4 X2, X6)" \
+                wsim private/t_ws SRC=enc ENC_IPS=peripheral/t_ws
+            expect_eq "  xsim-enc PASS" "PASS|encrypted: 1 file of 1 directory; plain shared: 0 files; plain left out: 1 file" \
+                "$(awk -F' *[|] *' '$2 == "xsim-enc" { print $4 "|" $5 }' "$PD_W/reports/sim/SUMMARY.md")"
+            expect_eq "  nothing below the worktree's own src/hdl/private/, no symbolic link (S-4 X2)" "" \
+                "$(sw_no_private)$(sw_links)"
+            rm -rf "$GM/src/hdl/enc"
+        else
+            not_tested "worktree sim with the Vivado simulator: xsim-enc of t_ws" "Vivado (encrypt, xvhdl)"
+        fi
         sw_env 1 "$FAKE/verilator" 1 "$FAKE/vivado"
     else
         not_tested "worktree sim with the Vivado simulator: t_ws" "Vivado simulator"

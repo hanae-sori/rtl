@@ -92,7 +92,10 @@ such data in the testbench source until it is.
 A testbench in Verilog/SystemVerilog runs with Verilator
 (`--binary --timing`) and with the Vivado simulator; keep it
 inside what both accept. A C++ testbench runs with Verilator
-only.
+only. The way `xsim-enc` runs the same Verilog/SystemVerilog
+testbench with the Vivado simulator against the encrypted
+files of the IP (`ENC_IPS`; `README.md`, IP Simulation); there
+is no Verilator way for encrypted files.
 
 Wrap a statement that starts with an event control
 (`@(...);` or `@(...) <statement>`) in `begin ... end`
@@ -106,3 +109,25 @@ reads `x`, and prints no warning or error; directly in an
 `initial` block the same bare forms waited (measured).
 Verilator 5.053 waits in every form, so a testbench with the
 bare form in a task behaves differently in the two ways.
+
+In `xsim-enc` the IP's own plain files and its own `include/`
+are not compiled; shared code of a `common` place,
+`src/tb/common/`, and the project's `src/tb` stay plain, and
+so does the top wrapper that `make ip` generates for a
+private IP when `HDL_FILES` names it (a testbench that
+instantiates the wrapper needs that). Keep the macros and
+headers of a testbench in the project's `src/tb/` or in
+`src/tb/common/`: a header of the IP's own `include/` that the
+testbench includes comes from the encrypted files in that way
+(NOT TESTED). The simulator shows no scope or signal inside an
+encrypted module or entity; a testbench reads one only through
+a hierarchical reference by name. A testbench that passes in
+`xsim-sv` and fails in `xsim-enc`, or the reverse, shows a
+difference between the plain and the encrypted files (or
+encrypted files that are older than the plain ones: run
+`make encryption` again), or a build that fails on the order
+of the encrypted files: `xsim-enc` compiles them in the order
+of `HDL_FILES` only where it can tell it, else in number order
+(VHDL results always), and a package, or a VHDL entity that
+`entity work.<name>` instantiates, must come before the files
+that use it (`README.md`, IP Simulation).
