@@ -69,6 +69,14 @@ set -euo pipefail
 # passed and only when each of them is a protected envelope; one
 # that is not stops the run before any change. Headers whose source
 # no longer exists are not removed.
+# The top wrapper that make ip generates (<ip_name>_wrapper.v directly
+# in the v_src/ directory of the IP, whose first line is the mark that
+# common/scripts/make_wrapper.sh generated accepts) is left out with
+# one [INFO] line, for the kind private with one [WARNING] line (make
+# ip never writes one there: remove it): it is not copied, encrypted,
+# numbered, counted for the warning of a run on a part, or given to
+# the top information. A FILE that names it is refused. A file of that
+# name without the mark is a design file like any other.
 #
 # The sources are never changed: encrypt overwrites its input, so
 # it runs on copies, under the names of the results, in a work
@@ -128,6 +136,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 RTL_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
+# The rules of the names of encrypted results (enc_name_ok,
+# enc_entry_check, enc_result_ok).
+source "$SCRIPT_DIR/enc_names.sh"
 
 # Names are never expanded as patterns.
 set -f
@@ -207,11 +218,11 @@ esac
 case "$LANG_DIR" in
     v_src)
         EXTENSIONS=" v sv vh svh "; OTHER_EXTENSIONS=" vhd vhdl "
-        DESIGN_EXTENSIONS=" v sv "; DESIGN_ALT='v|sv'
+        DESIGN_EXTENSIONS=" v sv "
         PREFIX='`pragma protect'; KEY_NAME=key.v ;;
     vhd_src)
         EXTENSIONS=" vhd vhdl "; OTHER_EXTENSIONS=" v sv vh svh "
-        DESIGN_EXTENSIONS=" vhd vhdl "; DESIGN_ALT='vhd|vhdl'
+        DESIGN_EXTENSIONS=" vhd vhdl "
         PREFIX='`protect'; KEY_NAME=key.vhd ;;
     *) die "Not below a language directory (v_src/ or vhd_src/) of src/hdl/$KIND/." ;;
 esac
@@ -243,26 +254,42 @@ SRC_REL="src/hdl/$KIND/$LANG_DIR/$CATEGORY/$IP_NAME"
 WHOLE=0
 if [[ "$IS_DIR" == 1 && -z "$REST" ]]; then WHOLE=1; fi
 
+# The top wrapper that make ip generates: <ip_name>_wrapper.v directly
+# in the v_src/ directory of the IP whose first line is the mark that
+# common/scripts/make_wrapper.sh generated accepts. It is no design file
+# of the IP: it is not copied, encrypted, numbered, counted, or given to
+# the top information. A file of that name without the mark is a design
+# file like any other.
+WRAPPER_NAME="${IP_NAME}_wrapper.v"
+WRAPPER_REL="src/hdl/$KIND/v_src/$CATEGORY/$IP_NAME/$WRAPPER_NAME"
+WRAPPER_PATH="$RTL_ROOT/$WRAPPER_REL"
+WRAPPER_LEFT=0
+if [[ -f "$WRAPPER_PATH" && ! -L "$WRAPPER_PATH" ]] &&
+    bash "$SCRIPT_DIR/make_wrapper.sh" generated "$WRAPPER_PATH" >/dev/null 2>&1; then
+    WRAPPER_LEFT=1
+fi
+if [[ "$WRAPPER_LEFT" == 1 && "$IS_DIR" == 0 && "$LANG_DIR" == v_src && "$REST" == "$WRAPPER_NAME" ]]; then
+    die "$WRAPPER_REL is the top wrapper that make ip generates (its first line is the mark of common/scripts/make_wrapper.sh): it is no design file of the IP and is not encrypted. Give a design file, or the IP directory (FILE=$SRC_REL)."
+fi
+# is_wrapper <path below the IP directory>: the generated wrapper.
+is_wrapper() {
+    [[ "$WRAPPER_LEFT" == 1 && "$LANG_DIR" == v_src && "$1" == "$WRAPPER_NAME" ]]
+}
+
 # ============================================================
 # Name and place of the results
 # ============================================================
 
-# name_ok <name>: a letter, then letters, digits, _, and no reserved
-# name of the tree in any letter case (check_hdl_tree.sh applies
-# the same rule to src/hdl/enc/).
-RESERVED=" common private import ai src hdl v_src vhd_src include enc instance rtl_common "
-RESULT_NAME_RULE='^[A-Za-z][A-Za-z0-9_]*$'
-name_ok() {
-    [[ "$1" =~ $RESULT_NAME_RULE ]] || return 1
-    [[ "$RESERVED" != *" $(printf '%s' "$1" | tr 'A-Z' 'a-z') "* ]]
-}
+# enc_name_ok (enc_names.sh): a letter, then letters, digits, _, and
+# no reserved name of the tree in any letter case (check_hdl_tree.sh
+# applies the same rule to src/hdl/enc/).
 ENC_NAME="${ENC_ARG_NAME:-}"
 if [[ -n "$ENC_NAME" ]]; then
-    name_ok "$ENC_NAME" ||
+    enc_name_ok "$ENC_NAME" ||
         die "NAME must be a letter, then letters, digits, _, and no reserved name of the tree (common private import ai src hdl v_src vhd_src include enc instance rtl_common, in any letter case)."
 else
     ENC_NAME="$IP_NAME"
-    name_ok "$ENC_NAME" ||
+    enc_name_ok "$ENC_NAME" ||
         die "The IP directory name $IP_NAME cannot name the results (a letter, then letters, digits, _; no reserved name of the tree): give NAME=<name> on the make command line."
 fi
 
@@ -270,7 +297,6 @@ ENC_ROOT="$("$SCRIPT_DIR/private_root.sh")" ||
     die "Cannot tell the workspace root that holds src/hdl/enc/ (see above); nothing was encrypted."
 ENC_REL="src/hdl/enc/$LANG_DIR/$CATEGORY/$ENC_NAME"
 DEST="$ENC_ROOT/$ENC_REL"
-LEFTOVER_RULE="^u_${ENC_NAME}_[0-9][0-9][0-9]\\.($DESIGN_ALT)\$"
 
 # The top information and its inputs: TOP is one line of the argument
 # file of the tool, so only a name passes; each DEPS entry is a
@@ -287,17 +313,14 @@ DEPS_LIST=()
 for entry in ${ENC_ARG_DEPS:-}; do
     dep_cat="${entry%%/*}"
     dep_name="${entry#*/}"
-    if [[ "$entry" != */* || "$dep_name" == */* ]]; then
-        die "DEPS takes entries <category>/<name>, separated by spaces: $(shown "$entry")"
-    fi
-    found=0
-    while IFS= read -r line; do
-        if [[ "$line" == "$dep_cat" ]]; then found=1; fi
-    done <<< "$CATEGORIES"
-    [[ "$found" == 1 ]] ||
-        die "DEPS: not a category of common/scripts/hdl_categories.conf: $(shown "$entry")"
-    name_ok "$dep_name" ||
-        die "DEPS: the name must be a letter, then letters, digits, _, and no reserved name of the tree: $(shown "$entry")"
+    status=0
+    enc_entry_check "$entry" "$CATEGORIES" || status=$?
+    case "$status" in
+        0) ;;
+        2) die "DEPS: not a category of common/scripts/hdl_categories.conf: $(shown "$entry")" ;;
+        3) die "DEPS: the name must be a letter, then letters, digits, _, and no reserved name of the tree: $(shown "$entry")" ;;
+        *) die "DEPS takes entries <category>/<name>, separated by spaces: $(shown "$entry")" ;;
+    esac
     for seen in ${DEPS_LIST[@]+"${DEPS_LIST[@]}"}; do
         [[ "$seen" != "$entry" ]] || die "DEPS names $entry twice."
     done
@@ -438,7 +461,7 @@ find_leftovers() {
     while IFS= read -r -d '' path; do
         base="${path#"$DEST"/}"
         [[ "$base" != "$path" && "$base" != */* ]] || continue
-        [[ "$base" =~ $LEFTOVER_RULE ]] || continue
+        enc_result_ok "$base" "$ENC_NAME" "$LANG_DIR" || continue
         [[ "$RESULT_SET" != *" $base "* ]] || continue
         printf '%s\n' "$base" >> "$WORK/dest_names.txt"
     done < "$WORK/dest.txt"
@@ -485,7 +508,7 @@ is_design() {
 DEP_FILES=()
 DEP_INCS=()
 check_deps() {
-    local entry lang rel dir path base rule numbered
+    local entry lang rel dir path base numbered
     DEP_FILES=()
     DEP_INCS=()
     [[ "$WHOLE" == 1 ]] || return 0
@@ -502,16 +525,11 @@ check_deps() {
             [[ ! -s "$WORK/dep_links.txt" ]] || die "DEPS $entry: symbolic link below $rel/"
             find "$dir" -type f -print0 > "$WORK/dep_found.txt" 2>/dev/null ||
                 die "DEPS $entry: cannot read every directory below $rel/."
-            if [[ "$lang" == v_src ]]; then
-                rule="^u_${entry#*/}_[0-9][0-9][0-9]\\.(v|sv)\$"
-            else
-                rule="^u_${entry#*/}_[0-9][0-9][0-9]\\.(vhd|vhdl)\$"
-            fi
             : > "$WORK/dep_files.txt"
             : > "$WORK/dep_incs.txt"
             while IFS= read -r -d '' path; do
                 base="${path#"$dir"/}"
-                if [[ "$base" =~ $rule ]]; then
+                if enc_result_ok "$base" "${entry#*/}" "$lang"; then
                     is_envelope "$path" || die "DEPS $entry: not an encrypted file: $rel/$base"
                     printf '%s\n' "$path" >> "$WORK/dep_files.txt"
                 elif [[ "$lang" == v_src && ( "$base" == *.[vV][hH] || "$base" == *.[sS][vV][hH] ) ]]; then
@@ -572,6 +590,10 @@ read_place() {
             *.[vV]|*.[sS][vV]|*.[vV][hH][dD]|*.[vV][hH][dD][lL]|*.[vV][hH]|*.[sS][vV][hH]) ;;
             *) continue ;;
         esac
+        # The generated wrapper in v_src/ of a VHDL run.
+        if [[ "$WRAPPER_LEFT" == 1 && "$path" == "$WRAPPER_PATH" ]]; then
+            continue
+        fi
         if [[ ! "$name" =~ $FILE_PATTERN || "$name" == *//* || "/$name/" == */../* ]]; then
             echo "[INFO] Not read for $CONF_NAME (an HDL file name with other characters than A-Z a-z 0-9 _ . -): $(shown "$rel")/"
             return 0
@@ -747,6 +769,9 @@ if [[ "$IS_DIR" == 1 ]]; then
     sort "$WORK/found.txt" > "$WORK/sorted.txt"
     while IFS= read -r path; do
         [[ "$path" == "$IP_DIR"/* ]] || die "Unexpected name below the directory."
+        if is_wrapper "${path#"$IP_DIR"/}"; then
+            continue
+        fi
         add_file "${path#"$IP_DIR"/}"
     done < "$WORK/sorted.txt"
 else
@@ -769,6 +794,9 @@ DESIGN=()
 while IFS= read -r path; do
     [[ "$path" == "$IP_DIR"/* ]] || die "Unexpected name below the directory."
     rel="${path#"$IP_DIR"/}"
+    if is_wrapper "$rel"; then
+        continue
+    fi
     if is_design "$rel"; then
         if [[ ! "$rel" =~ $FILE_PATTERN || "$rel" == *//* || "/$rel/" == */../* ]]; then
             die "HDL file name with other characters than A-Z a-z 0-9 _ . - below the IP directory."
@@ -804,6 +832,15 @@ for rel in "${FILES[@]}"; do
     RESULTS+=("$result")
 done
 echo "[INFO] Design files become u_${ENC_NAME}_<NNN>.<ext>: NNN is the position of the file in the sorted order (LC_ALL=C) of the ${#DESIGN[@]} design file(s) below $SRC_REL/, so it shifts when a design file is added or removed; headers keep their names."
+if [[ "$WRAPPER_LEFT" == 1 && ( "$LANG_DIR" == v_src || "$WHOLE" == 1 ) ]]; then
+    if [[ "$KIND" == private ]]; then
+        # make ip writes the wrapper of a private IP into its project,
+        # never here: this one is a copy or a leftover of make ip-private.
+        echo "[WARNING] Left out: $WRAPPER_REL has the mark of the top wrapper that make ip generates, but make ip never writes a wrapper below src/hdl/private/ (a copy, or one that make ip-private carried along): it is not encrypted, numbered, or read for the top information; remove it."
+    else
+        echo "[INFO] Left out: $WRAPPER_REL is the top wrapper that make ip generates (its first line is the mark): it is not encrypted, numbered, or read for the top information."
+    fi
+fi
 
 for result in "${RESULTS[@]}"; do
     check_target "$result"
@@ -830,7 +867,7 @@ if [[ "$WHOLE" != 1 && -d "$DEST" ]] &&
     while IFS= read -r -d '' path; do
         entry="${path#"$DEST"/}"
         [[ "$entry" != "$path" && "$entry" != */* ]] || continue
-        if [[ "$entry" =~ $LEFTOVER_RULE ]]; then
+        if enc_result_ok "$entry" "$ENC_NAME" "$LANG_DIR"; then
             numbered=$((numbered+1))
             entry="${entry#"u_${ENC_NAME}_"}"
             if [[ $((10#${entry%%.*})) -gt ${#DESIGN[@]} ]]; then

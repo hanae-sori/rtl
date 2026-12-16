@@ -25,7 +25,9 @@ set -euo pipefail
 #   they are (no encryption), so only the kinds import and ai are
 #   packaged, and every file of HDL_FILES must lie below the
 #   language directories of the workspace src/hdl/import/ or
-#   src/hdl/ai/. The headers (.vh .svh) directly in the include/ of
+#   src/hdl/ai/. The top is a plain Verilog wrapper: HDL_FILES must
+#   hold a file <HDL_TOP>.v (make ip generates <ip_name>_wrapper.v).
+#   The headers (.vh .svh) directly in the include/ of
 #   the IP are given to Vivado with them. A standalone driver
 #   (src/fw/<kind>/<category>/<ip_name>/standalone/data and src)
 #   becomes drivers/<ip_name>_v<major>_<minor>/ of the package.
@@ -272,6 +274,13 @@ for f in "$@"; do
     [[ "$abs" != *"$NL"* ]] || die "HDL file name with a line break: $f"
     FILES="$FILES$abs$NL"
 done
+
+# The packaged top is a plain Verilog wrapper (DESIGN_RULES.md, Source
+# Tree): HDL_FILES must hold a file named <HDL_TOP>.v.
+case "$NL$FILES" in
+    *"/$TOP.v$NL"*) ;;
+    *) die "HDL_FILES holds no file $TOP.v of HDL_TOP: the packaged top is a plain Verilog wrapper. make ip NAME=$NAME CATEGORY=$CATEGORY KIND=$KIND STEP=wrapper generates ${NAME}_wrapper.v; then set HDL_TOP := ${NAME}_wrapper and add that file to HDL_FILES in the project Makefile." ;;
+esac
 
 # Headers of the IP (directly in its include/; hidden files are
 # left out). The directory is below import/ or ai/ by its name, so

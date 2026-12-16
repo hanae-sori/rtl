@@ -861,14 +861,11 @@ EOF
         done
 
         # A top module that imports a package of the run: the package
-        # is no candidate (measured), so no TOP is needed.
+        # is no candidate (measured), so no TOP is needed. Its file
+        # sorts after the one of the top (<ip>.sv, <ip>_pkg.sv): the
+        # tool updates the compile order.
         D="$(case_dir pkg)"
         fixture "$D/plain/u_pg_001.sv" <<'EOF'
-package dev_pkg;
-    localparam int unsigned DEV_W = 4;
-endpackage
-EOF
-        fixture "$D/plain/u_pg_002.sv" <<'EOF'
 `default_nettype none
 module dev_ptop
     import dev_pkg::*;
@@ -879,6 +876,11 @@ module dev_ptop
     assign p_o = ^d_i;
 endmodule
 `default_nettype wire
+EOF
+        fixture "$D/plain/u_pg_002.sv" <<'EOF'
+package dev_pkg;
+    localparam int unsigned DEV_W = 4;
+endpackage
 EOF
         args "$D" "lang v_src" "file $D/plain/u_pg_001.sv" "file $D/plain/u_pg_002.sv"
         run_tool "$D"

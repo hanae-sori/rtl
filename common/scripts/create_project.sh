@@ -13,7 +13,7 @@ set -euo pipefail
 # overwritten. Compatible with macOS Bash 3.2.
 #
 # Usage:
-#   create_project.sh ip <name> <fpga_part> <category> [kind]
+#   create_project.sh ip <name> <fpga_part> <category> [kind] "" [<enc>] [<step>]
 #   create_project.sh project <name> <board> "" "" [<local>]
 #
 # ip      : ip_projects/<kind>/<category>/<name>/, and in the
@@ -63,6 +63,34 @@ set -euo pipefail
 #           HDL directory that is to be created (src, src/hdl,
 #           src/hdl/private, the language directory, the category)
 #           stops the run before anything is created.
+#           An existing project of the same kind and category is
+#           continued: the missing source directories are created, and
+#           no existing file changes except the wrapper; a part (PART)
+#           or an enc (ENC) that differs from the project refuses the
+#           run before any change (without PART, a part that cannot be
+#           read is shown as unknown). Then the top wrapper
+#           <name>_wrapper.v is generated new (ip_wrapper.sh, which
+#           runs make_wrapper.sh): for the kind private from the top
+#           information u_<name>_top.conf of the encrypted results
+#           named by ENC_IPS of the project Makefile (enc:
+#           "<category>/<name> ...", written there at creation; default
+#           <category>/<name>, refused for a name that make encryption
+#           does not take) into the project's src/hdl/enc/v_src/; for
+#           ai and import from the sources with
+#           common/tcl/hdl_top_info.tcl (Vivado) into
+#           src/hdl/<kind>/v_src/<category>/<name>/. A symbolic link on
+#           the way from the workspace root to that directory, and a
+#           file of the wrapper's name that make ip did not generate,
+#           stop the run before any change. When the inputs are not
+#           there yet, the run says what to do and ends with exit 0
+#           without a wrapper; when the wrapper step fails on what is
+#           there, it ends with exit 1 after the rest of the run (Top
+#           wrapper below). step: empty (up
+#           to the wrapper, and a line that the build step, packaging
+#           and release, is NOT IMPLEMENTED), wrapper (up to the
+#           wrapper); build is refused (NOT IMPLEMENTED). enc and step
+#           are refused for the shared project, enc for ai and import.
+#           A shared project (name common) that exists stops the run.
 # project : projects/<name>/ and src/app/<name>/. With local 1 the
 #           project stays local: its name is added to the local list
 #           common/scripts/local_projects.conf (read through
@@ -89,6 +117,9 @@ shopt -u nocasematch
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RTL_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# The rules of the names of encrypted results (enc_name_ok,
+# enc_entry_check).
+source "$SCRIPT_DIR/enc_names.sh"
 
 TYPE="${1:-}"
 NAME="${2:-}"
@@ -96,6 +127,8 @@ OPTION="${3:-}"
 CATEGORY="${4:-}"
 KIND="${5:-}"
 LOCAL="${6:-}"
+ENC="${7:-}"
+STEP="${8:-}"
 
 DEFAULT_IP_PART="xc7z020clg484-1"
 # The kinds, also listed in check_hdl_tree.sh, common/make/ip.mk,
@@ -118,6 +151,7 @@ die() { echo "[ERROR] $*"; exit 1; }
 
 usage() {
     echo "Usage: make ip NAME=<name> CATEGORY=<category> [KIND=<kind>] [PART=<fpga_part>]"
+    echo "               [ENC=\"<category>/<name> ...\"] [STEP=wrapper]"
     echo "       make project NAME=<name> BOARD=<board> [LOCAL=1]"
     exit 1
 }
@@ -138,6 +172,163 @@ read_categories() {
 # Prints the allowed values after an error line.
 list_values() {
     printf '  %s\n' "$@"
+}
+
+lower() { printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z'; }
+
+# enc_entries <text> <what>: checks a list of <category>/<name> entries
+# (ENC of the command line, ENC_IPS of a project Makefile) and sets
+# ENTRIES to them, one space between them. <category>: a name of the
+# category list; <name>: the rule of NAME of make encryption
+# (enc_name_ok of enc_names.sh): a letter, then letters, digits, _, and
+# no reserved name of the tree in any letter case. No entry twice
+# (letter case ignored).
+ENC_CHARS="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/ "$'\t'
+ENTRIES=""
+enc_entries() {
+    local text="$1" what="$2" entry value list status seen=" " words=()
+    ENTRIES=""
+    if [[ "$text" == *[!"$ENC_CHARS"]* ]]; then
+        die "$what holds a character other than A-Z a-z 0-9 _ / and blanks; nothing was changed."
+    fi
+    list="$(printf '%s\n' "${CATEGORIES[@]}")"
+    read -r -a words <<< "$text"
+    for entry in ${words[@]+"${words[@]}"}; do
+        status=0
+        enc_entry_check "$entry" "$list" || status=$?
+        case "$status" in
+            0) ;;
+            2)
+                echo "[ERROR] $what: unknown category '${entry%%/*}' in '$entry'. Allowed categories:"
+                list_values "${CATEGORIES[@]}"
+                exit 1 ;;
+            3) die "$what: '$entry': ${entry#*/} is not a name that make encryption takes (a letter, then letters, digits, _; no reserved name of the tree); nothing was changed." ;;
+            *) die "$what: '$entry' is not <category>/<name>; nothing was changed." ;;
+        esac
+        value="$(lower "$entry")"
+        if [[ "$seen" == *" $value "* ]]; then
+            die "$what names '$entry' twice; nothing was changed."
+        fi
+        seen="$seen$value "
+        ENTRIES="${ENTRIES:+$ENTRIES }$entry"
+    done
+}
+
+# makefile_value <Makefile> <variable>: reads the definitions of a
+# variable in the text of a project Makefile (make is not run). MK_DEFS:
+# the number of lines that define it (any assignment operator, also
+# after export or override); MK_PLAIN is 1 and MK_VALUE its value (a
+# comment and the blanks around it removed) when there is one such
+# line and it is plain: '<variable> := <value>' or '<variable> =
+# <value>' without $ or a continuation.
+makefile_value() {
+    local file="$1" var="$2" defs status=0
+    MK_DEFS=0
+    MK_VALUE=""
+    MK_PLAIN=""
+    defs="$(grep -E "^[[:blank:]]*((export|override)[[:blank:]]+)*$var[[:blank:]]*(:::|::|[:?+!])?=" "$file")" || status=$?
+    case "$status" in
+        0) ;;
+        1) return 0 ;;
+        *) die "Cannot read ${file#"$RTL_ROOT"/}; nothing was changed." ;;
+    esac
+    MK_DEFS="$(printf '%s\n' "$defs" | grep -c .)" || MK_DEFS=0
+    [[ "$MK_DEFS" == 1 && "$defs" =~ ^$var[[:blank:]]*:?=(.*)$ ]] || return 0
+    MK_VALUE="${BASH_REMATCH[1]%%#*}"
+    if [[ "$MK_VALUE" == *'$'* || "$MK_VALUE" == *\\* ]]; then
+        MK_VALUE=""
+        return 0
+    fi
+    MK_VALUE="${MK_VALUE#"${MK_VALUE%%[![:blank:]]*}"}"
+    MK_VALUE="${MK_VALUE%"${MK_VALUE##*[![:blank:]]}"}"
+    MK_PLAIN=1
+}
+
+# read_project: the settings of an existing IP project that make ip
+# continues: its part (vivado/config.tcl), ENC_IPS (private) or
+# HDL_TOP (ai, import) of its Makefile. A part or an ENC that differs
+# from the project, and settings it cannot read, refuse the run before
+# any change; without PART, a part that cannot be read is shown as
+# unknown.
+read_project() {
+    local lines proj_part
+    if [[ -L "$DEST" || ! -d "$DEST" || -L "$DEST/Makefile" || ! -f "$DEST/Makefile" ]]; then
+        die "Project already exists: ${DEST#"$RTL_ROOT"/} is not an IP project that make ip can continue (no regular Makefile); nothing was changed."
+    fi
+    lines="$(grep -E '^[[:blank:]]*set[[:blank:]]+FPGA_PART([[:blank:]]|$)' "$DEST/vivado/config.tcl" 2>/dev/null)" ||
+        lines=""
+    if [[ "$lines" =~ ^set\ FPGA_PART[[:blank:]]+([A-Za-z0-9][A-Za-z0-9-]*)[[:blank:]]*$ ]]; then
+        proj_part="${BASH_REMATCH[1]}"
+    elif [[ -n "$OPTION" ]]; then
+        die "Cannot tell the FPGA part of the project (one line 'set FPGA_PART <part>' in ${DEST#"$RTL_ROOT"/}/vivado/config.tcl); nothing was changed."
+    else
+        proj_part="unknown"
+    fi
+    if [[ -n "$OPTION" && "$OPTION" != "$proj_part" ]]; then
+        die "PART=$OPTION differs from the FPGA part of the project ($proj_part): make ip changes no setting of an existing project; nothing was changed."
+    fi
+    PART="$proj_part"
+    if [[ "$KIND" == private ]]; then
+        makefile_value "$DEST/Makefile" ENC_IPS
+        if [[ "$MK_DEFS" == 0 || ( -n "$MK_PLAIN" && -z "$MK_VALUE" ) ]]; then
+            enc_name_ok "$NAME" ||
+                die "${DEST#"$RTL_ROOT"/}/Makefile names no ENC_IPS, and the IP name $NAME cannot name encrypted results (a letter, then letters, digits, _; no reserved name of the tree): add the line 'ENC_IPS := $CATEGORY/<name>' with the name of the results of make encryption; nothing was changed."
+            ENC_IPS="$CATEGORY/$NAME"
+            ENC_NOTE="[INFO] The project Makefile names no ENC_IPS: the encrypted results are taken from $ENC_IPS."
+        elif [[ -n "$MK_PLAIN" ]]; then
+            enc_entries "$MK_VALUE" "ENC_IPS of ${DEST#"$RTL_ROOT"/}/Makefile"
+            ENC_IPS="$ENTRIES"
+        else
+            die "ENC_IPS of ${DEST#"$RTL_ROOT"/}/Makefile is not one plain line 'ENC_IPS := <category>/<name> ...'; nothing was changed."
+        fi
+        if [[ -n "$ENC" && "$ENC" != "$ENC_IPS" ]]; then
+            die "ENC=\"$ENC\" differs from ENC_IPS of the project ($ENC_IPS): make ip changes no setting of an existing project; edit ENC_IPS in its Makefile, or leave ENC out; nothing was changed."
+        fi
+    else
+        # WRAP_TOP - : HDL_TOP is not one plain line (the wrapper step
+        # fails on it).
+        makefile_value "$DEST/Makefile" HDL_TOP
+        if [[ -n "$MK_PLAIN" && "$MK_VALUE" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            WRAP_TOP="$MK_VALUE"
+        elif [[ "$MK_DEFS" != 0 && ! ( -n "$MK_PLAIN" && -z "$MK_VALUE" ) ]]; then
+            WRAP_TOP=-
+        fi
+    fi
+}
+
+# ============================================================
+# Top wrapper
+# ============================================================
+# After the project and its source directories: the top wrapper
+# <name>_wrapper.v (WRAP_FILE), made by ip_wrapper.sh (make_wrapper.sh
+# generates its text) from the top information of the IP. When
+# something is simply not there yet (no sources, no encrypted results
+# of an entry, no top information file, Vivado disabled), the step says
+# why and what to do, makes no wrapper, and the run ends with exit 0.
+# When the step fails on what is there (a refused or doubled top
+# information file, a symbolic link, a name clash, a failed tool run),
+# it says why with an [ERROR] line and makes no wrapper (ip_wrapper.sh
+# exit 1); the run does the rest and ends with exit 1 after a last line
+# that says that the project itself was created or continued
+# (WRAP_FAILED). A wrapper made before is left as it is in both cases.
+WRAP_FAILED=""
+
+# shown_path <path>: relative to the workspace root below it, else
+# absolute.
+shown_path() {
+    case "$1" in
+        "$RTL_ROOT"/*) printf '%s' "${1#"$RTL_ROOT"/}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# The make ip command that generates the wrapper again.
+wrapper_command() {
+    local cmd="make ip NAME=$NAME CATEGORY=$CATEGORY"
+    if [[ "$KIND" != private ]]; then
+        cmd="$cmd KIND=$KIND"
+    fi
+    printf '%s STEP=wrapper' "$cmd"
 }
 
 # Workspace source directories are created before the install.
@@ -228,6 +419,13 @@ PART=""
 # the IP template.
 SHARED=""
 OVERLAY=""
+# EXISTING: 1 when make ip continues the existing project of the IP.
+# ENC_IPS (private) and WRAP_TOP (ai, import): where the top wrapper
+# takes its top from (set below for an IP).
+EXISTING=""
+ENC_NOTE=""
+ENC_IPS=""
+WRAP_TOP=""
 
 case "$TYPE" in
     ip)
@@ -274,14 +472,45 @@ case "$TYPE" in
             list_values "${KINDS[@]}"
             exit 1
         fi
+        # STEP: make ip runs up to the top wrapper of the IP; STEP=wrapper
+        # ends there, without STEP a line says that the build step
+        # (packaging and release) is NOT IMPLEMENTED.
+        case "$STEP" in
+            ""|wrapper) ;;
+            build) die "STEP=build: the build step of make ip (packaging and release) is NOT IMPLEMENTED; nothing was changed." ;;
+            *)
+                echo "[ERROR] Unknown STEP: '$STEP'. Allowed: wrapper (build: NOT IMPLEMENTED)"
+                exit 1 ;;
+        esac
+        # ENC: the directories of the encrypted results of a private IP,
+        # <category>/<name> below src/hdl/enc/{v_src,vhd_src}/, the
+        # first one with the top (ENC_IPS of the project Makefile).
+        enc_entries "$ENC" ENC
+        ENC="$ENTRIES"
+        if [[ -n "$SHARED" && -n "$ENC$STEP" ]]; then
+            die "ENC and STEP apply to an IP, not to the shared project of a category (NAME=common); nothing was changed."
+        fi
+        if [[ -n "$ENC" && "$KIND" != private ]]; then
+            die "ENC applies to KIND=private only (the encrypted results of a private IP); KIND=$KIND takes the top of its wrapper from its sources; nothing was changed."
+        fi
+        DEST="$RTL_ROOT/ip_projects/$KIND/$CATEGORY/$NAME"
         # An IP name is used once in the workspace: an IP project of
-        # that name below any kind and category, or at the former
-        # place ip_projects/<name>/, refuses it. The shared project
+        # that name below another kind or category, or at the former
+        # place ip_projects/<name>/, refuses it; the project of this
+        # kind and category is continued (EXISTING). The shared project
         # is one per kind and category: only its own place counts
         # (checked below).
         if [[ -z "$SHARED" ]]; then
             for other in "$RTL_ROOT/ip_projects/$NAME" "$RTL_ROOT"/ip_projects/*/*/"$NAME"; do
-                if [[ -e "$other" || -L "$other" ]]; then
+                if [[ "$other" == "$DEST" ]]; then
+                    if [[ -e "$other" || -L "$other" ]]; then
+                        EXISTING=1
+                    fi
+                elif [[ -e "$other" || -L "$other" ]]; then
+                    rel="${other#"$RTL_ROOT"/ip_projects/}"
+                    if [[ "$rel" == */*/* ]]; then
+                        echo "[INFO] make ip continues an existing IP project only with its own kind and category: KIND=${rel%%/*} CATEGORY=$(rel="${rel#*/}"; printf '%s' "${rel%%/*}")."
+                    fi
                     die "Project already exists: $other"
                 fi
             done
@@ -328,7 +557,6 @@ case "$TYPE" in
                 fi
             done <<< "$list"
         fi
-        DEST="$RTL_ROOT/ip_projects/$KIND/$CATEGORY/$NAME"
         TEMPLATE="$RTL_ROOT/common/templates/ip_project"
         if [[ -n "$SHARED" ]]; then
             OVERLAY="$RTL_ROOT/common/templates/ip_project_common"
@@ -336,6 +564,19 @@ case "$TYPE" in
         PART="${OPTION:-$DEFAULT_IP_PART}"
         [[ "$PART" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] ||
             die "Invalid FPGA part: '$PART'"
+        # ENC_IPS of a private IP and HDL_TOP of an ai or import IP: from
+        # ENC (default <category>/<name>) and the default top <name> for
+        # a new project; from the project Makefile for an existing one,
+        # whose part, ENC_IPS and HDL_TOP stay as they are.
+        # The default entry <category>/<name> needs a name that make
+        # encryption takes.
+        ENC_IPS="${ENC:-$CATEGORY/$NAME}"
+        WRAP_TOP="$NAME"
+        if [[ -n "$EXISTING" ]]; then
+            read_project
+        elif [[ "$KIND" == private && -z "$SHARED" && -z "$ENC" ]] && ! enc_name_ok "$NAME"; then
+            die "The IP name $NAME cannot name encrypted results (a letter, then letters, digits, _; no reserved name of the tree), so it is no default for ENC_IPS: give ENC=\"$CATEGORY/<name>\" with the name of the results of make encryption; nothing was changed."
+        fi
         ;;
     project)
         DEST="$RTL_ROOT/projects/$NAME"
@@ -388,7 +629,7 @@ if [[ -n "$OVERLAY" ]]; then
     done
 fi
 
-if [[ -e "$DEST" || -L "$DEST" ]]; then
+if [[ -z "$EXISTING" && ( -e "$DEST" || -L "$DEST" ) ]]; then
     die "Project already exists: $DEST"
 fi
 
@@ -421,6 +662,25 @@ if [[ "$TYPE" == ip && "$KIND" == private ]]; then
             done
         done
     fi
+fi
+
+# WRAP_FILE: the top wrapper <name>_wrapper.v of an IP (not of the
+# shared project), the only existing file that make ip replaces: in
+# the project's src/hdl/enc/v_src/ for the kind private (nothing is
+# written below src/hdl/private/ or the shared src/hdl/enc/), in the
+# IP's src/hdl/<kind>/v_src/<category>/<name>/ for ai and import. A
+# symbolic link on the way from the workspace root to that directory,
+# and a file of that name that make ip did not generate (its first
+# line is not the mark of make_wrapper.sh), stop the run here, before
+# any change (ip_wrapper.sh check prints the [ERROR] line).
+WRAP_FILE=""
+if [[ "$TYPE" == ip && -z "$SHARED" ]]; then
+    if [[ "$KIND" == private ]]; then
+        WRAP_FILE="$DEST/src/hdl/enc/v_src/${NAME}_wrapper.v"
+    else
+        WRAP_FILE="$RTL_ROOT/src/hdl/$KIND/v_src/$CATEGORY/$NAME/${NAME}_wrapper.v"
+    fi
+    bash "$SCRIPT_DIR/ip_wrapper.sh" check "$KIND" "$CATEGORY" "$NAME" || exit 1
 fi
 
 # A project that the repository would ignore as a whole (for
@@ -481,26 +741,40 @@ if [[ -n "$top" && "$(cd "$top" && pwd -P)" == "$(cd "$RTL_ROOT" && pwd -P)" ]];
     fi
 fi
 
-command -v tree >/dev/null 2>&1 || die "tree command not found."
+if [[ -z "$EXISTING" ]]; then
+    command -v tree >/dev/null 2>&1 || die "tree command not found."
+fi
 
 # ============================================================
 # Template rendering
 # ============================================================
 
+# A line that starts with @IF_PRIVATE@ is kept (without that mark)
+# for an IP of the kind private only: ENC_IPS has no reader for the
+# other kinds, whose wrapper comes from their sources.
 render() {
     local line
     while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == @IF_PRIVATE@* ]]; then
+            [[ "$TYPE" == ip && "$KIND" == private && -z "$SHARED" ]] || continue
+            line="${line#@IF_PRIVATE@}"
+        fi
         line="${line//@NAME@/$NAME}"
         line="${line//@TYPE@/$TYPE}"
         line="${line//@BOARD@/$BOARD}"
         line="${line//@PART@/$PART}"
         line="${line//@KIND@/$KIND}"
         line="${line//@CATEGORY@/$CATEGORY}"
+        line="${line//@ENC_IPS@/$ENC_IPS}"
         printf '%s\n' "$line"
     done < "$1"
 }
 
-echo "[INFO] Creating ${TYPE}: ${NAME}"
+if [[ -n "$EXISTING" ]]; then
+    echo "[INFO] Continuing ${TYPE}: ${NAME} (the project exists: make ip creates what is missing and generates the wrapper; it changes no other existing file)"
+else
+    echo "[INFO] Creating ${TYPE}: ${NAME}"
+fi
 
 PARENT="$(dirname "$DEST")"
 
@@ -610,42 +884,45 @@ if [[ "$TYPE" == project && -n "$REGISTER" ]]; then
     fi
 fi
 
-mkdir -p "$PARENT"
-STAGE="$(mktemp -d "$PARENT/.${NAME}.XXXXXX")"
+# An existing project gets no file of the template.
+if [[ -z "$EXISTING" ]]; then
+    mkdir -p "$PARENT"
+    STAGE="$(mktemp -d "$PARENT/.${NAME}.XXXXXX")"
 
-# The shared project is not packaged: no package/; a file of the
-# overlay replaces the template file of the same path.
-while IFS= read -r rel; do
-    rel="${rel#./}"
-    src="$TEMPLATE/$rel"
-    if [[ -n "$OVERLAY" ]]; then
-        [[ "$rel" != package/* ]] || continue
-        if [[ -f "$OVERLAY/$rel" ]]; then
-            src="$OVERLAY/$rel"
+    # The shared project is not packaged: no package/; a file of the
+    # overlay replaces the template file of the same path.
+    while IFS= read -r rel; do
+        rel="${rel#./}"
+        src="$TEMPLATE/$rel"
+        if [[ -n "$OVERLAY" ]]; then
+            [[ "$rel" != package/* ]] || continue
+            if [[ -f "$OVERLAY/$rel" ]]; then
+                src="$OVERLAY/$rel"
+            fi
         fi
+        mkdir -p "$STAGE/$(dirname "$rel")"
+        render "$src" > "$STAGE/$rel"
+    done < <(cd "$TEMPLATE" && find . -type f | sort)
+
+    if grep -rnE '@[A-Z][A-Z_]*@' "$STAGE"; then
+        die "Unresolved template placeholders (see above)."
     fi
-    mkdir -p "$STAGE/$(dirname "$rel")"
-    render "$src" > "$STAGE/$rel"
-done < <(cd "$TEMPLATE" && find . -type f | sort)
 
-if grep -rnE '@[A-Z][A-Z_]*@' "$STAGE"; then
-    die "Unresolved template placeholders (see above)."
+    # ========================================================
+    # TREE.md
+    # ========================================================
+
+    # TREE.md lists only what the repository can track
+    # (print_tree.sh, same rule as 'make tree'); it lists itself.
+    touch "$STAGE/TREE.md"
+    {
+        echo "# ${NAME} Directory Structure"
+        echo
+        echo '~~~text'
+        "$SCRIPT_DIR/print_tree.sh" "$STAGE"
+        echo '~~~'
+    } > "$STAGE/TREE.md"
 fi
-
-# ============================================================
-# TREE.md
-# ============================================================
-
-# TREE.md lists only what the repository can track (print_tree.sh,
-# same rule as 'make tree'); it lists itself.
-touch "$STAGE/TREE.md"
-{
-    echo "# ${NAME} Directory Structure"
-    echo
-    echo '~~~text'
-    "$SCRIPT_DIR/print_tree.sh" "$STAGE"
-    echo '~~~'
-} > "$STAGE/TREE.md"
 
 # ============================================================
 # Workspace source directories
@@ -665,14 +942,16 @@ fi
 # Install
 # ============================================================
 
-# mktemp creates the stage with mode 700; apply the umask mode.
-chmod "$(printf '%03o' $(( 0777 & ~0$(umask) )))" "$STAGE"
+if [[ -z "$EXISTING" ]]; then
+    # mktemp creates the stage with mode 700; apply the umask mode.
+    chmod "$(printf '%03o' $(( 0777 & ~0$(umask) )))" "$STAGE"
 
-# Only messages follow the move.
-if [[ -e "$DEST" || -L "$DEST" ]]; then
-    die "Project already exists: $DEST"
+    # Only messages and the wrapper follow the move.
+    if [[ -e "$DEST" || -L "$DEST" ]]; then
+        die "Project already exists: $DEST"
+    fi
+    mv "$STAGE" "$DEST"
 fi
-mv "$STAGE" "$DEST"
 STAGE=""
 REGISTERED=""
 SRC_DIRS=()
@@ -718,9 +997,35 @@ else
     echo "[INFO] projects/$NAME/ and src/app/$NAME/ are uploaded with the repository (LOCAL=1 keeps a project local)."
 fi
 
+# The top wrapper (STEP=wrapper ends here; without STEP the build
+# step would follow).
+if [[ -n "$WRAP_FILE" ]]; then
+    if [[ "$KIND" == private ]]; then
+        if [[ -n "$ENC_NOTE" ]]; then
+            echo "$ENC_NOTE"
+        fi
+        bash "$SCRIPT_DIR/ip_wrapper.sh" make private "$CATEGORY" "$NAME" "$ENC_IPS" "$HDL_BASE" ||
+            WRAP_FAILED=1
+    else
+        bash "$SCRIPT_DIR/ip_wrapper.sh" make "$KIND" "$CATEGORY" "$NAME" "$WRAP_TOP" ||
+            WRAP_FAILED=1
+    fi
+    if [[ -z "$STEP" ]]; then
+        echo "[INFO] The build step of make ip (packaging and release) is NOT IMPLEMENTED: make ip ends after the wrapper, as with STEP=wrapper."
+    fi
+fi
+
 echo
 echo "========================================"
-echo "Project created successfully."
+if [[ -n "$WRAP_FAILED" && -n "$EXISTING" ]]; then
+    echo "Project continued; its wrapper step failed."
+elif [[ -n "$WRAP_FAILED" ]]; then
+    echo "Project created; its wrapper step failed."
+elif [[ -n "$EXISTING" ]]; then
+    echo "Project continued successfully."
+else
+    echo "Project created successfully."
+fi
 echo "Type     : $TYPE"
 echo "Name     : $NAME"
 if [[ "$TYPE" == ip ]]; then
@@ -737,3 +1042,18 @@ else
 fi
 echo "Path     : $DEST"
 echo "========================================"
+
+# A wrapper step that failed on what is there: the project itself was
+# created or continued, the run ends with exit 1.
+if [[ -n "$WRAP_FAILED" ]]; then
+    if [[ -f "$WRAP_FILE" ]]; then
+        echo "[INFO] The wrapper of an earlier run is left as it is: $(shown_path "$WRAP_FILE")"
+    fi
+    if [[ -n "$EXISTING" ]]; then
+        what=continued
+    else
+        what=created
+    fi
+    echo "[ERROR] The project was $what, but its wrapper step failed (see the [ERROR] line above); remove the cause, then run $(wrapper_command)."
+    exit 1
+fi

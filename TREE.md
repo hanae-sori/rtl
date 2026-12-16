@@ -76,13 +76,16 @@
 │   │   ├── check_hdl_tree.sh
 │   │   ├── create_env.sh
 │   │   ├── create_project.sh
+│   │   ├── enc_names.sh
 │   │   ├── enc_top.sh
 │   │   ├── git_workflow.sh
 │   │   ├── hdl_categories.conf
 │   │   ├── hdl_categories.sh
 │   │   ├── ip_private.sh
+│   │   ├── ip_wrapper.sh
 │   │   ├── load_env.sh
 │   │   ├── local_projects.conf
+│   │   ├── make_wrapper.sh
 │   │   ├── print_tree.sh
 │   │   ├── private_paths.sh
 │   │   ├── private_root.sh
@@ -181,5 +184,5 @@
     └── tb
         └── common
 
-82 directories, 96 files
+82 directories, 99 files
 ~~~

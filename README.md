@@ -8,6 +8,10 @@ the development rules and TREE.md for the directory structure.
 ```bash
 make ip NAME=<ip_name> CATEGORY=<category> [KIND=<kind>] [PART=<fpga_part>]
                                               # ip_projects/<kind>/<category>/<ip_name>/
+make ip NAME=<ip_name> CATEGORY=<category> ENC="<category>/<name> ..."
+                                              # private IP: its encrypted results
+make ip NAME=<ip_name> CATEGORY=<category> [KIND=<kind>] STEP=wrapper
+                                              # again: the top wrapper only
 make ip NAME=common CATEGORY=<category> [KIND=<kind>]
                                               # shared project of a category
 make project NAME=<name> BOARD=<board> [LOCAL=1]
@@ -19,7 +23,9 @@ make test-ip-private                          # IP move regression test
 
 - Projects are created from `common/templates/ip_project/`
   and `common/templates/project/`. Existing projects are
-  never overwritten.
+  never overwritten: `make ip` continues the project of an
+  IP (see below), and every other existing project stops
+  the run.
 - `make ip` creates the IP project
   `ip_projects/<kind>/<category>/<ip_name>/` and the source
   directories of the IP in the workspace:
@@ -108,6 +114,155 @@ make test-ip-private                          # IP move regression test
   created. The IP name is checked for uniqueness against the
   IP projects of the worktree only, not against the source
   directories of the main checkout.
+- `make ip` on the existing project of an IP, with its own
+  `KIND` and `CATEGORY`, goes on instead of stopping: it
+  creates the source directories that are missing and the top
+  wrapper (below), and changes no other existing file; a file
+  of the template that was removed from the project is not
+  brought back. A `PART` or an `ENC` that differs from the
+  project stops the run before any change (given again and
+  equal, it is accepted; `make ip` changes no setting of a
+  project). When `vivado/config.tcl` of the project holds no
+  one line `set FPGA_PART <part>`, a run without `PART` goes on
+  and shows the part as unknown, and a run with `PART` stops
+  before any change. Another `KIND` or `CATEGORY` stops it as
+  before (an IP name is used once), and the output says which ones
+  continue the project. An existing shared project
+  (`NAME=common`) and an existing system project stop the run
+  as before.
+- `make ip` generates the top wrapper `<ip_name>_wrapper.v` of
+  an IP (`common/scripts/ip_wrapper.sh`, which has
+  `common/scripts/make_wrapper.sh` make the text), the plain
+  Verilog-2001 top of its package
+  (`common/rules/DESIGN_RULES.md`, Source Tree): a first line
+  that marks it as generated, the header of
+  `common/scripts/rtl_header.sh` with `<engineer>`,
+  the open parameters of the IP's top with their defaults
+  (`parameter integer`, `parameter real`, `parameter [W-1:0]`,
+  `parameter signed [W-1:0]` for a signed literal, a string
+  untyped), every port of the top in the order of the
+  top information (a packed array port is split into one port
+  per element, `<port>_<i>`, `<port>_<i>_<j>`, connected by a
+  concatenation in which element 0 is the least significant
+  part), and the instance `u_<top>`; no logic. A fixed
+  parameter is not passed on (the top keeps its default) and is
+  named in a comment. The text is made new at every run: a
+  hand edit is lost; an equal text leaves the file as it is,
+  and a changed one keeps its Create Date. A file of that name
+  whose first line is not the mark is never replaced: the run
+  stops before any change and names it, and the file is checked
+  again just before the write (a file put there in the moment
+  between that check and the rename is replaced). A symbolic
+  link on the way from the workspace root to the directory of
+  the wrapper (for `KIND=private` the project's
+  `src/hdl/enc/v_src/`, for `ai` and `import` the IP's
+  `v_src/` directory) stops the run before any change too, and
+  the real path of that directory is checked again before the
+  temporary file of the text is made there and before it is
+  renamed to the wrapper; the temporary file is removed on
+  every exit, also when the run is interrupted. The top
+  information comes from:
+  - `KIND=private`: the encrypted results of the IP below the
+    shared `src/hdl/enc/{v_src,vhd_src}/<category>/<name>/` of
+    the main checkout, also from a linked worktree (HDL
+    Encryption). `ENC_IPS := <category>/<name> ...` in the
+    project `Makefile` names their directories, the first one
+    with the top information `u_<name>_top.conf`;
+    `make ip ENC="<category>/<name> ..."` writes it at creation
+    (default `<category>/<ip_name>`). `ENC` comes from the
+    command line only, like `KIND`; each entry is a category of
+    the list and a name that `make encryption` takes as `NAME`
+    (`common/scripts/enc_names.sh` holds that rule for both
+    targets); it is refused for `ai`, `import`, and the shared
+    project. For an IP name that `make encryption` does not take
+    (a reserved name of the tree in any letter case, a letter
+    outside A-Z and a-z) there is no default: a new project
+    without `ENC` is refused before any change, and so is an
+    existing one without the line. `ENC_IPS` is uploaded with
+    the project: name no IP whose name must stay off GitHub.
+    `make ip` never changes `ENC_IPS` (edit it in the
+    `Makefile`); a project without the line (made by an earlier
+    `make ip`, or by `make ip-private`) takes the default. The
+    wrapper is made when every directory of `ENC_IPS` holds a
+    result `u_<name>_<NNN>.<ext>` (an extension of its language
+    directory; encrypted headers alone do not count) and the
+    first one a `u_<name>_top.conf` that
+    `common/scripts/enc_top.sh` accepts; it goes to the
+    project's `src/hdl/enc/v_src/` (not tracked). `make ip`
+    reads only the names of the results and that file, runs no
+    encryption, and writes nothing below the workspace
+    `src/hdl/enc/` or `src/hdl/private/` for the wrapper (it
+    creates the HDL directories of a private IP there when they
+    are missing, as before).
+  - `KIND=ai` and `KIND=import`: the design files of the IP in
+    place, `src/hdl/<kind>/v_src/<category>/<ip_name>/` (else
+    `vhd_src/`), read by `common/tcl/hdl_top_info.tcl` with
+    Vivado (`run_vivado.sh`; about one to three minutes per
+    run). The other language directory and the category's
+    `common/` of the same kind are further sources, the IP's and
+    the category's `include/` the include directories; the top
+    is `HDL_TOP` of the project `Makefile` (one plain line
+    `HDL_TOP := <module>`, default `<ip_name>`); when `HDL_TOP`
+    is the wrapper itself (`HDL_TOP := <ip_name>_wrapper`, the
+    top of the package), the top is the one that the generated
+    wrapper names in its Dependencies lines, and without a
+    wrapper the tool finds it. The advice of the tool is worded
+    for these settings (for example: remove the generated
+    wrapper, which names the top, instead of setting
+    `HDL_TOP`). The wrapper file is never one of the files
+    read. The files of the run lie in a temporary directory
+    outside every `src/hdl`, removed at the end; Vivado runs
+    there (also its temporary files), so nothing of it stays at
+    the workspace root; the Vivado log is
+    `local/logs/vivado/wrapper_<ip_name>_<time>_<pid>.log`
+    (`RTL_VIVADO_LOG_DIR`, a relative value taken from the
+    directory of the caller), named when the run fails. The
+    wrapper goes to `src/hdl/<kind>/v_src/<category>/<ip_name>/`
+    and is tracked there like the other files of an `ai` IP.
+    With `ENABLE_VIVADO=0` the run says that it needs Vivado.
+    Not detected, as for lint and simulation (IP Lint): an
+    `` `include `` that names a path into `src/hdl/private/`
+    (or an absolute path) and a hard link to a file there;
+    values of such a header could reach the tracked wrapper.
+
+  When no result or design file is there yet, the run says
+  where the sources go and which commands come next
+  (`make encryption` for each entry of `ENC_IPS`, then
+  `make ip ... STEP=wrapper`). When something else is simply
+  not there yet (a directory of `ENC_IPS` without results, no
+  `u_<name>_top.conf`, Vivado disabled), a `[WARNING]` or
+  `[INFO]` line says why. In these cases no wrapper is made, a
+  wrapper made before stays as it is, and the run ends with
+  exit status 0. When the wrapper step fails on what is there
+  (a refused `u_<name>_top.conf`, one in both language
+  directories, a symbolic link on the way to the sources or a
+  numbered result that is one, a directory of the wrapper that
+  became a symbolic link during the run or cannot be written,
+  an `HDL_TOP` line that is not plain, a generated wrapper whose
+  top cannot be read, a design file name that the tool cannot
+  take, a failed tool run or one that wrote no file, a name
+  that the wrapper would declare twice, a top of the wrapper's
+  name, a bound that names a parameter of type real or string
+  or a vector with x or z digits, a packed array port of more
+  than 4096 elements, a header without `<engineer>`), an
+  `[ERROR]` line says why, no wrapper is made, a
+  wrapper made before stays as it is, the rest of the run is
+  done (the project and its directories stay), and the run
+  ends with exit status 1 (through `make`, 2) after a last
+  `[ERROR]` line that says that the project was created or
+  continued and which command makes the wrapper.
+- `STEP` (command line only, like `KIND`): without it `make ip`
+  runs up to the wrapper and prints that the build step
+  (packaging and release) is NOT IMPLEMENTED; `STEP=wrapper`
+  ends after the wrapper without that line; `STEP=build` and
+  every other value are refused before any change. Limits: the
+  origin check of `ENC` and `STEP` has the limit of `KIND`
+  (`MAKEFLAGS`, `MAKEFILES`); the top information of an `ai` or
+  `import` IP takes no sources of another place (the run says
+  so when the top needs them), and a parameter that changes the
+  element counts of a port stays fixed. The wrapper of an
+  `import` IP lies in its IP directory: `make encryption` of
+  that directory leaves it out (HDL Encryption).
 - `make ip-private NAME=<ip_name>`
   (`common/scripts/ip_private.sh`) moves one IP of the kind
   `ai` or `import` to the kind `private`, one way: nothing
@@ -137,6 +292,12 @@ make test-ip-private                          # IP move regression test
      failed write leaves the `Makefile` unchanged.
 
   Missing parent directories of a destination are created.
+  The generated top wrapper of the IP (`<ip_name>_wrapper.v`,
+  see above) moves with step 1; below `src/hdl/private/`
+  `make encryption` leaves it out with a `[WARNING]` (HDL
+  Encryption), and `make ip` generates the wrapper of the
+  private IP in the project's `src/hdl/enc/v_src/`, so the user
+  removes the moved one.
   The target reads no content of a file below any `src/hdl`
   and prints names, counts, and paths only; it does not touch
   the git index (`make git-commit` records the deletions and
@@ -503,7 +664,9 @@ make test-private-root   # private_root.sh regression test
   design Add Module), each with `v_src/` and `vhd_src/`.
   `make encryption` writes nothing into a project's own
   `src/hdl/enc/`; that directory holds only a wrapper of the
-  project, where one exists. The encrypted
+  project: in an IP project of the kind `private` the top
+  wrapper that `make ip` generates (Project Generator). The
+  encrypted
   files of the IPs lie in the shared place
   `src/hdl/enc/<lang>/<category>/<name>/` of the main
   checkout (HDL Encryption). Rules:
@@ -1198,6 +1361,16 @@ make test-package             # Packaging regression test (workspace root)
   `IP_NAME`, and `IP_VERSION` (`<major>.<minor>`, digits), each
   as one plain `set` line; optional `IP_DISPLAY_NAME` and
   `IP_DESCRIPTION`.
+- The top of the package is a plain Verilog wrapper
+  (`common/rules/DESIGN_RULES.md`, Source Tree): `HDL_FILES`
+  must hold a file named `<HDL_TOP>.v`, else the target stops
+  before Vivado runs. `make ip` with `STEP=wrapper` (and the
+  `NAME`, `CATEGORY`, and `KIND` of the IP) generates
+  `<ip_name>_wrapper.v` in the IP's source directory (Project
+  Generator); then set `HDL_TOP := <ip_name>_wrapper` and add
+  that file to `HDL_FILES` (the next `make ip` takes the top
+  of the wrapper from the wrapper itself). The check goes by
+  the file name only.
 - The sources go into the package as they are: nothing is
   encrypted. So only the kinds `import` and `ai` are packaged.
   An IP below `ip_projects/private/` is refused, and so is
@@ -1327,9 +1500,11 @@ make test-enc-top                 # Top information regression test
   creates no wrapper and needs none. `make encryption`
   writes nothing into a project's own `src/hdl/enc/`; that
   directory holds only a wrapper of the project, where one
-  exists. Results of the earlier version of the target in a
-  project's `src/hdl/enc/<lang>/` (under the names of their
-  sources) are not moved: remove them by hand.
+  exists: the top wrapper of a private IP, which `make ip`
+  generates from the results and `u_<name>_top.conf`
+  (Project Generator). Results of the earlier version of the
+  target in a project's `src/hdl/enc/<lang>/` (under the names
+  of their sources) are not moved: remove them by hand.
 - Names: a design file (`.v .sv` below `v_src/`, `.vhd
   .vhdl` below `vhd_src/`) becomes `u_<name>_<NNN>.<ext>`,
   directly in the destination. `<ext>` is its extension in
@@ -1354,6 +1529,21 @@ make test-enc-top                 # Top information regression test
   output has one line that says how the numbers are given;
   once the list of a run is made, it names the results
   only, never a source design file.
+- The top wrapper that `make ip` generates for an `import` IP
+  (Project Generator), or that `make ip-private` moved below
+  `src/hdl/private/`, is no design file of a run: a file named
+  exactly `<ip_name>_wrapper.v` (the name of the IP directory)
+  directly in the `v_src/` directory of the IP whose first
+  line is the mark of `common/scripts/make_wrapper.sh` is not
+  copied, encrypted, numbered, counted for the warning of a
+  run on a part, or given to the top information (also not
+  as a source of a run on `vhd_src/`); one `[INFO]` line
+  names it, for the kind `private` a `[WARNING]` line that
+  says to remove it (`make ip` never writes a wrapper there:
+  it is a copy, or the one that `make ip-private` carried
+  along). A `FILE` that names it is refused. A file of
+  that name without the mark, or a marked file at another
+  place, is a design file like any other.
 - `<name>` is `NAME`, else the name of the IP directory.
   `NAME` comes from the make command line only: a value that
   is not empty and comes from anywhere else (the
@@ -1650,7 +1840,8 @@ make test-enc-top                 # Top information regression test
   `[INFO]` line says so); a generic that Vivado shows there as
   a vector, of an `unsigned` or an enumeration type for
   example, is a `vector` (the bits; the position of the
-  literal), which a Verilog wrapper passes on (measured).
+  literal), which a Verilog wrapper passes on (measured with
+  Vivado synthesis; the Vivado simulator NOT TESTED).
 - What the tool reads in place (never copied, never into the
   file): the other language directory of the same IP; the
   shared code of `src/hdl/private/{v_src,vhd_src}/common/` and
@@ -1743,7 +1934,10 @@ make test-enc-top                 # Top information regression test
   4096 elements in each; the order of the elements is checked
   at the defaults only. For a VHDL top the width expressions
   of the packager are checked at the defaults only, and
-  VHDL-2008 is not set for the elaboration. Unpacked array,
+  VHDL-2008 is not set for the elaboration. A module of the
+  IP that has the name of a module of the code read in place
+  or of `DEPS` (which of the two Vivado then takes is NOT
+  TESTED): give each module a name of its own. Unpacked array,
   interface, and struct ports, Vivado 2019.1 and 2025.2, a
   real IP, and a macOS host are NOT TESTED. A run on the
   whole IP directory takes 1 to 3 minutes more, longer with

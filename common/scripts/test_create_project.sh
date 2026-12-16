@@ -34,7 +34,8 @@ trap cleanup EXIT
 # before any row.
 "$SCRIPT_DIR/test_preflight.sh" "$TMP" || exit 1
 
-unset NAME BOARD PART VERSION VIVADO_VERSION CATEGORY KIND LOCAL MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
+unset NAME BOARD PART VERSION VIVADO_VERSION CATEGORY KIND LOCAL ENC STEP MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
+unset RTL_VIVADO_LOG_DIR
 unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 
 WS="$TMP/ws"
@@ -628,7 +629,14 @@ expect_eq "every kind and category: the .gitkeep files are empty" "" \
 
 BEFORE="$(tree_checksum "$IP")"
 SRCB="$(tree_checksum "$WS/src")"
-expect_fail "existing project is not overwritten" "already exists" mk ip NAME=t_ip CATEGORY=peripheral
+# W3 (S-3) changed this row: make ip on the existing project of the
+# same kind and category goes on instead of stopping ("existing project
+# is not overwritten", which expected "already exists"); it overwrites
+# nothing (the two rows "existing project unchanged" below).
+expect_ok "existing project of the same kind and category is continued, not overwritten (W3)" \
+    mk ip NAME=t_ip CATEGORY=peripheral
+cp "$OUT" "$TMP/cont_out.txt"
+expect_grep "  the run says that it continues the project (W3)" '^\[INFO\] Continuing ip: t_ip ' "$TMP/cont_out.txt"
 # B5: the IP name is unique whatever its kind and category.
 expect_fail "existing project with another KIND and CATEGORY is not overwritten (B5)" "already exists" \
     mk ip NAME=t_ip CATEGORY=mem KIND=ai
@@ -2234,9 +2242,19 @@ else
     ul_ip_na "KIND=import, non-ASCII name under $UL_UTF8" \
         "$(lines "$(imp_cannot_line cpu "$UL_NA1" "$UPL_RSN_NONASCII")" "$(rel_warn_line "$UL_NA1" "$UPL_RSN_NONASCII")")" \
         ip NAME="$UL_NA1" CATEGORY=cpu KIND=import
+    # Review CR-22005: such a name cannot name encrypted results, so a
+    # private IP of that name gives ENC.
     ul_ip_na "KIND=private, non-ASCII name under $UL_UTF8" \
         "$(lines "$(notice_line private mem "$UL_NA2")" "$(rel_warn_line "$UL_NA2" "$UPL_RSN_NONASCII")")" \
-        ip NAME="$UL_NA2" CATEGORY=mem
+        ip NAME="$UL_NA2" CATEGORY=mem ENC=mem/t_na2
+    if [[ -e "$WSU/ip_projects/private/mem/$UL_NA2" ]]; then
+        UL_NA3="$(printf '\303\261')v"
+        UL_IPB="$(tree_checksum "$WSU/ip_projects")"
+        expect_fail "KIND=private, non-ASCII name under $UL_UTF8 without ENC: refused (review CR-22005)" \
+            'cannot name encrypted results .*give ENC="mem/<name>" .*nothing was changed\.$' \
+            mk_in "$WSU" ip NAME="$UL_NA3" CATEGORY=mem
+        expect_eq "  ip_projects/ unchanged (review CR-22005)" "$UL_IPB" "$(tree_checksum "$WSU/ip_projects")"
+    fi
     if [[ -n "$UL_LC_SET" ]]; then export LC_ALL="$UL_LC_SAVE"; else unset LC_ALL; fi
 fi
 
@@ -2919,8 +2937,11 @@ expect_ok "shared project: another IP t_sh2 in ai/peripheral next to the shared 
 SHB="$(sh_state)"
 expect_fail "shared project workspace: t_sh is still unique (another kind and category) (I7)" \
     "Project already exists: (.*/)?ip_projects/ai/peripheral/t_sh/?\$" mk_in "$WSS" ip NAME=t_sh CATEGORY=bus
-expect_fail "shared project workspace: t_sh2 is still unique (same kind and category) (I7)" \
-    "already exists" mk_in "$WSS" ip NAME=t_sh2 CATEGORY=peripheral KIND=ai
+# W3 (S-3) changed this row (it expected "already exists"): the project
+# of the same kind and category is continued; with no sources it
+# changes nothing (next row).
+expect_ok "shared project workspace: t_sh2 of the same kind and category is continued next to the shared project (I7, W3)" \
+    mk_in "$WSS" ip NAME=t_sh2 CATEGORY=peripheral KIND=ai
 expect_eq "  nothing changed (I7)" "$SHB" "$(sh_state)"
 expect_eq "shared project: the directories of ip_projects/ (C1, C3)" \
     "$(lines ./ai ./ai/cpu ./ai/cpu/common ./ai/peripheral ./ai/peripheral/common ./ai/peripheral/t_sh \
@@ -3025,6 +3046,1268 @@ expect_grep "  the overlay Makefile is used: it explains HDL_FILES_<module> (D-1
     "$SHP/ai/mem/common/Makefile"
 expect_eq "  no package/ (D-1, CR-2104)" "" "$(ls -d "$SHP/ai/mem/common/package" 2>/dev/null)"
 rm -rf "$SHP/ai/mem" "$WSS/src/hdl/ai/v_src/mem/common" "$WSS/src/hdl/ai/vhd_src/mem/common"
+
+# ============================================================
+# Top Wrapper, Re-run, ENC and STEP (part S-3: W2 to W6)
+# ============================================================
+# make ip continues the existing project of an IP of the same kind and
+# category (W3): it creates the missing source directories, changes no
+# existing file except the generated wrapper, and refuses a PART or an
+# ENC that differs from the project before any change. The project
+# Makefile of a private IP names its encrypted results in ENC_IPS (W2:
+# ENC from the command line, default <category>/<name>). The wrapper
+# <name>_wrapper.v (make_wrapper.sh) comes from u_<name>_top.conf of
+# the first ENC_IPS entry below src/hdl/enc/ (private) or from the
+# sources with Vivado (ai, import) (W4, W5); STEP=wrapper ends there,
+# STEP=build is refused (W6). Every encrypted file and top information
+# file here is a fake fixture.
+
+WR="$TMP/ws_wrap"
+m5_ws "$WR" yes
+WRP="$WR/ip_projects/private/peripheral"
+MW="$WR/common/scripts/make_wrapper.sh"
+WMARK='// Generated by make ip (common/scripts/make_wrapper.sh): do not edit, a hand edit is lost at the next make ip.'
+NOT_IMPL='[INFO] The build step of make ip (packaging and release) is NOT IMPLEMENTED: make ip ends after the wrapper, as with STEP=wrapper.'
+# wr_paths: every path of the workspace except local/; wr_all: the
+# same and the checksum of every file.
+wr_paths() { (cd "$WR" && find . -path ./local -prune -o -print | LC_ALL=C sort); }
+wr_all() { wr_paths; (cd "$WR" && find . -path ./local -prune -o -type f -exec cksum {} + | LC_ALL=C sort); }
+# wr_added <earlier wr_paths>: paths added since.
+wr_added() {
+    printf '%s\n' "$1" > "$TMP/wr_before.txt"
+    wr_paths > "$TMP/wr_now.txt"
+    LC_ALL=C comm -13 "$TMP/wr_before.txt" "$TMP/wr_now.txt"
+}
+# enc_results <lang> <category>/<name> <file name>...: fake encrypted
+# results below the workspace src/hdl/enc/.
+enc_results() {
+    local lang="$1" entry="$2" f
+    shift 2
+    mkdir -p "$WR/src/hdl/enc/$lang/$entry"
+    for f in "$@"; do
+        echo "fake fixture text" > "$WR/src/hdl/enc/$lang/$entry/$f"
+    done
+}
+# enc_line <Makefile>: the lines that define ENC_IPS.
+enc_line() {
+    grep -E '^[[:space:]]*(export[[:space:]]+|override[[:space:]]+)?ENC_IPS[[:space:]]*([:?+!]|::)?=' "$1"
+}
+# count_line <file> <line>: how often the exact line is in the file.
+count_line() { grep -cxF -- "$2" "$1"; }
+# wr_last <output file>: its last line that make itself did not print.
+wr_last() { grep -v -E '^make(\[[0-9]+\])?: ' "$1" | tail -n 1; }
+# The last line of a run whose wrapper step failed on what is there.
+wr_fail_line() {
+    printf '[ERROR] The project was %s, but its wrapper step failed (see the [ERROR] line above); remove the cause, then run %s.' "$1" "$2"
+}
+
+# Top information fixtures (the grammar of enc_top.sh).
+CONF_FULL="$TMP/wr_full.conf"
+lines '# fake fixture' 'top dev_core' \
+    "param DW vector 32'd16 fixed" "param EN vector 1'd1 open" "param ID_CODE vector 8'd165 open" \
+    'param MODE string "fast" open' "param N vector 32'd4 fixed" 'param T_HOLD real 2.5 open' \
+    'param CNT integer -3 open' "param SV vector 8'sh7f open" \
+    'port output arr_o 15 0 4' 'port output asc_o 7 0' 'port output busy_o - -' 'port input clk - -' \
+    'port output cube_o 3 0 2x3' 'port input d_i (CNT+10) 0' 'port inout io_b 3 0' \
+    'port inout pad_b (CNT+4) 0 2' 'port input rstn - -' > "$CONF_FULL"
+
+# W2: ENC_IPS in the project Makefile of a private IP: the default
+# <category>/<name>, or the entries of ENC (one space between them); no
+# ENC_IPS line for ai and import, whose wrapper comes from the sources.
+expect_ok "wrapper: make ip NAME=t_wa CATEGORY=peripheral (W2)" mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+cp "$OUT" "$TMP/wr_wa.txt"
+expect_eq "  ENC_IPS := peripheral/t_wa, one line (W2 default)" "ENC_IPS := peripheral/t_wa" \
+    "$(enc_line "$WRP/t_wa/Makefile")"
+expect_eq "  no unresolved placeholder (W2)" "" "$(grep -rlE '@[A-Z][A-Z_]*@' "$WRP/t_wa")"
+expect_eq "  project file list matches the template (W2)" "$(expected_list ip_project "$WR")" \
+    "$(file_list "$WRP/t_wa")"
+expect_ok "wrapper: make ip NAME=t_wb with ENC of two entries and extra blanks (W2)" \
+    mk_in "$WR" ip NAME=t_wb CATEGORY=peripheral "ENC=  bus/t_wb_core"$'\t'" peripheral/t_wb_regs  "
+cp "$OUT" "$TMP/wr_wb.txt"
+expect_eq "  ENC_IPS holds the entries, one space between them (W2)" \
+    "ENC_IPS := bus/t_wb_core peripheral/t_wb_regs" "$(enc_line "$WRP/t_wb/Makefile")"
+for k in ai import; do
+    expect_ok "wrapper: make ip NAME=t_w${k}0 KIND=$k (W2)" mk_in "$WR" ip NAME="t_w${k}0" CATEGORY=peripheral KIND="$k"
+    cp "$OUT" "$TMP/wr_${k}0.txt"
+    expect_eq "  KIND=$k: the Makefile names no ENC_IPS (W2)" "" \
+        "$(grep -n 'ENC_IPS' "$WR/ip_projects/$k/peripheral/t_w${k}0/Makefile")"
+    expect_eq "  KIND=$k: no unresolved placeholder (W2)" "" \
+        "$(grep -rlE '@[A-Z][A-Z_]*@' "$WR/ip_projects/$k/peripheral/t_w${k}0")"
+done
+expect_ok "wrapper: make ip NAME=common CATEGORY=mem (shared project) (W3)" mk_in "$WR" ip NAME=common CATEGORY=mem
+cp "$OUT" "$TMP/wr_common.txt"
+expect_eq "  shared project: no ENC_IPS, no wrapper line, no build-step line (W2, W6)" "" \
+    "$(grep -n 'ENC_IPS' "$WR/ip_projects/private/mem/common/Makefile"; grep -iE 'wrapper|build step' "$TMP/wr_common.txt")"
+
+# W2, W6: refusals before any change.
+WRS="$(wr_all)"
+# enc_refused <label> <pattern> <ENC value>
+enc_refused() {
+    expect_fail "wrapper: ENC=\"$3\" refused: $1 (W2)" "$2" mk_in "$WR" ip NAME=t_wx CATEGORY=bus "ENC=$3"
+}
+enc_refused "not <category>/<name>" "^\[ERROR\] ENC: 't_x' is not <category>/<name>; nothing was changed\.\$" "t_x"
+enc_refused "two slashes" "ENC: 'bus/t_x/y' is not <category>/<name>" "bus/t_x/y"
+enc_refused "no category" "ENC: '/t_x' is not <category>/<name>" "/t_x"
+enc_refused "no name" "ENC: 'bus/' is not <category>/<name>" "bus/"
+enc_refused "a category not in the list" "ENC: unknown category 'dsp' in 'dsp/t_x'" "dsp/t_x"
+enc_refused "a category in another letter case" "ENC: unknown category 'Bus' in 'Bus/t_x'" "Bus/t_x"
+enc_refused "a name with a leading digit" "ENC: 'bus/1x': 1x is not a name that make encryption takes" "bus/1x"
+enc_refused "the reserved name common" "ENC: 'bus/common': common is not a name that make encryption takes" "bus/common"
+enc_refused "a reserved name in another letter case" "ENC: 'bus/Enc': Enc is not a name that make encryption takes" "bus/Enc"
+enc_refused "an entry twice, letter case ignored" "ENC names 'bus/T_X' twice" "bus/t_x bus/T_X"
+enc_refused "a character outside the set" "ENC holds a character other than A-Z a-z 0-9 _ / and blanks" "bus/t-x"
+enc_refused "a pattern character" "ENC holds a character other than" "bus/*"
+expect_listed_refusal "wrapper: an unknown category in ENC lists the categories (W2)" "ENC cpu bus peripheral mem" \
+    mk_in "$WR" ip NAME=t_wx CATEGORY=bus ENC=dsp/t_x
+for k in ai import; do
+    expect_fail "wrapper: ENC with KIND=$k refused (W2)" "ENC applies to KIND=private only" \
+        mk_in "$WR" ip NAME=t_wx CATEGORY=bus KIND="$k" ENC=bus/t_x
+done
+expect_fail "wrapper: ENC with NAME=common refused (W2)" "ENC and STEP apply to an IP, not to the shared project" \
+    mk_in "$WR" ip NAME=common CATEGORY=bus ENC=bus/t_x
+expect_fail "wrapper: STEP=wrapper with NAME=common refused (W6)" "ENC and STEP apply to an IP, not to the shared project" \
+    mk_in "$WR" ip NAME=common CATEGORY=bus STEP=wrapper
+expect_fail "wrapper: ENC from the environment refused (W2)" \
+    "ENC comes from the environment: make ip takes ENC from its command line only" \
+    env ENC=bus/t_x make -C "$WR" --no-print-directory ip NAME=t_wx CATEGORY=bus
+expect_fail "wrapper: STEP from the environment refused (W6)" \
+    "STEP comes from the environment: make ip takes STEP from its command line only" \
+    env STEP=wrapper make -C "$WR" --no-print-directory ip NAME=t_wx CATEGORY=bus
+expect_fail "wrapper: STEP=build refused (W6)" \
+    '^\[ERROR\] STEP=build: the build step of make ip \(packaging and release\) is NOT IMPLEMENTED; nothing was changed\.$' \
+    mk_in "$WR" ip NAME=t_wx CATEGORY=bus STEP=build
+expect_fail "wrapper: STEP=build on an existing project refused (W6)" "STEP=build: the build step of make ip" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral STEP=build
+expect_fail "wrapper: STEP=Wrapper refused (W6)" "Unknown STEP: 'Wrapper'" \
+    mk_in "$WR" ip NAME=t_wx CATEGORY=bus STEP=Wrapper
+expect_fail "wrapper: STEP=all refused (W6)" "Unknown STEP: 'all'" mk_in "$WR" ip NAME=t_wx CATEGORY=bus STEP=all
+expect_eq "wrapper: the refusals change nothing (W2, W6)" "$WRS" "$(wr_all)"
+
+# W6: STEP=wrapper prints no build-step line; without STEP one line.
+expect_ok "wrapper: make ip NAME=t_wc STEP=wrapper (W6)" mk_in "$WR" ip NAME=t_wc CATEGORY=peripheral STEP=wrapper
+cp "$OUT" "$TMP/wr_wc.txt"
+expect_eq "  STEP=wrapper: no build-step line (W6)" "" "$(grep -F 'build step' "$TMP/wr_wc.txt")"
+expect_eq "  without STEP: the build step NOT IMPLEMENTED, once (W6)" 1 "$(count_line "$TMP/wr_wa.txt" "$NOT_IMPL")"
+
+# W4: nothing there yet: the run says where the sources go and what
+# comes next, and ends with exit 0 (the rows above).
+expect_eq "  t_wa: no encrypted files yet, said once (W4)" 1 \
+    "$(count_line "$TMP/wr_wa.txt" '[INFO] No encrypted files of this IP yet (ENC_IPS: peripheral/t_wa): no wrapper was made.')"
+expect_grep "  t_wa: where the sources go (W4)" \
+    '^\[INFO\] Put the sources into src/hdl/private/v_src/peripheral/t_wa/ \(VHDL: src/hdl/private/vhd_src/peripheral/t_wa/\) of the main checkout, encrypt there each directory of ENC_IPS' \
+    "$TMP/wr_wa.txt"
+expect_eq "  t_wa: the next commands, make encryption then make ip (W4, review CR-22005)" \
+    "$(lines '[INFO]   make encryption FILE=src/hdl/private/<v_src|vhd_src>/peripheral/<source directory> [NAME=t_wa]' \
+        '[INFO]   make ip NAME=t_wa CATEGORY=peripheral STEP=wrapper')" \
+    "$(grep -E '^\[INFO\]   make ' "$TMP/wr_wa.txt")"
+expect_eq "  t_wb: one make encryption per ENC_IPS entry, with the name of its results (W4, review CR-22005)" \
+    "$(lines '[INFO]   make encryption FILE=src/hdl/private/<v_src|vhd_src>/bus/<source directory> [NAME=t_wb_core]' \
+        '[INFO]   make encryption FILE=src/hdl/private/<v_src|vhd_src>/peripheral/<source directory> [NAME=t_wb_regs]' \
+        '[INFO]   make ip NAME=t_wb CATEGORY=peripheral STEP=wrapper')" \
+    "$(grep -E '^\[INFO\]   make ' "$TMP/wr_wb.txt")"
+expect_grep "  t_wa: NAME= when the source directory has another name (review CR-22005)" \
+    'the first one with the top; NAME= when the source directory has another name than the entry\), then run make ip again:$' \
+    "$TMP/wr_wa.txt"
+expect_eq "  private: no wrapper, no src/hdl/enc/ in the project or the workspace (W4, W5)" "" \
+    "$(ls -d "$WRP/t_wa/src/hdl/enc" "$WRP/t_wb/src/hdl/enc" "$WR/src/hdl/enc" 2>/dev/null)"
+for k in ai import; do
+    expect_eq "  KIND=$k: no design file yet, said once (W4)" 1 \
+        "$(count_line "$TMP/wr_${k}0.txt" "[INFO] No design file in src/hdl/$k/v_src/peripheral/t_w${k}0/ or src/hdl/$k/vhd_src/peripheral/t_w${k}0/ yet: no wrapper was made.")"
+    expect_eq "  KIND=$k: the next command (W4)" "[INFO]   make ip NAME=t_w${k}0 CATEGORY=peripheral KIND=$k STEP=wrapper" \
+        "$(grep -E '^\[INFO\]   make ' "$TMP/wr_${k}0.txt")"
+    expect_eq "  KIND=$k: no wrapper (W4)" "" \
+        "$(ls "$WR/src/hdl/$k/v_src/peripheral/t_w${k}0/t_w${k}0_wrapper.v" 2>/dev/null)"
+done
+
+# W3: a re-run changes no existing file: the user's changes of the
+# project stay, a removed template file is not brought back, and only
+# the missing source directory is created.
+echo "# a line of the user" >> "$WRP/t_wa/Makefile"
+echo "user text" > "$WRP/t_wa/docs/NOTES.md"
+rm -f "$WRP/t_wa/docs/SPEC.md"
+rm -rf "$WR/src/hdl/private/vhd_src/peripheral/t_wa"
+WRB="$(wr_all)"
+WRF="$(wr_paths)"
+expect_ok "wrapper: re-run of t_wa (W3)" mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+cp "$OUT" "$TMP/wr_rerun.txt"
+expect_eq "  only the missing src/hdl/private/vhd_src/peripheral/t_wa/ is created (W3)" \
+    "$(lines ./src/hdl/private/vhd_src/peripheral/t_wa ./src/hdl/private/vhd_src/peripheral/t_wa/.gitkeep)" \
+    "$(wr_added "$WRF")"
+expect_eq "  every other path and file is unchanged, the user's changes kept (W3)" "$WRB" \
+    "$(wr_all | grep -vF './src/hdl/private/vhd_src/peripheral/t_wa')"
+expect_eq "  the removed docs/SPEC.md is not brought back (W3)" no \
+    "$([[ -e "$WRP/t_wa/docs/SPEC.md" ]] && echo yes || echo no)"
+expect_eq "  the output: continued, the directories reported (W3)" "1 1 1 1" \
+    "$(count_line "$TMP/wr_rerun.txt" '[INFO] Continuing ip: t_wa (the project exists: make ip creates what is missing and generates the wrapper; it changes no other existing file)') $(count_line "$TMP/wr_rerun.txt" '[INFO] Source directory created: src/hdl/private/vhd_src/peripheral/t_wa/') $(count_line "$TMP/wr_rerun.txt" '[INFO] Source directory exists, left untouched: src/hdl/private/v_src/peripheral/t_wa/') $(count_line "$TMP/wr_rerun.txt" 'Project continued successfully.')"
+WRB="$(wr_all)"
+expect_ok "wrapper: re-run of t_wa with its own PART (W3)" mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral PART=xc7z020clg484-1
+expect_ok "wrapper: re-run of t_wa with its own ENC (W3)" mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral ENC=peripheral/t_wa
+expect_ok "wrapper: re-run of t_wb with its own ENC in other blanks (W3)" \
+    mk_in "$WR" ip NAME=t_wb CATEGORY=peripheral "ENC=bus/t_wb_core   peripheral/t_wb_regs"
+expect_fail "wrapper: re-run of t_wa with another PART refused (W3)" \
+    'PART=xc7a35tcpg236-1 differs from the FPGA part of the project \(xc7z020clg484-1\): make ip changes no setting of an existing project; nothing was changed\.' \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral PART=xc7a35tcpg236-1
+expect_fail "wrapper: re-run of t_wa with another ENC refused (W3)" \
+    'ENC="bus/t_wa" differs from ENC_IPS of the project \(peripheral/t_wa\)' \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral ENC=bus/t_wa
+expect_fail "wrapper: re-run of t_wb with its entries in another order refused (W3)" "differs from ENC_IPS of the project" \
+    mk_in "$WR" ip NAME=t_wb CATEGORY=peripheral "ENC=peripheral/t_wb_regs bus/t_wb_core"
+expect_fail "wrapper: re-run of t_wa with another KIND refused, the project named (W3)" \
+    "Project already exists: (.*/)?ip_projects/private/peripheral/t_wa/?\$" mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral KIND=ai
+cp "$OUT" "$TMP/wr_kind.txt"
+expect_eq "  the refusal says which kind and category continue the project (W3)" 1 \
+    "$(count_line "$TMP/wr_kind.txt" '[INFO] make ip continues an existing IP project only with its own kind and category: KIND=private CATEGORY=peripheral.')"
+expect_fail "wrapper: re-run of t_wa with another CATEGORY refused (W3)" \
+    "Project already exists: (.*/)?ip_projects/private/peripheral/t_wa/?\$" mk_in "$WR" ip NAME=t_wa CATEGORY=bus
+expect_fail "wrapper: the shared project is not continued (W3)" "Project already exists: (.*/)?ip_projects/private/mem/common/?\$" \
+    mk_in "$WR" ip NAME=common CATEGORY=mem
+expect_eq "wrapper: these re-runs change nothing (W3)" "$WRB" "$(wr_all)"
+
+# W2, W3: ENC_IPS of an existing project as its Makefile holds it.
+cp "$WRP/t_wa/Makefile" "$TMP/wr_mk_keep"
+sed 's|^ENC_IPS := .*|ENC_IPS := peripheral/t_wa $(EXTRA)|' "$TMP/wr_mk_keep" > "$WRP/t_wa/Makefile"
+expect_fail "wrapper: ENC_IPS that is not plain refuses the re-run (W3)" \
+    "ENC_IPS of ip_projects/private/peripheral/t_wa/Makefile is not one plain line 'ENC_IPS := <category>/<name> \.\.\.'; nothing was changed\." \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+{ cat "$TMP/wr_mk_keep"; echo 'ENC_IPS += bus/t_wx'; } > "$WRP/t_wa/Makefile"
+expect_fail "wrapper: ENC_IPS defined twice refuses the re-run (W3)" "is not one plain line" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+sed 's|^ENC_IPS := .*|ENC_IPS := dsp/t_wa|' "$TMP/wr_mk_keep" > "$WRP/t_wa/Makefile"
+expect_fail "wrapper: ENC_IPS with a category not in the list refuses the re-run (W2, W3)" \
+    "ENC_IPS of ip_projects/private/peripheral/t_wa/Makefile: unknown category 'dsp'" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+grep -v '^ENC_IPS' "$TMP/wr_mk_keep" > "$WRP/t_wa/Makefile"
+WRB2="$(wr_all)"
+expect_ok "wrapper: a project Makefile without ENC_IPS (an earlier make ip) is continued (W3)" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+cp "$OUT" "$TMP/wr_noenc.txt"
+expect_eq "  the default entry is taken and said (W2)" 1 \
+    "$(count_line "$TMP/wr_noenc.txt" '[INFO] The project Makefile names no ENC_IPS: the encrypted results are taken from peripheral/t_wa.')"
+expect_eq "  the Makefile is not changed (W3)" "$WRB2" "$(wr_all)"
+# Review CR-22009 (1): the forms of the ENC_IPS line that make ip reads
+# as plain (the value is compared with ENC), and those it refuses.
+# mk_enc_form <line>...: the Makefile with these lines for ENC_IPS.
+mk_enc_form() { { grep -v '^ENC_IPS' "$TMP/wr_mk_keep"; lines "$@"; } > "$WRP/t_wa/Makefile"; }
+mk_enc_form 'ENC_IPS := peripheral/t_wa   # the encrypted results'
+expect_ok "wrapper: ENC_IPS with a comment after the value is plain (review CR-22009)" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral ENC=peripheral/t_wa
+mk_enc_form 'ENC_IPS = peripheral/t_wa'
+expect_ok "wrapper: ENC_IPS with = is plain (review CR-22009)" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral ENC=peripheral/t_wa
+for form in 'ENC_IPS ?= peripheral/t_wa' 'export ENC_IPS := peripheral/t_wa' 'override ENC_IPS := peripheral/t_wa' \
+    ' ENC_IPS := peripheral/t_wa'; do
+    mk_enc_form "$form"
+    expect_fail "wrapper: ENC_IPS of the form '$form' refuses the re-run (review CR-22009)" "is not one plain line" \
+        mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+done
+mk_enc_form 'ENC_IPS := peripheral/t_wa \' '    bus/t_wx'
+expect_fail "wrapper: ENC_IPS with a continuation line refuses the re-run (review CR-22009)" "is not one plain line" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+cp "$TMP/wr_mk_keep" "$WRP/t_wa/Makefile"
+
+# W4, W5: the private wrapper from u_<name>_top.conf of the first entry.
+# make ip reads only the names of the results and the .conf file and
+# writes only the wrapper, in the project's src/hdl/enc/v_src/.
+enc_results v_src peripheral/t_wa u_t_wa_001.sv u_t_wa_002.v
+cp "$CONF_FULL" "$WR/src/hdl/enc/v_src/peripheral/t_wa/u_t_wa_top.conf"
+HDLB="$(tree_checksum "$WR/src/hdl")"
+WRB="$(wr_all)"
+WRF="$(wr_paths)"
+WA_W="$WRP/t_wa/src/hdl/enc/v_src/t_wa_wrapper.v"
+expect_ok "wrapper: t_wa with its encrypted results and u_t_wa_top.conf (W4, W5)" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral STEP=wrapper
+cp "$OUT" "$TMP/wr_gen.txt"
+expect_eq "  only the wrapper and its directories are added (W5)" \
+    "$(lines ./ip_projects/private/peripheral/t_wa/src/hdl/enc ./ip_projects/private/peripheral/t_wa/src/hdl/enc/v_src \
+        ./ip_projects/private/peripheral/t_wa/src/hdl/enc/v_src/t_wa_wrapper.v)" "$(wr_added "$WRF")"
+expect_eq "  no other path or file changed (W3, W5)" "$WRB" \
+    "$(wr_all | grep -vF './ip_projects/private/peripheral/t_wa/src/hdl/enc')"
+expect_eq "  nothing changed below the workspace src/hdl/ (private/, enc/) (W5)" "$HDLB" "$(tree_checksum "$WR/src/hdl")"
+expect_eq "  the output names the wrapper and the top (W5)" 1 \
+    "$(count_line "$TMP/wr_gen.txt" '[INFO] Wrapper written: ip_projects/private/peripheral/t_wa/src/hdl/enc/v_src/t_wa_wrapper.v (top dev_core). make ip writes it new at every run: a hand edit is lost.')"
+cat > "$TMP/wr_golden.v" <<'EOF'
+// Generated by make ip (common/scripts/make_wrapper.sh): do not edit, a hand edit is lost at the next make ip.
+//////////////////////////////////////////////////////////////////////////////
+// Module       : t_wa_wrapper
+// Engineer     : <engineer>
+// Revision     : 1.00
+// Clock/Reset  : those of dev_core
+// Dependencies :
+//   t_wa_wrapper
+//     dev_core
+//////////////////////////////////////////////////////////////////////////////
+`timescale 1ns/1ps
+`default_nettype none
+
+module t_wa_wrapper #(
+    parameter [0:0] EN = 1'd1,
+    parameter [7:0] ID_CODE = 8'd165,
+    parameter MODE = "fast",
+    parameter real T_HOLD = 2.5,
+    parameter integer CNT = -3,
+    parameter signed [7:0] SV = 8'sh7f
+) (
+    output wire [15:0] arr_o_0,
+    output wire [15:0] arr_o_1,
+    output wire [15:0] arr_o_2,
+    output wire [15:0] arr_o_3,
+    output wire [7:0] asc_o,
+    output wire busy_o,
+    input wire clk,
+    output wire [3:0] cube_o_0_0,
+    output wire [3:0] cube_o_0_1,
+    output wire [3:0] cube_o_0_2,
+    output wire [3:0] cube_o_1_0,
+    output wire [3:0] cube_o_1_1,
+    output wire [3:0] cube_o_1_2,
+    input wire [(CNT+10):0] d_i,
+    inout wire [3:0] io_b,
+    inout wire [(CNT+4):0] pad_b_0,
+    inout wire [(CNT+4):0] pad_b_1,
+    input wire rstn
+);
+
+    // Parameters not passed on (the top keeps its default): DW, N
+
+    dev_core #(
+        .EN(EN),
+        .ID_CODE(ID_CODE),
+        .MODE(MODE),
+        .T_HOLD(T_HOLD),
+        .CNT(CNT),
+        .SV(SV)
+    ) u_dev_core (
+        .arr_o({arr_o_3, arr_o_2, arr_o_1, arr_o_0}),
+        .asc_o(asc_o),
+        .busy_o(busy_o),
+        .clk(clk),
+        .cube_o({cube_o_1_2, cube_o_1_1, cube_o_1_0, cube_o_0_2, cube_o_0_1, cube_o_0_0}),
+        .d_i(d_i),
+        .io_b(io_b),
+        .pad_b({pad_b_1, pad_b_0}),
+        .rstn(rstn)
+    );
+
+endmodule
+
+`default_nettype wire
+EOF
+grep -v '^// Create Date  : ' "$WA_W" > "$TMP/wr_actual.v"
+expect_ok "  the wrapper text, Create Date left out (W5)" diff -u "$TMP/wr_golden.v" "$TMP/wr_actual.v"
+expect_eq "  one Create Date line of the form YYYY-MM-DD, the fourth of the header (W5)" "1 // Create Date  :" \
+    "$(grep -cE '^// Create Date  : [0-9]{4}-[0-9]{2}-[0-9]{2}$' "$WA_W") $(sed -n 5p "$WA_W" | cut -c1-17)"
+# The same, row by row, for the parts that a wrong generator would get
+# wrong first.
+expect_eq "  the first line is the mark (W5)" "$WMARK" "$(sed -n 1p "$WA_W")"
+expect_eq "  the Engineer field is <engineer> (W5)" 1 "$(count_line "$WA_W" '// Engineer     : <engineer>')"
+expect_eq "  a fixed parameter is not passed on: DW and N are neither declared nor connected (W5)" "" \
+    "$(grep -nE '(parameter .* (DW|N) =|\.(DW|N)\()' "$WA_W")"
+expect_eq "  the fixed parameters named in one comment line (W5)" 1 \
+    "$(count_line "$WA_W" '    // Parameters not passed on (the top keeps its default): DW, N')"
+expect_eq "  element 0 is the least significant part: one dimension (W5)" 1 \
+    "$(count_line "$WA_W" '        .arr_o({arr_o_3, arr_o_2, arr_o_1, arr_o_0}),')"
+expect_eq "  element 0_0 is the least significant part: two dimensions (W5)" 1 \
+    "$(count_line "$WA_W" '        .cube_o({cube_o_1_2, cube_o_1_1, cube_o_1_0, cube_o_0_2, cube_o_0_1, cube_o_0_0}),')"
+expect_eq "  no logic: no assign, always or reg (W5)" "" "$(grep -nwE '^[[:space:]]*(assign|always|reg)' "$WA_W")"
+expect_eq "  the wrapper is accepted by make check-hdl-tree (W5)" "0" \
+    "$(make -C "$WR" --no-print-directory check-hdl-tree >/dev/null 2>&1; echo $?)"
+
+# W5: generated new at every run: equal text leaves the file as it is;
+# a changed top information rewrites it and keeps its Create Date; a
+# hand edit is lost.
+WAS="$(cksum < "$WA_W")"
+expect_ok "wrapper: second run of t_wa (W5)" mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral STEP=wrapper
+cp "$OUT" "$TMP/wr_same.txt"
+expect_eq "  the wrapper is unchanged, and said so (W5)" "1|$WAS" \
+    "$(count_line "$TMP/wr_same.txt" '[INFO] Wrapper unchanged: ip_projects/private/peripheral/t_wa/src/hdl/enc/v_src/t_wa_wrapper.v (top dev_core).')|$(cksum < "$WA_W")"
+sed 's|^// Create Date  : .*|// Create Date  : 2020-01-02|' "$WA_W" > "$TMP/wr_dated.v" && cp "$TMP/wr_dated.v" "$WA_W"
+sed "s|^param DW vector 32'd16 fixed|param DW vector 32'd16 open|" "$CONF_FULL" \
+    > "$WR/src/hdl/enc/v_src/peripheral/t_wa/u_t_wa_top.conf"
+expect_ok "wrapper: t_wa after its top information changed (W5)" mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral STEP=wrapper
+cp "$OUT" "$TMP/wr_changed.txt"
+expect_eq "  written again: DW is a parameter now, the Create Date kept (W5)" "1 1 1" \
+    "$(grep -c 'Wrapper written: ' "$TMP/wr_changed.txt") $(count_line "$WA_W" "    parameter [31:0] DW = 32'd16,") $(count_line "$WA_W" '// Create Date  : 2020-01-02')"
+echo "// hand edit" >> "$WA_W"
+expect_ok "wrapper: t_wa after a hand edit of the generated wrapper (W5)" mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral STEP=wrapper
+expect_eq "  the hand edit is lost (W5)" "" "$(grep -n 'hand edit' "$WA_W" | grep -v '^1:')"
+cp "$CONF_FULL" "$WR/src/hdl/enc/v_src/peripheral/t_wa/u_t_wa_top.conf"
+expect_ok "fixture: t_wa back to the full top information" mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral STEP=wrapper
+
+# W5: a file of the wrapper's name that make ip did not generate is
+# never replaced: the run stops before any change and names it (here a
+# missing source directory proves that nothing was created).
+sed '1s|.*|// written by hand|' "$WA_W" > "$TMP/wr_hand.v" && cp "$TMP/wr_hand.v" "$WA_W"
+rm -rf "$WR/src/hdl/private/vhd_src/peripheral/t_wa"
+WRB="$(wr_all)"
+expect_fail "wrapper: a hand-written t_wa_wrapper.v stops the run (W5)" \
+    '^\[ERROR\] ip_projects/private/peripheral/t_wa/src/hdl/enc/v_src/t_wa_wrapper\.v was not generated by make ip \(its first line is not the mark of a generated wrapper\), and make ip never replaces it: rename or remove it, then run make ip again; nothing was changed\.$' \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+expect_eq "  the file and the workspace are unchanged, the missing directory not created (W5)" "$WRB" "$(wr_all)"
+sed '1s|$| |' "$TMP/wr_golden.v" > "$WA_W"
+expect_fail "wrapper: the mark with a trailing blank is not the mark (W5)" "was not generated by make ip" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+rm -f "$WA_W"
+mkdir "$WA_W"
+expect_fail "wrapper: a directory of the wrapper's name stops the run (W5)" "was not generated by make ip" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+rmdir "$WA_W"
+cp "$TMP/wr_golden.v" "$TMP/wr_marked.v"
+ln -s "$TMP/wr_marked.v" "$WA_W"
+expect_fail "wrapper: a symbolic link of the wrapper's name stops the run, even to a marked file (W5)" \
+    "was not generated by make ip" mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+expect_eq "  the link and its target are unchanged (W5)" "yes|$(cksum < "$TMP/wr_golden.v")" \
+    "$([[ -L "$WA_W" ]] && echo yes || echo no)|$(cksum < "$TMP/wr_marked.v")"
+rm -f "$WA_W"
+# Review CR-22001: a port by a unified diff carries no file mode; make
+# ip runs both wrapper scripts through bash, so a mode without x does
+# not matter.
+chmod 644 "$WR/common/scripts/ip_wrapper.sh" "$WR/common/scripts/make_wrapper.sh"
+expect_ok "wrapper: t_wa with ip_wrapper.sh and make_wrapper.sh not executable (review CR-22001)" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+expect_eq "  the wrapper is written (review CR-22001)" "1|$(cksum < "$TMP/wr_golden.v")" \
+    "$(grep -c '^\[INFO\] Wrapper written: ' "$OUT")|$(grep -v '^// Create Date  : ' "$WA_W" | cksum)"
+chmod 755 "$WR/common/scripts/ip_wrapper.sh" "$WR/common/scripts/make_wrapper.sh"
+rm -f "$WA_W"
+expect_ok "fixture: t_wa wrapper generated again" mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+
+# Review SR-22001 / CR-22002: a symbolic link on the way from the
+# workspace root to the directory of the wrapper stops the run before
+# any change, wherever it points: to the project's src/tb/, to a
+# directory of src/hdl/ai/, or to one below src/hdl/private/ (fake
+# fixtures). wr_all covers the targets, which lie in the workspace.
+LNK_AI="$WR/src/hdl/ai/v_src/peripheral/t_lnk"
+LNK_PV="$WR/src/hdl/private/v_src/peripheral/t_lnk"
+mkdir -p "$LNK_AI" "$LNK_PV"
+echo "fake fixture text" > "$LNK_AI/t_lnk.sv"
+echo "fake fixture text" > "$LNK_PV/t_lnk.sv"
+# wa_link <place below the project> <target> <label>
+wa_link() {
+    local before
+    mv "$WRP/t_wa/$1" "$TMP/wr_lnk_saved"
+    ln -s "$2" "$WRP/t_wa/$1"
+    before="$(wr_all)"
+    expect_fail "wrapper: t_wa with $1 a symbolic link to $3: refused before any change (review SR-22001)" \
+        "^\\[ERROR\\] ip_projects/private/peripheral/t_wa/$1/ is a symbolic link: make ip writes the top wrapper into ip_projects/private/peripheral/t_wa/src/hdl/enc/v_src/ through no symbolic link \\(remove the link\\); nothing was changed\\.\$" \
+        mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral
+    expect_eq "  nothing changed, nothing created at the target (review SR-22001)" "$before" "$(wr_all)"
+    rm -f "$WRP/t_wa/$1"
+    mv "$TMP/wr_lnk_saved" "$WRP/t_wa/$1"
+}
+for place in src src/hdl src/hdl/enc src/hdl/enc/v_src; do
+    wa_link "$place" "$LNK_AI" "an ai directory"
+    wa_link "$place" "$LNK_PV" "a directory below src/hdl/private/"
+done
+for place in src/hdl src/hdl/enc src/hdl/enc/v_src; do
+    wa_link "$place" "$WRP/t_wa/src/tb" "the project's src/tb/"
+done
+rm -rf "$LNK_AI" "$LNK_PV"
+
+# Review SR-22001 / CR-22002, CR-22003 / SR-22004, CR-22009 (4): the
+# wrapper step after make_wrapper.sh has made the text (a stand-in of
+# rtl_header.sh, which make_wrapper.sh runs, acts after the real one):
+# a symbolic link put on the way before the rename, a directory that
+# cannot be written, an interrupted run. The top information changes,
+# so that the text differs from the wrapper.
+RH="$WR/common/scripts/rtl_header.sh"
+cp -p "$RH" "$WR/common/scripts/rtl_header.real.sh"
+lines '#!/usr/bin/env bash' '# fake fixture: the real header, then the action of the test' 'set -euo pipefail' \
+    ": > $(printf '%q' "$TMP/wr_hdr_called")" \
+    'bash "$(dirname "$0")/rtl_header.real.sh" "$@"' \
+    "read -r act dir < $(printf '%q' "$TMP/wr_hdr_act") || :" \
+    'case "$act" in' \
+    "    swap) mv \"\$dir\" $(printf '%q' "$TMP/wr_swapped") && ln -s $(printf '%q' "$TMP/wr_swapped") \"\$dir\" ;;" \
+    '    lock) chmod 555 "$dir" ;;' \
+    "    sleep) : > $(printf '%q' "$TMP/wr_hdr_sleeping"); sleep 60 ;;" \
+    'esac' > "$RH"
+WA_D="$WRP/t_wa/src/hdl/enc/v_src"
+WA_CONF="$WR/src/hdl/enc/v_src/peripheral/t_wa/u_t_wa_top.conf"
+sed "s|^param DW vector 32'd16 fixed|param DW vector 32'd16 open|" "$CONF_FULL" > "$WA_CONF"
+WAS="$(cksum < "$WA_W")"
+echo "swap $WA_D" > "$TMP/wr_hdr_act"
+expect_fail "wrapper: t_wa with its directory swapped for a symbolic link before the rename: the run fails (review SR-22001)" \
+    '^\[ERROR\] No wrapper was made: ip_projects/private/peripheral/t_wa/src/hdl/enc/v_src/ is no longer the directory of the wrapper \(a symbolic link on the way since the start of the run\)\.$' \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral STEP=wrapper
+expect_eq "  the target holds the wrapper made before only: no new text, no temporary file (review SR-22001)" \
+    "t_wa_wrapper.v|$WAS" "$(ls -A "$TMP/wr_swapped" | tr '\n' ' ' | sed 's/ $//')|$(cksum < "$TMP/wr_swapped/t_wa_wrapper.v")"
+rm -f "$WA_D"
+mv "$TMP/wr_swapped" "$WA_D"
+echo none > "$TMP/wr_hdr_act"
+if [[ "$(id -u)" -eq 0 ]]; then
+    echo "[NOT TESTED] The wrapper step in a directory that cannot be written (review CR-22009): the test runs as root."
+else
+    echo "lock $WA_D" > "$TMP/wr_hdr_act"
+    expect_fail "wrapper: t_wa whose directory cannot be written at the rename: the run fails (review CR-22009)" \
+        '^\[ERROR\] No wrapper was made: cannot write ip_projects/private/peripheral/t_wa/src/hdl/enc/v_src/t_wa_wrapper\.v\.$' \
+        mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral STEP=wrapper
+    chmod 755 "$WA_D"
+    expect_eq "  the wrapper made before stays (review CR-22009)" "$WAS" "$(cksum < "$WA_W")"
+    # The temporary file cannot be removed from such a directory either.
+    find "$WA_D" -name '.t_wa_wrapper.*' -exec rm -f {} +
+    echo none > "$TMP/wr_hdr_act"
+    chmod 555 "$WA_D"
+    expect_fail "wrapper: t_wa whose directory cannot be written before the temporary file: the run fails (review CR-22009)" \
+        '^\[ERROR\] No wrapper was made: cannot create a file in ip_projects/private/peripheral/t_wa/src/hdl/enc/v_src/\.$' \
+        mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral STEP=wrapper
+    chmod 755 "$WA_D"
+    expect_eq "  the wrapper made before stays, nothing added (review CR-22009)" "$WAS|t_wa_wrapper.v" \
+        "$(cksum < "$WA_W")|$(ls -A "$WA_D")"
+fi
+if command -v timeout >/dev/null 2>&1; then
+    # timeout sends SIGTERM to the process group of make after 15 s,
+    # while the stand-in sleeps between the temporary file and the rename.
+    echo sleep > "$TMP/wr_hdr_act"
+    rm -f "$TMP/wr_hdr_sleeping"
+    WR_RC=0
+    timeout -s TERM 15 make -C "$WR" --no-print-directory ip NAME=t_wa CATEGORY=peripheral STEP=wrapper \
+        >"$TMP/wr_int.txt" 2>&1 || WR_RC=$?
+    echo none > "$TMP/wr_hdr_act"
+    if [[ -e "$TMP/wr_hdr_sleeping" ]]; then
+        expect_eq "wrapper: t_wa interrupted between the temporary file and the rename: no temporary file stays (review CR-22003, SR-22004)" \
+            "fail|$WAS|t_wa_wrapper.v" \
+            "$([[ "$WR_RC" -ne 0 ]] && echo fail || echo ok)|$(cksum < "$WA_W")|$(ls -A "$WA_D")"
+    else
+        echo "[NOT TESTED] An interrupted wrapper step (review CR-22003): the run did not reach the stand-in of rtl_header.sh within 15 s."
+    fi
+else
+    echo "[NOT TESTED] An interrupted wrapper step (review CR-22003): no timeout command on this machine."
+fi
+cp -p "$WR/common/scripts/rtl_header.real.sh" "$RH"
+rm -f "$WR/common/scripts/rtl_header.real.sh"
+cp "$CONF_FULL" "$WA_CONF"
+expect_ok "fixture: t_wa wrapper back to the full top information" mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral STEP=wrapper
+
+# Review CR-22008: the part of an existing project is read only to
+# compare it with PART: without PART a part that cannot be read is shown
+# as unknown; with PART the run is refused.
+mv "$WRP/t_wa/vivado/config.tcl" "$TMP/wr_config.tcl"
+expect_ok "wrapper: t_wa without vivado/config.tcl, no PART: continued (review CR-22008)" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral STEP=wrapper
+expect_eq "  the part is shown as unknown (review CR-22008)" 1 "$(count_line "$OUT" 'FPGA Part: unknown')"
+WRB="$(wr_all)"
+expect_fail "wrapper: t_wa without vivado/config.tcl, with PART: refused (review CR-22008)" \
+    "^\\[ERROR\\] Cannot tell the FPGA part of the project \\(one line 'set FPGA_PART <part>' in ip_projects/private/peripheral/t_wa/vivado/config\\.tcl\\); nothing was changed\\.\$" \
+    mk_in "$WR" ip NAME=t_wa CATEGORY=peripheral PART=xc7z020clg484-1
+expect_eq "  nothing changed (review CR-22008)" "$WRB" "$(wr_all)"
+mv "$TMP/wr_config.tcl" "$WRP/t_wa/vivado/config.tcl"
+
+# W4: every ENC_IPS entry needs an encrypted result u_<name>_<NNN>.<ext>
+# (an extension of its language directory), and the first entry a
+# u_<name>_top.conf that enc_top.sh accepts; else no wrapper. Exit 0
+# when a part is simply not there yet (no results of an entry, no
+# u_<name>_top.conf); exit 1 when the step fails on what is there (a
+# refused or doubled u_<name>_top.conf, a link, a name that make_wrapper.sh
+# refuses), after the rest of the run, with a last line that says that
+# the project was continued (D9).
+WB_W="$WRP/t_wb/src/hdl/enc/v_src/t_wb_wrapper.v"
+WB_C="$WR/src/hdl/enc/v_src/bus/t_wb_core"
+enc_results v_src bus/t_wb_core u_t_wb_core_001.sv
+cp "$CONF_FULL" "$WB_C/u_t_wb_core_top.conf"
+enc_results v_src peripheral/t_wb_regs u_t_wb_regs_001.vhd u_t_wb_regs_01.v u_t_wb_regs_002.V u_t_wb_regs_003.sv.bak
+mkdir -p "$WR/src/hdl/enc/v_src/peripheral/t_wb_regs/u_t_wb_regs_004.v"
+# wb_run <label> <skip|fail> <pattern of the expected line>
+wb_run() {
+    if [[ "$2" == skip ]]; then
+        expect_ok "wrapper: t_wb with $1: exit 0 (W4, D9)" mk_in "$WR" ip NAME=t_wb CATEGORY=peripheral STEP=wrapper
+        cp "$OUT" "$TMP/wr_wb_run.txt"
+        expect_eq "  the project is continued successfully (W4, D9)" 1 \
+            "$(count_line "$TMP/wr_wb_run.txt" 'Project continued successfully.')"
+    else
+        expect_fail "wrapper: t_wb with $1: the run fails (W4, D9)" "^\[ERROR\] No wrapper was made: " \
+            mk_in "$WR" ip NAME=t_wb CATEGORY=peripheral STEP=wrapper
+        cp "$OUT" "$TMP/wr_wb_run.txt"
+        expect_eq "  after the rest of the run, the last line says that the project was continued (D9)" \
+            "1|$(wr_fail_line continued 'make ip NAME=t_wb CATEGORY=peripheral STEP=wrapper')" \
+            "$(count_line "$TMP/wr_wb_run.txt" 'Project continued; its wrapper step failed.')|$(wr_last "$TMP/wr_wb_run.txt")"
+    fi
+    expect_grep "  the run says why there is no wrapper (W4)" "$3" "$TMP/wr_wb_run.txt"
+    expect_eq "  no wrapper (W4)" no "$([[ -e "$WB_W" ]] && echo yes || echo no)"
+}
+wb_run "no result of the second entry (only names of another language, digits, extension or type)" skip \
+    '^\[WARNING\] No wrapper was made: no encrypted file u_<name>_<NNN>\.<ext> in src/hdl/enc/\{v_src,vhd_src\}/<category>/<name>/ for peripheral/t_wb_regs of ENC_IPS; run make encryption on the IP directory of each, then make ip NAME=t_wb CATEGORY=peripheral STEP=wrapper\.$'
+enc_results vhd_src peripheral/t_wb_regs u_t_wb_regs_001.vhd
+rm -f "$WB_C/u_t_wb_core_top.conf"
+cp "$CONF_FULL" "$WR/src/hdl/enc/v_src/peripheral/t_wb_regs/u_t_wb_regs_top.conf"
+wb_run "no u_t_wb_core_top.conf in the first entry (one in the second)" skip \
+    '^\[WARNING\] No wrapper was made: no top information file u_t_wb_core_top\.conf in src/hdl/enc/\{v_src,vhd_src\}/bus/t_wb_core/ \(the first entry of ENC_IPS holds the top\)'
+rm -f "$WR/src/hdl/enc/v_src/peripheral/t_wb_regs/u_t_wb_regs_top.conf"
+cp "$CONF_FULL" "$WB_C/u_t_wb_core_top.conf"
+mkdir -p "$WR/src/hdl/enc/vhd_src/bus/t_wb_core"
+cp "$CONF_FULL" "$WR/src/hdl/enc/vhd_src/bus/t_wb_core/u_t_wb_core_top.conf"
+wb_run "u_t_wb_core_top.conf in both language directories" fail \
+    '^\[ERROR\] No wrapper was made: u_t_wb_core_top\.conf lies in both src/hdl/enc/v_src/bus/t_wb_core/ and src/hdl/enc/vhd_src/bus/t_wb_core/'
+rm -rf "$WR/src/hdl/enc/vhd_src/bus"
+{ cat "$CONF_FULL"; echo 'port input clk - -'; } > "$WB_C/u_t_wb_core_top.conf"
+wb_run "a u_t_wb_core_top.conf that enc_top.sh refuses" fail \
+    '^\[ERROR\] No wrapper was made: src/hdl/enc/v_src/bus/t_wb_core/u_t_wb_core_top\.conf is refused: \[ERROR\] '
+ln -sf "$CONF_FULL" "$WB_C/u_t_wb_core_top.conf"
+wb_run "a u_t_wb_core_top.conf that is a symbolic link" fail \
+    '^\[ERROR\] No wrapper was made: src/hdl/enc/v_src/bus/t_wb_core/u_t_wb_core_top\.conf is refused: \[ERROR\] '
+rm -f "$WB_C/u_t_wb_core_top.conf"
+sed 's/^top dev_core$/top T_WB_Wrapper/' "$CONF_FULL" > "$WB_C/u_t_wb_core_top.conf"
+wb_run "a top of the wrapper's name (letter case ignored)" fail \
+    '^\[ERROR\] No wrapper was made: make_wrapper\.sh refused the top information \(see above\)\.$'
+expect_grep "  make_wrapper.sh names the reason (W5)" \
+    '^\[ERROR\] The top module T_WB_Wrapper has the name of the wrapper t_wb_wrapper: rename the top module or the IP\.$' \
+    "$TMP/wr_wb_run.txt"
+sed 's/^port input rstn - -$/port input arr_o_1 - -/' "$CONF_FULL" > "$WB_C/u_t_wb_core_top.conf"
+wb_run "a port that the wrapper would declare twice (an element port of arr_o)" fail \
+    '^\[ERROR\] No wrapper was made: make_wrapper\.sh refused the top information \(see above\)\.$'
+expect_grep "  make_wrapper.sh names the clash (W5)" '^\[ERROR\] The wrapper would declare the name arr_o_1 twice' \
+    "$TMP/wr_wb_run.txt"
+cp "$CONF_FULL" "$WB_C/u_t_wb_core_top.conf"
+# Review CR-22006: a numbered result that is a symbolic link is a
+# failure, not a result that is missing.
+ln -s u_t_wb_regs_001.vhd "$WR/src/hdl/enc/vhd_src/peripheral/t_wb_regs/u_t_wb_regs_002.vhd"
+wb_run "an encrypted result that is a symbolic link (review CR-22006)" fail \
+    '^\[ERROR\] No wrapper was made: an encrypted result is a symbolic link: src/hdl/enc/vhd_src/peripheral/t_wb_regs/u_t_wb_regs_002\.vhd\.$'
+rm -f "$WR/src/hdl/enc/vhd_src/peripheral/t_wb_regs/u_t_wb_regs_002.vhd"
+mv "$WR/src/hdl/enc/vhd_src/peripheral/t_wb_regs" "$TMP/wr_regs_dir"
+ln -s "$TMP/wr_regs_dir" "$WR/src/hdl/enc/vhd_src/peripheral/t_wb_regs"
+wb_run "an ENC_IPS directory that is a symbolic link" fail \
+    '^\[ERROR\] No wrapper was made: a symbolic link on the way to src/hdl/enc/vhd_src/peripheral/t_wb_regs/\.$'
+rm -f "$WR/src/hdl/enc/vhd_src/peripheral/t_wb_regs"
+mv "$TMP/wr_regs_dir" "$WR/src/hdl/enc/vhd_src/peripheral/t_wb_regs"
+HDLB="$(tree_checksum "$WR/src/hdl")"
+expect_ok "wrapper: t_wb complete (a .vhd result of the second entry) (W4, W5)" \
+    mk_in "$WR" ip NAME=t_wb CATEGORY=peripheral STEP=wrapper
+expect_eq "  the wrapper is written, its top dev_core (W5)" "yes 1" \
+    "$([[ -f "$WB_W" ]] && echo yes || echo no) $(grep -c '^    dev_core #($' "$WB_W")"
+expect_eq "  nothing changed below the workspace src/hdl/ (W5)" "$HDLB" "$(tree_checksum "$WR/src/hdl")"
+# Review CR-22009 (5): the top information of the first entry in its
+# vhd_src/ (a VHDL top).
+mkdir -p "$WR/src/hdl/enc/vhd_src/bus/t_wb_core"
+mv "$WB_C/u_t_wb_core_top.conf" "$TMP/wr_wb_conf"
+lines 'top dev_vh' 'port input clk - -' 'port output q_o 7 0' > "$WR/src/hdl/enc/vhd_src/bus/t_wb_core/u_t_wb_core_top.conf"
+expect_ok "wrapper: t_wb with u_t_wb_core_top.conf in vhd_src/ only (review CR-22009)" \
+    mk_in "$WR" ip NAME=t_wb CATEGORY=peripheral STEP=wrapper
+expect_eq "  the wrapper is written from it (review CR-22009)" "1 1" \
+    "$(count_line "$OUT" '[INFO] Wrapper written: ip_projects/private/peripheral/t_wb/src/hdl/enc/v_src/t_wb_wrapper.v (top dev_vh). make ip writes it new at every run: a hand edit is lost.') $(count_line "$WB_W" '    dev_vh u_dev_vh (')"
+rm -rf "$WR/src/hdl/enc/vhd_src/bus"
+mv "$TMP/wr_wb_conf" "$WB_C/u_t_wb_core_top.conf"
+expect_ok "fixture: t_wb wrapper back to dev_core" mk_in "$WR" ip NAME=t_wb CATEGORY=peripheral STEP=wrapper
+WBS="$(cksum < "$WB_W")"
+rm -f "$WR/src/hdl/enc/vhd_src/peripheral/t_wb_regs/u_t_wb_regs_001.vhd"
+wb_run_keep() {
+    expect_ok "wrapper: t_wb with $1 after a wrapper was made (W4)" mk_in "$WR" ip NAME=t_wb CATEGORY=peripheral STEP=wrapper
+    cp "$OUT" "$TMP/wr_wb_run.txt"
+    expect_grep "  the run says why there is no new wrapper (W4)" "$2" "$TMP/wr_wb_run.txt"
+    expect_eq "  the wrapper made before stays as it is (W5)" "$WBS" "$(cksum < "$WB_W")"
+}
+wb_run_keep "a result of the second entry removed" 'No wrapper was made: no encrypted file .* for peripheral/t_wb_regs of ENC_IPS'
+enc_results vhd_src peripheral/t_wb_regs u_t_wb_regs_001.vhd
+{ cat "$CONF_FULL"; echo 'port input clk - -'; } > "$WB_C/u_t_wb_core_top.conf"
+expect_fail "wrapper: t_wb with a refused u_t_wb_core_top.conf after a wrapper was made: the run fails (W4, D9)" \
+    '^\[ERROR\] No wrapper was made: src/hdl/enc/v_src/bus/t_wb_core/u_t_wb_core_top\.conf is refused: ' \
+    mk_in "$WR" ip NAME=t_wb CATEGORY=peripheral STEP=wrapper
+cp "$OUT" "$TMP/wr_wb_run.txt"
+expect_eq "  the wrapper made before stays, and the run says so before its last line (W5, D9)" \
+    "$WBS|1|$(wr_fail_line continued 'make ip NAME=t_wb CATEGORY=peripheral STEP=wrapper')" \
+    "$(cksum < "$WB_W")|$(count_line "$TMP/wr_wb_run.txt" '[INFO] The wrapper of an earlier run is left as it is: ip_projects/private/peripheral/t_wb/src/hdl/enc/v_src/t_wb_wrapper.v')|$(wr_last "$TMP/wr_wb_run.txt")"
+cp "$CONF_FULL" "$WB_C/u_t_wb_core_top.conf"
+
+# W5, make_wrapper.sh alone: what it accepts as generated, and the
+# tops it refuses (exit 1, one [ERROR] line, nothing on stdout).
+MWT="$WR/src/hdl/ai/v_src/peripheral/t_mw/t_mw_wrapper.v"
+mkdir -p "$(dirname "$MWT")" "$TMP/wr_gen_dir"
+# mw_gen <label> <0|1> <file>
+mw_gen() {
+    local rc=0
+    "$MW" generated "$3" >"$OUT" 2>&1 || rc=$?
+    echo "exit status $rc, output: $(cat "$OUT")" >"$OUT"
+    if [[ "$rc" == "$2" && "$(cat "$OUT")" == "exit status $rc, output: " ]]; then
+        report ok "make_wrapper.sh generated: $1 (W5)"
+    else
+        report fail "make_wrapper.sh generated: $1 (W5)"
+    fi
+}
+cp "$TMP/wr_golden.v" "$TMP/wr_gen_dir/marked.v"
+printf '%s' "$WMARK" > "$TMP/wr_gen_dir/mark_only.v"
+{ echo "// another first line"; cat "$TMP/wr_golden.v"; } > "$TMP/wr_gen_dir/second.v"
+sed '1s/$/\r/' "$TMP/wr_golden.v" > "$TMP/wr_gen_dir/crlf.v"
+: > "$TMP/wr_gen_dir/empty.v"
+ln -s "$TMP/wr_gen_dir/marked.v" "$TMP/wr_gen_dir/link.v"
+mw_gen "a file whose first line is the mark" 0 "$TMP/wr_gen_dir/marked.v"
+mw_gen "the mark alone without a line feed" 0 "$TMP/wr_gen_dir/mark_only.v"
+mw_gen "the mark on the second line" 1 "$TMP/wr_gen_dir/second.v"
+mw_gen "the mark with a carriage return" 1 "$TMP/wr_gen_dir/crlf.v"
+mw_gen "an empty file" 1 "$TMP/wr_gen_dir/empty.v"
+mw_gen "a symbolic link to a marked file" 1 "$TMP/wr_gen_dir/link.v"
+mw_gen "a directory" 1 "$TMP/wr_gen_dir"
+mw_gen "a missing file" 1 "$TMP/wr_gen_dir/none.v"
+# mw_refused <label> <pattern> <conf lines>...
+mw_refused() {
+    local label="$1" pat="$2" rc=0
+    shift 2
+    lines "$@" > "$TMP/wr_mw.conf"
+    "$MW" text "$TMP/wr_mw.conf" t_mw "$MWT" >"$TMP/wr_mw_out.txt" 2>"$TMP/wr_mw_err.txt" || rc=$?
+    { echo "exit status $rc"; echo "stdout:"; cat "$TMP/wr_mw_out.txt"; echo "stderr:"; cat "$TMP/wr_mw_err.txt"; } >"$OUT"
+    if [[ "$rc" == 1 && ! -s "$TMP/wr_mw_out.txt" && "$(grep -c . "$TMP/wr_mw_err.txt")" == 1 ]] &&
+        grep -qE -- "$pat" "$TMP/wr_mw_err.txt"; then
+        report ok "make_wrapper.sh text: $label refused (W5)"
+    else
+        report fail "make_wrapper.sh text: $label refused (W5)"
+    fi
+}
+mw_refused "a top of the wrapper's name" '^\[ERROR\] The top module t_mw_wrapper has the name of the wrapper t_mw_wrapper' \
+    'top t_mw_wrapper' 'port input clk - -'
+mw_refused "an element port of the name of another port" \
+    '^\[ERROR\] The wrapper would declare the name d_1 twice' \
+    'top dev_x' 'port input d 7 0 2' 'port input d_1 - -'
+mw_refused "an element port of the name of another port, letter case ignored" 'declare the name d_0 twice' \
+    'top dev_x' 'port input D_0 - -' 'port input d 7 0 2'
+mw_refused "an element port of the name of an open parameter" 'declare the name q_0_1 twice' \
+    'top dev_x' 'param Q_0_1 integer 1 open' 'port output q 3 0 2x2'
+mw_refused "a port of the instance name u_<top>" 'declare the name u_dev_x twice' \
+    'top dev_x' 'port input u_dev_x - -'
+mw_refused "a packed port of more than 4096 elements" 'Port big has more than 4096 elements \(4096x2\)' \
+    'top dev_x' 'port input big 0 0 4096x2'
+mw_refused "a top information file that enc_top.sh refuses" '^\[ERROR\] ' 'top dev_x' 'wire clk'
+mkdir -p "$WR/src/hdl/private/v_src/peripheral/t_mw"
+lines 'top dev_x' 'port input clk - -' > "$TMP/wr_mw.conf"
+rc=0
+"$MW" text "$TMP/wr_mw.conf" t_mw "$WR/src/hdl/private/v_src/peripheral/t_mw/t_mw_wrapper.v" \
+    >"$TMP/wr_mw_out.txt" 2>"$OUT" || rc=$?
+expect_eq "make_wrapper.sh text: a target below src/hdl/private/ (no <engineer>) refused, nothing printed (W5)" "1 0" \
+    "$rc $(wc -c < "$TMP/wr_mw_out.txt" | tr -d ' ')"
+rm -rf "$WR/src/hdl/private/v_src/peripheral/t_mw"
+expect_eq "make_wrapper.sh text: no file was written (W5)" "" "$(ls -A "$(dirname "$MWT")")"
+# Without parameters: no parameter list and an instance without one.
+lines 'top dev_x' 'port input clk - -' 'port output y_o 1 0' > "$TMP/wr_mw.conf"
+expect_ok "make_wrapper.sh text: a top without parameters (W5)" "$MW" text "$TMP/wr_mw.conf" t_mw "$MWT"
+cp "$OUT" "$TMP/wr_mw_noparam.v"
+expect_eq "  module and instance without a parameter list, no comment on fixed parameters (W5)" "1 1 0" \
+    "$(count_line "$TMP/wr_mw_noparam.v" 'module t_mw_wrapper (') $(count_line "$TMP/wr_mw_noparam.v" '    dev_x u_dev_x (') $(grep -c 'not passed on' "$TMP/wr_mw_noparam.v")"
+# Parameter values at the ends of the grammar of enc_top.sh.
+lines 'top dev_x' 'param P_MIN integer -2147483648 open' 'param P_R real -1.5e-3 open' \
+    "param P_B vector 4'b10xz open" "param P_SB vector 4'sb1010 open" "param P_H vector 12'h0a5 open" \
+    'param P_S string "a_b" open' 'param P_O other - fixed' 'param P_U integer - fixed' \
+    'port input clk - -' 'port output y_o (P_H+1) 0' 'port output z_o 0 0 2x2x2' > "$TMP/wr_mw.conf"
+expect_ok "make_wrapper.sh text: parameter values at the ends of the grammar (W5)" "$MW" text "$TMP/wr_mw.conf" t_mw "$MWT"
+cp "$OUT" "$TMP/wr_mw_edge.v"
+expect_eq "  the parameter declarations (W5)" \
+    "$(lines '    parameter integer P_MIN = -2147483648,' '    parameter real P_R = -1.5e-3,' \
+        "    parameter [3:0] P_B = 4'b10xz," "    parameter signed [3:0] P_SB = 4'sb1010," \
+        "    parameter [11:0] P_H = 12'h0a5," '    parameter P_S = "a_b"')" \
+    "$(grep -E '^    parameter ' "$TMP/wr_mw_edge.v")"
+expect_eq "  three dimensions: element 0_0_0 is the least significant part (W5)" 1 \
+    "$(count_line "$TMP/wr_mw_edge.v" '        .z_o({z_o_1_1_1, z_o_1_1_0, z_o_1_0_1, z_o_1_0_0, z_o_0_1_1, z_o_0_1_0, z_o_0_0_1, z_o_0_0_0})')"
+expect_eq "  the fixed parameters of type other and without a value are named, not passed on (W5)" 1 \
+    "$(count_line "$TMP/wr_mw_edge.v" '    // Parameters not passed on (the top keeps its default): P_O, P_U')"
+# Review CR-22011: a bound names open parameters of type integer, or
+# vectors without x or z digits, only (a Verilog-2001 range).
+mw_refused "a bound with a parameter of type real (review CR-22011)" \
+    '^\[ERROR\] Port y_o has a bound with the parameter R of type real: a range of the wrapper takes integer parameters and vectors without x or z only\.$' \
+    'top dev_x' 'param R real 1.5 open' 'port output y_o (R+1) 0'
+mw_refused "a bound with a parameter of type string (review CR-22011)" \
+    '^\[ERROR\] Port y_o has a bound with the parameter S of type string: ' \
+    'top dev_x' 'param S string "a" open' 'port input clk - -' 'port output y_o 7 S'
+mw_refused "a bound with a vector parameter with z digits (review CR-22011)" \
+    '^\[ERROR\] Port y_o has a bound with the parameter V, a vector with x or z digits: a range of the wrapper takes integer parameters and vectors without x or z only\.$' \
+    'top dev_x' "param V vector 4'b10z1 open" 'port output y_o V 0 2'
+mw_refused "a bound with a vector parameter with x digits (review CR-22011)" 'the parameter V, a vector with x or z digits' \
+    'top dev_x' "param V vector 4'b1x01 open" 'port output y_o (V-1) 0'
+# Review CR-22009 (6), (7): a top without ports; ascending bounds and a
+# packed array port of ascending elements.
+mkdir -p "$TMP/wr_vl/np" "$TMP/wr_vl/up"
+lines 'top dev_np' 'param P integer 1 open' > "$TMP/wr_mw.conf"
+expect_ok "make_wrapper.sh text: a top without ports (review CR-22009)" "$MW" text "$TMP/wr_mw.conf" t_mw "$MWT"
+cp "$OUT" "$TMP/wr_vl/np/t_mw_wrapper.v"
+expect_eq "  an empty port list in the module and the instance (review CR-22009)" \
+    "$(lines 'module t_mw_wrapper #(' '    parameter integer P = 1' ') (' ');' '' '    dev_np #(' '        .P(P)' \
+        '    ) u_dev_np (' '    );' '' 'endmodule')" \
+    "$(sed -n '/^module /,/^endmodule$/p' "$TMP/wr_vl/np/t_mw_wrapper.v")"
+lines 'top dev_up' 'port output up_o 0 7' 'port input upa_i 0 3 2' > "$TMP/wr_mw.conf"
+expect_ok "make_wrapper.sh text: ascending bounds (review CR-22009)" "$MW" text "$TMP/wr_mw.conf" t_mw "$MWT"
+cp "$OUT" "$TMP/wr_vl/up/t_mw_wrapper.v"
+expect_eq "  the bounds as the file holds them, element 0 the least significant part (review CR-22009)" \
+    "$(lines '    output wire [0:7] up_o,' '    input wire [0:3] upa_i_0,' '    input wire [0:3] upa_i_1' \
+        '        .up_o(up_o),' '        .upa_i({upa_i_1, upa_i_0})')" \
+    "$(grep -E '^    (output|input) |^        \.' "$TMP/wr_vl/up/t_mw_wrapper.v")"
+# Review CR-22004: make_wrapper.sh top prints the top that a generated
+# wrapper names (its Dependencies line), else exit 1 and nothing.
+# mw_top <label> <exit status> <output> <file>
+mw_top() {
+    local rc=0 out
+    out="$("$MW" top "$4" 2>&1)" || rc=$?
+    expect_eq "make_wrapper.sh top: $1 (review CR-22004)" "$2|$3" "$rc|$out"
+}
+sed 's|^//     dev_core$|//     1dev|' "$TMP/wr_golden.v" > "$TMP/wr_gen_dir/bad_top.v"
+sed 's|^//   t_wa_wrapper$|//   t_wa_other|' "$TMP/wr_golden.v" > "$TMP/wr_gen_dir/bad_dep.v"
+sed 's|^//     dev_core$|//     dev_core x|' "$TMP/wr_golden.v" > "$TMP/wr_gen_dir/two_words.v"
+mw_top "a generated wrapper" 0 dev_core "$TMP/wr_gen_dir/marked.v"
+mw_top "a file without the mark" 1 "" "$TMP/wr_gen_dir/second.v"
+mw_top "a symbolic link to a generated wrapper" 1 "" "$TMP/wr_gen_dir/link.v"
+mw_top "a top that is no module name" 1 "" "$TMP/wr_gen_dir/bad_top.v"
+mw_top "a Dependencies line without <ip_name>_wrapper" 1 "" "$TMP/wr_gen_dir/bad_dep.v"
+mw_top "a top line with a second word" 1 "" "$TMP/wr_gen_dir/two_words.v"
+mw_top "a missing file" 1 "" "$TMP/wr_gen_dir/none.v"
+
+# W5: each generated wrapper passes verilator --lint-only -Wall with a
+# stub of its top (.v files read as Verilog-2001, through the
+# workspace's run_verilator.sh). Verilator of the real machine
+# configuration; only these two values are read.
+WVL_ENABLE=0
+WVL_BIN=""
+if [[ -f "$RTL_ROOT/local/env.sh" ]]; then
+    WVL_CFG="$( (source "$RTL_ROOT/local/env.sh" >/dev/null 2>&1
+        printf '%s\n%s\n' "${ENABLE_VERILATOR:-0}" "${RTL_VERILATOR_BIN:-}") )"
+    WVL_ENABLE="$(printf '%s\n' "$WVL_CFG" | sed -n 1p)"
+    WVL_BIN="$(printf '%s\n' "$WVL_CFG" | sed -n 2p)"
+fi
+mkdir -p "$TMP/wr_vl"
+cat > "$TMP/wr_vl/dev_core.sv" <<'EOF'
+`timescale 1ns/1ps
+// verilator lint_off UNUSEDSIGNAL
+// verilator lint_off UNUSEDPARAM
+// verilator lint_off UNDRIVEN
+module dev_core #(
+    parameter logic [31:0]        DW      = 32'd16,
+    parameter logic [0:0]         EN      = 1'd1,
+    parameter logic [7:0]         ID_CODE = 8'd165,
+    parameter string              MODE    = "fast",
+    parameter logic [31:0]        N       = 32'd4,
+    parameter real                T_HOLD  = 2.5,
+    parameter integer             CNT     = -3,
+    parameter logic signed [7:0]  SV      = 8'sh7f
+) (
+    output logic [3:0][15:0]      arr_o,
+    output logic [7:0]            asc_o,
+    output logic                  busy_o,
+    input  wire logic             clk,
+    output logic [1:0][2:0][3:0]  cube_o,
+    input  wire logic [CNT+10:0]  d_i,
+    inout  wire [3:0]             io_b,
+    inout  wire [1:0][CNT+4:0]    pad_b,
+    input  wire logic             rstn
+);
+endmodule
+// verilator lint_on UNUSEDSIGNAL
+// verilator lint_on UNUSEDPARAM
+// verilator lint_on UNDRIVEN
+EOF
+cat > "$TMP/wr_vl/dev_x.sv" <<'EOF'
+`timescale 1ns/1ps
+// verilator lint_off UNUSEDSIGNAL
+// verilator lint_off UNUSEDPARAM
+// verilator lint_off UNDRIVEN
+module dev_x #(
+    parameter integer             P_MIN = -2147483648,
+    parameter real                P_R   = -1.5e-3,
+    parameter logic [3:0]         P_B   = 4'b10xz,
+    parameter logic signed [3:0]  P_SB  = 4'sb1010,
+    parameter logic [11:0]        P_H   = 12'h0a5,
+    parameter string              P_S   = "a_b",
+    parameter integer             P_O   = 0,
+    parameter integer             P_U   = 0
+) (
+    input  wire logic                   clk,
+    output logic [P_H+1:0]              y_o,
+    output logic [1:0][1:0][1:0][0:0]   z_o
+);
+endmodule
+// verilator lint_on UNUSEDSIGNAL
+// verilator lint_on UNUSEDPARAM
+// verilator lint_on UNDRIVEN
+EOF
+cp "$TMP/wr_mw_edge.v" "$TMP/wr_vl/t_mw_wrapper.v"
+# Stubs of the review CR-22009 rows (6), (7).
+cat > "$TMP/wr_vl/dev_np.sv" <<'EOF'
+`timescale 1ns/1ps
+// verilator lint_off UNUSEDPARAM
+module dev_np #(
+    parameter integer P = 1
+) ();
+endmodule
+// verilator lint_on UNUSEDPARAM
+EOF
+cat > "$TMP/wr_vl/dev_up.sv" <<'EOF'
+`timescale 1ns/1ps
+// verilator lint_off UNUSEDSIGNAL
+// verilator lint_off UNDRIVEN
+module dev_up (
+    output logic [0:7]       up_o,
+    input  wire logic [1:0][0:3] upa_i
+);
+endmodule
+// verilator lint_on UNUSEDSIGNAL
+// verilator lint_on UNDRIVEN
+EOF
+# Review CR-22009: the element order through a simulation. The stub
+# drives each element with its own value (element i of arr_o: i + 1,
+# element i_j of cube_o: 3i + j + 1, the elements of up_o 5 and 10, an
+# ascending element range); the testbench reads the element ports of
+# the generated wrapper one by one.
+WVB="$TMP/wr_vlb"
+mkdir -p "$WVB"
+lines 'top dev_ord' 'port output arr_o 7 0 4' 'port output cube_o 3 0 2x3' 'port output up_o 0 3 2' > "$TMP/wr_ord.conf"
+expect_ok "make_wrapper.sh text: the wrapper of the element order fixture (review CR-22009)" \
+    "$MW" text "$TMP/wr_ord.conf" t_ord "$(dirname "$MWT")/t_ord_wrapper.v"
+cp "$OUT" "$WVB/t_ord_wrapper.v"
+cat > "$WVB/dev_ord.sv" <<'EOF'
+`timescale 1ns/1ps
+module dev_ord (
+    output logic [3:0][7:0]      arr_o,
+    output logic [1:0][2:0][3:0] cube_o,
+    output logic [1:0][0:3]      up_o
+);
+    for (genvar i = 0; i < 4; i++) begin : g_a
+        assign arr_o[i] = 8'(i + 1);
+    end
+    for (genvar i = 0; i < 2; i++) begin : g_c
+        for (genvar j = 0; j < 3; j++) begin : g_cj
+            assign cube_o[i][j] = 4'(3 * i + j + 1);
+        end
+    end
+    assign up_o[0] = 4'd5;
+    assign up_o[1] = 4'd10;
+endmodule
+EOF
+cat > "$WVB/tb_ord.sv" <<'EOF'
+`timescale 1ns/1ps
+module tb_ord;
+    wire [7:0] a0, a1, a2, a3;
+    wire [3:0] c00, c01, c02, c10, c11, c12;
+    wire [0:3] u0, u1;
+    integer errors = 0;
+    t_ord_wrapper u_dut (
+        .arr_o_0(a0), .arr_o_1(a1), .arr_o_2(a2), .arr_o_3(a3),
+        .cube_o_0_0(c00), .cube_o_0_1(c01), .cube_o_0_2(c02),
+        .cube_o_1_0(c10), .cube_o_1_1(c11), .cube_o_1_2(c12),
+        .up_o_0(u0), .up_o_1(u1)
+    );
+    initial begin
+        #1;
+        if (a0 !== 8'd1 || a1 !== 8'd2 || a2 !== 8'd3 || a3 !== 8'd4) begin
+            $display("ORD arr_o %0d %0d %0d %0d", a0, a1, a2, a3);
+            errors = errors + 1;
+        end
+        if (c00 !== 4'd1 || c01 !== 4'd2 || c02 !== 4'd3 || c10 !== 4'd4 || c11 !== 4'd5 || c12 !== 4'd6) begin
+            $display("ORD cube_o %0d %0d %0d %0d %0d %0d", c00, c01, c02, c10, c11, c12);
+            errors = errors + 1;
+        end
+        if (u0 !== 4'd5 || u1 !== 4'd10) begin
+            $display("ORD up_o %0d %0d", u0, u1);
+            errors = errors + 1;
+        end
+        if (errors == 0) $display("SIM_RESULT: PASS");
+        else             $display("SIM_RESULT: FAIL %0d errors", errors);
+        $finish;
+    end
+endmodule
+EOF
+if [[ "$WVL_ENABLE" == 1 && -n "$WVL_BIN" ]] && command -v "$WVL_BIN" >/dev/null 2>&1; then
+    printf 'export ENABLE_VERILATOR=1\nexport RTL_VERILATOR_BIN=%q\n' "$WVL_BIN" >> "$WR/local/env.sh"
+    # wr_lint <top> <file>...: the wrapper file first, so that the
+    # lint_off lines of a stub cover only the stub.
+    wr_lint() {
+        local top="$1"
+        shift
+        (cd "$TMP/wr_vl" && "$WR/common/scripts/run_verilator.sh" --lint-only -Wall \
+            +1364-2001ext+v +1800-2017ext+sv --top-module "$top" "$@")
+    }
+    expect_ok "wrapper lint: t_wa_wrapper.v with a stub of dev_core, -Wall, Verilog-2001 (W5)" \
+        wr_lint t_wa_wrapper "$WA_W" "$TMP/wr_vl/dev_core.sv"
+    expect_ok "wrapper lint: t_wb_wrapper.v with a stub of dev_core (W5)" \
+        wr_lint t_wb_wrapper "$WB_W" "$TMP/wr_vl/dev_core.sv"
+    expect_ok "wrapper lint: the wrapper with parameter values at the ends of the grammar (W5)" \
+        wr_lint t_mw_wrapper "$TMP/wr_vl/t_mw_wrapper.v" "$TMP/wr_vl/dev_x.sv"
+    # The lint does see a wrong wrapper: a SystemVerilog word in it.
+    sed 's/^    input wire clk,$/    input logic clk,/' "$WA_W" > "$TMP/wr_vl/t_wa_wrapper.v"
+    expect_fail "wrapper lint: a wrapper with a SystemVerilog type fails the Verilog-2001 lint (W5)" "logic" \
+        wr_lint t_wa_wrapper "$TMP/wr_vl/t_wa_wrapper.v" "$TMP/wr_vl/dev_core.sv"
+    expect_ok "wrapper lint: the wrapper of a top without ports (review CR-22009)" \
+        wr_lint t_mw_wrapper "$TMP/wr_vl/np/t_mw_wrapper.v" "$TMP/wr_vl/dev_np.sv"
+    expect_ok "wrapper lint: the wrapper with ascending bounds (ASCRANGE off) (review CR-22009)" \
+        wr_lint t_mw_wrapper -Wno-ASCRANGE "$TMP/wr_vl/up/t_mw_wrapper.v" "$TMP/wr_vl/dev_up.sv"
+    expect_ok "wrapper simulation: the element order fixture builds with verilator --binary (review CR-22009)" \
+        "$WR/common/scripts/run_verilator.sh" --binary --timing -Wno-fatal +1364-2001ext+v +1800-2017ext+sv \
+        --top-module tb_ord -Mdir "$WVB/obj" "$WVB/t_ord_wrapper.v" "$WVB/dev_ord.sv" "$WVB/tb_ord.sv"
+    expect_ok "  the simulation runs (review CR-22009)" "$WVB/obj/Vtb_ord"
+    expect_eq "  each element port carries its element: SIM_RESULT: PASS and no FAIL (review CR-22009)" "1|0" \
+        "$(grep -c '^SIM_RESULT: PASS' "$OUT")|$(grep -c '^SIM_RESULT: FAIL' "$OUT")"
+else
+    echo "[NOT TESTED] Lint of the generated wrappers with Verilator: Verilator is not enabled in local/env.sh."
+fi
+
+# W4 (ai, import) without Vivado: the checks before the tool, and a
+# tool that cannot run (local/env.sh of this workspace enables Vivado
+# without an installation).
+AI0="$WR/src/hdl/ai/v_src/peripheral/t_wai0"
+AI0_W="$AI0/t_wai0_wrapper.v"
+echo "module t_wai0; endmodule // fake fixture" > "$AI0/t_wai0.sv"
+mkdir -p "$TMP/wr_tmpdir"
+WRB="$(wr_all)"
+expect_fail "wrapper: t_wai0 with a source, Vivado not installed: the run fails (W4, D9)" \
+    '^\[ERROR\] No wrapper was made: the top information tool failed \(exit status 1: Vivado settings64\.sh not found\.\)\.$' \
+    env TMPDIR="$TMP/wr_tmpdir" make -C "$WR" --no-print-directory ip NAME=t_wai0 CATEGORY=peripheral KIND=ai
+cp "$OUT" "$TMP/wr_ai_fail.txt"
+expect_eq "  the rest of the run is done: the build-step line, the summary with the kind, then the last line (D9)" \
+    "1|1|1|$(wr_fail_line continued 'make ip NAME=t_wai0 CATEGORY=peripheral KIND=ai STEP=wrapper')" \
+    "$(grep -c '^\[INFO\] The build step of make ip (packaging and release) is NOT IMPLEMENTED' "$TMP/wr_ai_fail.txt")|$(count_line "$TMP/wr_ai_fail.txt" 'Project continued; its wrapper step failed.')|$(count_line "$TMP/wr_ai_fail.txt" 'Kind     : ai')|$(wr_last "$TMP/wr_ai_fail.txt")"
+expect_eq "  no line of a wrapper made before (W5, D9)" 0 \
+    "$(grep -c 'The wrapper of an earlier run' "$TMP/wr_ai_fail.txt")"
+expect_eq "  the run said that it reads the sources with Vivado (W4)" 1 \
+    "$(count_line "$TMP/wr_ai_fail.txt" '[INFO] Reading the top of the sources with Vivado (about 1 to 3 minutes)...')"
+expect_eq "  no wrapper, nothing changed outside local/, the temporary directory removed (W4)" "|$WRB|" \
+    "$(ls "$AI0_W" 2>/dev/null)|$(wr_all)|$(ls -A "$TMP/wr_tmpdir")"
+sed -i.bak 's/^export ENABLE_VIVADO=.*/export ENABLE_VIVADO=0/' "$WR/local/env.sh"
+rm -f "$WR/local/env.sh.bak"
+expect_ok "wrapper: t_wai0 with ENABLE_VIVADO=0 (W4)" mk_in "$WR" ip NAME=t_wai0 CATEGORY=peripheral KIND=ai STEP=wrapper
+cp "$OUT" "$TMP/wr_ai_off.txt"
+expect_eq "  Vivado disabled: said, no wrapper, nothing changed (W4)" "1||$WRB" \
+    "$(count_line "$TMP/wr_ai_off.txt" '[INFO] Vivado is disabled on this machine (local/env.sh): the top information of the sources needs it, so no wrapper was made. Run make ip NAME=t_wai0 CATEGORY=peripheral KIND=ai STEP=wrapper where Vivado is enabled.')|$(ls "$AI0_W" 2>/dev/null)|$(wr_all)"
+sed -i.bak 's/^export ENABLE_VIVADO=.*/export ENABLE_VIVADO=1/' "$WR/local/env.sh"
+rm -f "$WR/local/env.sh.bak"
+AI0_MK="$WR/ip_projects/ai/peripheral/t_wai0/Makefile"
+cp "$AI0_MK" "$TMP/wr_ai0_mk"
+{ grep -v '^include ' "$TMP/wr_ai0_mk"; echo 'HDL_TOP = $(PROJECT_NAME)'; grep '^include ' "$TMP/wr_ai0_mk"; } > "$AI0_MK"
+expect_fail "wrapper: t_wai0 with an HDL_TOP that is not plain: the run fails (W4, D9)" \
+    "^\\[ERROR\\] No wrapper was made: HDL_TOP of the project Makefile is not one plain line 'HDL_TOP := <module>'\\.\$" \
+    mk_in "$WR" ip NAME=t_wai0 CATEGORY=peripheral KIND=ai
+cp "$OUT" "$TMP/wr_ai_top.txt"
+expect_eq "  the tool not run, the last line (W4, D9)" \
+    "0|$(wr_fail_line continued 'make ip NAME=t_wai0 CATEGORY=peripheral KIND=ai STEP=wrapper')" \
+    "$(grep -c 'Reading the top' "$TMP/wr_ai_top.txt")|$(wr_last "$TMP/wr_ai_top.txt")"
+cp "$TMP/wr_ai0_mk" "$AI0_MK"
+echo "fake fixture text" > "$AI0/a b.sv"
+expect_fail "wrapper: t_wai0 with a design file name with a blank: the run fails (W4, D9)" \
+    '^\[ERROR\] No wrapper was made: a design file name with other characters than A-Z a-z 0-9 _ \. - below src/hdl/ai/ \(rename it\)\.$' \
+    mk_in "$WR" ip NAME=t_wai0 CATEGORY=peripheral KIND=ai
+rm -f "$AI0/a b.sv"
+ln -s t_wai0.sv "$AI0/t_link.sv"
+expect_fail "wrapper: t_wai0 with a symbolic link below its source directory: the run fails (W4, D9)" \
+    '^\[ERROR\] No wrapper was made: a symbolic link below src/hdl/ai/v_src/peripheral/t_wai0/\.$' \
+    mk_in "$WR" ip NAME=t_wai0 CATEGORY=peripheral KIND=ai
+rm -f "$AI0/t_link.sv"
+# A new project whose wrapper step fails: the project is created all the
+# same, and the last line says so.
+AI1="$WR/src/hdl/ai/v_src/peripheral/t_wai1"
+mkdir -p "$AI1"
+ln -s "$TMP/outside_nowhere" "$AI1/t_dangling.sv"
+expect_fail "wrapper: a new project t_wai1 whose source directory holds a symbolic link: the run fails (D9)" \
+    '^\[ERROR\] No wrapper was made: a symbolic link below src/hdl/ai/v_src/peripheral/t_wai1/\.$' \
+    mk_in "$WR" ip NAME=t_wai1 CATEGORY=peripheral KIND=ai
+cp "$OUT" "$TMP/wr_ai1.txt"
+expect_eq "  the project is created, and the last line says so (D9)" \
+    "yes|1|$(wr_fail_line created 'make ip NAME=t_wai1 CATEGORY=peripheral KIND=ai STEP=wrapper')" \
+    "$([[ -f "$WR/ip_projects/ai/peripheral/t_wai1/Makefile" ]] && echo yes || echo no)|$(count_line "$TMP/wr_ai1.txt" 'Project created; its wrapper step failed.')|$(wr_last "$TMP/wr_ai1.txt")"
+rm -f "$AI1/t_dangling.sv"
+expect_ok "wrapper: t_wai1 again without the link: nothing there yet, exit 0 (W4, D9)" \
+    mk_in "$WR" ip NAME=t_wai1 CATEGORY=peripheral KIND=ai
+cp "$OUT" "$TMP/wr_ai1b.txt"
+expect_grep "  no design file yet (W4)" '^\[INFO\] No design file in src/hdl/ai/v_src/peripheral/t_wai1/ or ' "$TMP/wr_ai1b.txt"
+echo "// written by hand" > "$AI0_W"
+WRB="$(wr_all)"
+expect_fail "wrapper: a hand-written t_wai0_wrapper.v stops the run (W5)" \
+    '^\[ERROR\] src/hdl/ai/v_src/peripheral/t_wai0/t_wai0_wrapper\.v was not generated by make ip' \
+    mk_in "$WR" ip NAME=t_wai0 CATEGORY=peripheral KIND=ai
+expect_eq "  nothing changed (W5)" "$WRB" "$(wr_all)"
+rm -f "$AI0_W"
+mkdir -p "$WR/src/hdl/import/v_src/peripheral/t_wimport0"
+echo "// written by hand" > "$WR/src/hdl/import/v_src/peripheral/t_wimport0/t_wimport0_wrapper.v"
+expect_fail "wrapper: a hand-written t_wimport0_wrapper.v stops the run (W5)" \
+    '^\[ERROR\] src/hdl/import/v_src/peripheral/t_wimport0/t_wimport0_wrapper\.v was not generated by make ip' \
+    mk_in "$WR" ip NAME=t_wimport0 CATEGORY=peripheral KIND=import
+rm -f "$WR/src/hdl/import/v_src/peripheral/t_wimport0/t_wimport0_wrapper.v"
+echo "entity t_wimport0 is end entity; -- fake fixture" > "$WR/src/hdl/import/vhd_src/peripheral/t_wimport0/t_wimport0.vhd"
+expect_fail "wrapper: t_wimport0 with a VHDL source only, Vivado not installed (W4, D9)" \
+    '^\[ERROR\] No wrapper was made: the top information tool failed ' \
+    mk_in "$WR" ip NAME=t_wimport0 CATEGORY=peripheral KIND=import
+cp "$OUT" "$TMP/wr_imp.txt"
+expect_eq "  the VHDL file counts as a design file: the tool is run (W4)" "1 0" \
+    "$(grep -c 'Reading the top of the sources with Vivado' "$TMP/wr_imp.txt") $(grep -c 'No design file' "$TMP/wr_imp.txt")"
+
+# Review SR-22001: for ai and import, a symbolic link on the way to the
+# IP's v_src/ directory stops the run before any change too.
+mv "$AI0" "$TMP/wr_ai0_dir"
+ln -s "$TMP/wr_ai0_dir" "$AI0"
+WRB="$(wr_all)"
+WRT="$(tree_checksum "$TMP/wr_ai0_dir")"
+expect_fail "wrapper: t_wai0 with its source directory a symbolic link: refused before any change (review SR-22001)" \
+    '^\[ERROR\] src/hdl/ai/v_src/peripheral/t_wai0/ is a symbolic link: make ip writes the top wrapper into src/hdl/ai/v_src/peripheral/t_wai0/ through no symbolic link \(remove the link\); nothing was changed\.$' \
+    mk_in "$WR" ip NAME=t_wai0 CATEGORY=peripheral KIND=ai
+expect_eq "  nothing changed, nothing created at the target (review SR-22001)" "$WRB|$WRT" \
+    "$(wr_all)|$(tree_checksum "$TMP/wr_ai0_dir")"
+rm -f "$AI0"
+mv "$TMP/wr_ai0_dir" "$AI0"
+mv "$WR/src/hdl/ai" "$TMP/wr_ai_dir"
+ln -s "$TMP/wr_ai_dir" "$WR/src/hdl/ai"
+WRB="$(wr_all)"
+WRT="$(tree_checksum "$TMP/wr_ai_dir")"
+expect_fail "wrapper: t_wai0 with src/hdl/ai a symbolic link: refused before any change (review SR-22001)" \
+    '^\[ERROR\] src/hdl/ai/ is a symbolic link: make ip writes the top wrapper into src/hdl/ai/v_src/peripheral/t_wai0/ through no symbolic link \(remove the link\); nothing was changed\.$' \
+    mk_in "$WR" ip NAME=t_wai0 CATEGORY=peripheral KIND=ai
+expect_eq "  nothing changed, nothing created at the target (review SR-22001)" "$WRB|$WRT" \
+    "$(wr_all)|$(tree_checksum "$TMP/wr_ai_dir")"
+rm -f "$WR/src/hdl/ai"
+mv "$TMP/wr_ai_dir" "$WR/src/hdl/ai"
+
+# Reviews CR-22004, CR-22007, CR-22009 (2), (3), CR-22013, SR-22001:
+# the wrapper step of an ai IP with a stand-in of run_vivado.sh, which
+# keeps the argument file and the log path, writes a log, and then (fv
+# mode): writes a top information file (conf), gives a reason of
+# hdl_top_info.tcl (reason; exit 2), or swaps the IP's directory for a
+# symbolic link and writes the file (swap). The reasons are taken from
+# the text of hdl_top_info.tcl, so that a change of its wording fails
+# these rows. The stand-in of rtl_header.sh notes each run of
+# make_wrapper.sh.
+HTI="$WR/common/tcl/hdl_top_info.tcl"
+IPW="$WR/common/scripts/ip_wrapper.sh"
+RV="$WR/common/scripts/run_vivado.sh"
+cp -p "$RV" "$TMP/fv_run_vivado.sh"
+cp -p "$RH" "$WR/common/scripts/rtl_header.real.sh"
+lines '#!/usr/bin/env bash' '# fake fixture: the real header, noted' 'set -euo pipefail' \
+    ": > $(printf '%q' "$TMP/wr_hdr_called")" \
+    'bash "$(dirname "$0")/rtl_header.real.sh" "$@"' > "$RH"
+lines '#!/usr/bin/env bash' '# fake fixture: a stand-in of run_vivado.sh for the wrapper step' 'set -euo pipefail' \
+    'log=""; args=""' \
+    'while (( $# > 0 )); do' \
+    '    case "$1" in -log) log="$2"; shift ;; -tclargs) args="$2"; shift ;; esac' \
+    '    shift' \
+    'done' \
+    "cp \"\$args\" $(printf '%q' "$TMP/fv_args.txt")" \
+    "printf '%s\\n' \"\$log\" > $(printf '%q' "$TMP/fv_log.txt")" \
+    'echo "fake fixture log" > "$log"' \
+    'out="$(sed -n "s/^out //p" "$args")"' \
+    'msg="$(sed -n "s/^messages //p" "$args")"' \
+    "read -r mode dir < $(printf '%q' "$TMP/fv_mode")" \
+    'case "$mode" in' \
+    "    conf) cp $(printf '%q' "$TMP/fv_conf") \"\$out\"; echo '[RESULT] written: fake' > \"\$msg\" ;;" \
+    "    reason) { printf '[RESULT] not_written: '; cat $(printf '%q' "$TMP/fv_reason"); } > \"\$msg\"; exit 2 ;;" \
+    "    swap) mv \"\$dir\" $(printf '%q' "$TMP/fv_swapped"); ln -s $(printf '%q' "$TMP/fv_swapped") \"\$dir\"" \
+    "          cp $(printf '%q' "$TMP/fv_conf") \"\$out\"; echo '[RESULT] written: fake' > \"\$msg\" ;;" \
+    'esac' > "$RV"
+lines 'top t_core' 'port input clk - -' 'port output q_o 7 0' > "$TMP/fv_conf"
+# ai0_top <HDL_TOP line or nothing>: the Makefile of t_wai0 with it.
+ai0_top() { { grep -v '^include ' "$TMP/wr_ai0_mk"; lines "$@"; grep '^include ' "$TMP/wr_ai0_mk"; } > "$AI0_MK"; }
+# fv_run <label> <expected exit: ok|fail> [VAR=value ...]: make ip for
+# t_wai0 (STEP=wrapper) with the stand-in; the output in $TMP/fv_out.txt.
+fv_run() {
+    local label="$1" want="$2"
+    shift 2
+    rm -f "$TMP/fv_args.txt" "$TMP/fv_log.txt" "$TMP/wr_hdr_called"
+    if [[ "$want" == ok ]]; then
+        expect_ok "$label" env "$@" make -C "$WR" --no-print-directory ip NAME=t_wai0 CATEGORY=peripheral KIND=ai STEP=wrapper
+    else
+        expect_fail "$label" '^\[ERROR\] No wrapper was made: ' \
+            env "$@" make -C "$WR" --no-print-directory ip NAME=t_wai0 CATEGORY=peripheral KIND=ai STEP=wrapper
+    fi
+    cp "$OUT" "$TMP/fv_out.txt"
+}
+# fv_top: the top line of the kept argument file, or "none".
+fv_top() { sed -n 's/^top //p' "$TMP/fv_args.txt" | grep . || echo none; }
+AI0_REL="src/hdl/ai/v_src/peripheral/t_wai0"
+AI0_MKREL="ip_projects/ai/peripheral/t_wai0/Makefile"
+COMMON_REL='src/hdl/ai/{v_src,vhd_src}/peripheral/common/'
+# CR-22009 (2): a plain HDL_TOP of another module is given to the tool.
+ai0_top 'HDL_TOP := t_core'
+echo conf > "$TMP/fv_mode"
+fv_run "wrapper: t_wai0 with HDL_TOP := t_core (stand-in tool) (review CR-22009)" ok
+expect_eq "  the tool gets top t_core and the design file, the wrapper is written (review CR-22009)" \
+    "t_core|1|1" \
+    "$(fv_top)|$(count_line "$TMP/fv_args.txt" "file $AI0/t_wai0.sv")|$(count_line "$TMP/fv_out.txt" "[INFO] Wrapper written: $AI0_REL/t_wai0_wrapper.v (top t_core). make ip writes it new at every run: a hand edit is lost.")"
+AI0S="$(cksum < "$AI0_W")"
+# CR-22004: with HDL_TOP := t_wai0_wrapper the top comes from the
+# generated wrapper; without one the tool chooses it.
+ai0_top 'HDL_TOP := t_wai0_wrapper'
+fv_run "wrapper: t_wai0 with HDL_TOP := t_wai0_wrapper and its generated wrapper (review CR-22004)" ok
+expect_eq "  the tool gets the top that the wrapper names, the wrapper is unchanged (review CR-22004)" \
+    "t_core|$AI0S|1" \
+    "$(fv_top)|$(cksum < "$AI0_W")|$(count_line "$TMP/fv_out.txt" "[INFO] Wrapper unchanged: $AI0_REL/t_wai0_wrapper.v (top t_core).")"
+mv "$AI0_W" "$TMP/fv_wrapper.v"
+fv_run "wrapper: t_wai0 with HDL_TOP := t_wai0_wrapper and no wrapper (review CR-22004)" ok
+expect_eq "  the tool gets no top and chooses it (review CR-22004)" "none|1" \
+    "$(fv_top)|$(grep -c 'Wrapper written: ' "$TMP/fv_out.txt")"
+sed 's|^//     t_core$|//     9top|' "$TMP/fv_wrapper.v" > "$AI0_W"
+fv_run "wrapper: t_wai0 with HDL_TOP := t_wai0_wrapper and a generated wrapper without a readable top (review CR-22004)" fail
+expect_eq "  the run says to remove it, the tool is not run (review CR-22004)" "1|no" \
+    "$(count_line "$TMP/fv_out.txt" "[ERROR] No wrapper was made: $AI0_REL/t_wai0_wrapper.v names no top that make ip can read (its Dependencies line): remove it, and make ip finds the top.")|$([[ -e "$TMP/fv_args.txt" ]] && echo yes || echo no)"
+cp "$TMP/fv_wrapper.v" "$AI0_W"
+# CR-22013: the texts that make ip words for its settings are texts of
+# hdl_top_info.tcl.
+for v in TOOL_NO_TOP TOOL_GIVE_TOP TOOL_GIVE_DEPS; do
+    p="$(sed -n "s/^$v=\"\\(.*\\)\"\$/\\1/p" "$IPW")"
+    expect_eq "ip_wrapper.sh: $v is a text of hdl_top_info.tcl (review CR-22013)" "yes" \
+        "$([[ -n "$p" ]] && grep -qF -- "$p" "$HTI" && echo yes || echo no)"
+done
+# tcl_reason <words>: the first reason of hdl_top_info.tcl that holds them.
+tcl_reason() { sed -n 's/^[[:space:]]*hti::not_written "\(.*\)"$/\1/p' "$HTI" | grep -F -- "$1" | sed -n 1p; }
+R_NOTOP="$(tcl_reason 'TOP names no module')"
+R_CAND="$(tcl_reason 'top candidates among' | sed 's/^\[llength \$tops\] /2 /')"
+R_NONE="$(tcl_reason 'no top candidate')"
+R_ELAB="$(tcl_reason 'the elaboration of the top failed')"
+expect_eq "fixture: the four reasons are texts of hdl_top_info.tcl (review CR-22013)" "yes yes yes yes" \
+    "$(for r in "$R_NOTOP" "$R_CAND" "$R_NONE" "$R_ELAB"; do [[ -n "$r" ]] && printf 'yes ' || printf 'no '; done | sed 's/ $//')"
+echo reason > "$TMP/fv_mode"
+# fv_reason <label> <reason> <expected line without the log reference>
+fv_reason() {
+    printf '%s\n' "$2" > "$TMP/fv_reason"
+    fv_run "wrapper: t_wai0, the tool says: $1 (review CR-22009, CR-22013)" fail
+    expect_eq "  the advice is worded for make ip, the log named (review CR-22009, CR-22013)" "$3. Log of the run: " \
+        "$(grep -F '[ERROR] No wrapper was made: ' "$TMP/fv_out.txt" | sed 's|local/logs/vivado/wrapper_t_wai0_[0-9_]*\.log\.$||')"
+}
+ai0_top 'HDL_TOP := t_core'
+fv_reason "HDL_TOP names no module" "$R_NOTOP" \
+    "[ERROR] No wrapper was made: HDL_TOP := t_core names no module or entity of the design files in $AI0_REL/ (the other language directory and $COMMON_REL do not count): set HDL_TOP := <module> in $AI0_MKREL"
+fv_reason "the elaboration failed, HDL_TOP a module" "$R_ELAB" \
+    "[ERROR] No wrapper was made: the elaboration of the top failed (a module of another place missing: make ip reads the sources of the IP and of $COMMON_REL only; another top: set HDL_TOP := <module> in $AI0_MKREL); see the log of the run"
+ai0_top 'HDL_TOP := t_wai0_wrapper'
+fv_reason "the top of the wrapper names no module" "$R_NOTOP" \
+    "[ERROR] No wrapper was made: the generated wrapper $AI0_REL/t_wai0_wrapper.v names the top t_core, which is no module or entity of the design files in $AI0_REL/ (the other language directory and $COMMON_REL do not count): remove that wrapper, and make ip finds the top"
+fv_reason "the elaboration failed, the top from the wrapper" "$R_ELAB" \
+    "[ERROR] No wrapper was made: the elaboration of the top failed (a module of another place missing: make ip reads the sources of the IP and of $COMMON_REL only; another top: remove the generated wrapper $AI0_REL/t_wai0_wrapper.v, which names the top, and make ip finds the top); see the log of the run"
+expect_eq "  the wrapper made before stays (review CR-22004)" "$AI0S" "$(cksum < "$AI0_W")"
+rm -f "$AI0_W"
+fv_reason "several top candidates, no wrapper" "$R_CAND" \
+    "[ERROR] No wrapper was made: 2 top candidates among the files of the run: put back the generated wrapper $AI0_REL/t_wai0_wrapper.v, which names the top (with HDL_TOP := t_wai0_wrapper make ip takes the top from it)"
+fv_reason "no top candidate, no wrapper" "$R_NONE" \
+    "[ERROR] No wrapper was made: no top candidate among the files of the run: put back the generated wrapper $AI0_REL/t_wai0_wrapper.v, which names the top (with HDL_TOP := t_wai0_wrapper make ip takes the top from it)"
+expect_eq "  with HDL_TOP := t_wai0_wrapper no advice says to set HDL_TOP (review CR-22004)" 0 \
+    "$(grep -c 'set HDL_TOP' "$TMP/fv_out.txt")"
+# CR-22007: a relative RTL_VIVADO_LOG_DIR is taken from the directory of
+# the caller (make -C: the workspace root); the log stays there.
+ai0_top 'HDL_TOP := t_core'
+printf '%s\n' "$R_NOTOP" > "$TMP/fv_reason"
+fv_run "wrapper: t_wai0 with a relative RTL_VIVADO_LOG_DIR (review CR-22007)" fail RTL_VIVADO_LOG_DIR=wr_rel_logs
+FV_LOG="$(cat "$TMP/fv_log.txt")"
+expect_eq "  the tool gets an absolute log path there, the log stays, the run names it (review CR-22007)" \
+    "yes|yes|1" \
+    "$([[ "$FV_LOG" == "$WR/wr_rel_logs/wrapper_t_wai0_"*.log ]] && echo yes || echo no)|$([[ -f "$FV_LOG" ]] && echo yes || echo no)|$(grep -c "Log of the run: wr_rel_logs/wrapper_t_wai0_[0-9_]*\\.log\\.\$" "$TMP/fv_out.txt")"
+rm -rf "$WR/wr_rel_logs"
+# SR-22001: the IP's directory swapped for a symbolic link while the
+# tool runs: no temporary file is made there (make_wrapper.sh does not
+# run), no wrapper is written.
+echo "swap $AI0" > "$TMP/fv_mode"
+fv_run "wrapper: t_wai0 with its directory swapped for a symbolic link during the tool run: the run fails (review SR-22001)" fail
+expect_eq "  the run says so; make_wrapper.sh did not run; the target holds its include/ and design file only (review SR-22001)" \
+    "1|no|include t_wai0.sv" \
+    "$(count_line "$TMP/fv_out.txt" "[ERROR] No wrapper was made: $AI0_REL/ is no longer the directory of the wrapper (a symbolic link on the way since the start of the run).")|$([[ -e "$TMP/wr_hdr_called" ]] && echo yes || echo no)|$(ls -A "$TMP/fv_swapped" | tr '\n' ' ' | sed 's/ $//')"
+rm -f "$AI0"
+mv "$TMP/fv_swapped" "$AI0"
+cp -p "$TMP/fv_run_vivado.sh" "$RV"
+cp -p "$WR/common/scripts/rtl_header.real.sh" "$RH"
+rm -f "$WR/common/scripts/rtl_header.real.sh"
+cp "$TMP/wr_ai0_mk" "$AI0_MK"
+
+# Review CR-22005: a private IP whose name cannot name encrypted results
+# (a reserved name of the tree, in any letter case) needs ENC.
+WRB="$(wr_all)"
+expect_fail "wrapper: make ip NAME=Include (private) without ENC: refused before any change (review CR-22005)" \
+    '^\[ERROR\] The IP name Include cannot name encrypted results \(a letter, then letters, digits, _; no reserved name of the tree\), so it is no default for ENC_IPS: give ENC="bus/<name>" with the name of the results of make encryption; nothing was changed\.$' \
+    mk_in "$WR" ip NAME=Include CATEGORY=bus
+expect_eq "  nothing changed (review CR-22005)" "$WRB" "$(wr_all)"
+expect_ok "wrapper: make ip NAME=Include with ENC=bus/t_inc (review CR-22005)" mk_in "$WR" ip NAME=Include CATEGORY=bus ENC=bus/t_inc
+expect_eq "  ENC_IPS := bus/t_inc, the hint names the results t_inc (review CR-22005)" \
+    "ENC_IPS := bus/t_inc|[INFO]   make encryption FILE=src/hdl/private/<v_src|vhd_src>/bus/<source directory> [NAME=t_inc]" \
+    "$(enc_line "$WR/ip_projects/private/bus/Include/Makefile")|$(grep -F '[INFO]   make encryption ' "$OUT")"
+cp "$WR/ip_projects/private/bus/Include/Makefile" "$TMP/wr_inc_mk"
+grep -v '^ENC_IPS' "$TMP/wr_inc_mk" > "$WR/ip_projects/private/bus/Include/Makefile"
+WRB="$(wr_all)"
+expect_fail "wrapper: the project Include without ENC_IPS: refused before any change (review CR-22005)" \
+    "^\\[ERROR\\] ip_projects/private/bus/Include/Makefile names no ENC_IPS, and the IP name Include cannot name encrypted results \\(a letter, then letters, digits, _; no reserved name of the tree\\): add the line 'ENC_IPS := bus/<name>' with the name of the results of make encryption; nothing was changed\\.\$" \
+    mk_in "$WR" ip NAME=Include CATEGORY=bus
+expect_eq "  nothing changed (review CR-22005)" "$WRB" "$(wr_all)"
+cp "$TMP/wr_inc_mk" "$WR/ip_projects/private/bus/Include/Makefile"
 
 # ============================================================
 # Linked Worktree: Private HDL in the Main Checkout (part P: P2, P3, J2, J3)
@@ -3499,6 +4782,180 @@ expect_eq "  the existing directory is untouched (J2, A2)" "$VXB" "$(wt_sum "$GM
 expect_grep "  and reported as today (J2, D1)" \
     '^\[INFO\] Source directory exists, left untouched: (.*/)?src/hdl/private/v_src/mem/t_wx3/$' \
     "$TMP/wt_out_main_exist.txt"
+
+# W4, W5 (part S-3) in the worktree: make ip KIND=private takes the
+# encrypted results and u_<name>_top.conf below src/hdl/enc/ of the
+# main checkout and writes the wrapper into the worktree's project;
+# nothing changes in the main checkout or below the worktree's
+# src/hdl/private/ and src/hdl/enc/.
+GMS="$(wt_sum "$GM")"
+GWF="$(wt_files "$GW")"
+expect_ok "worktree: make ip again for t_wp without encrypted files (W3, W4)" \
+    mk_in "$GW" ip NAME=t_wp CATEGORY=peripheral KIND=private
+cp "$OUT" "$TMP/wt_wrap_none.txt"
+expect_eq "  the run names the source place of the main checkout (W4)" yes \
+    "$(names_main_place "$TMP/wt_wrap_none.txt" src/hdl/private/v_src/peripheral/t_wp)"
+expect_eq "  nothing changed in the main checkout or the worktree (W3, W4)" "$GMS|$GWF" "$(wt_sum "$GM")|$(wt_files "$GW")"
+mkdir -p "$GM/src/hdl/enc/v_src/peripheral/t_wp"
+echo "fake fixture text" > "$GM/src/hdl/enc/v_src/peripheral/t_wp/u_t_wp_001.sv"
+cp "$CONF_FULL" "$GM/src/hdl/enc/v_src/peripheral/t_wp/u_t_wp_top.conf"
+GMS="$(wt_sum "$GM")"
+GWF="$(wt_files "$GW")"
+expect_ok "worktree: make ip NAME=t_wp KIND=private STEP=wrapper with the results in the main checkout (W4, W5)" \
+    mk_in "$GW" ip NAME=t_wp CATEGORY=peripheral KIND=private STEP=wrapper
+expect_eq "  only the wrapper and its directories are added in the worktree (W5)" \
+    "$(lines ./ip_projects/private/peripheral/t_wp/src/hdl/enc ./ip_projects/private/peripheral/t_wp/src/hdl/enc/v_src \
+        ./ip_projects/private/peripheral/t_wp/src/hdl/enc/v_src/t_wp_wrapper.v)" "$(wt_added "$GWF" "$GW")"
+expect_eq "  the main checkout is unchanged (W5)" "$GMS" "$(wt_sum "$GM")"
+expect_eq "  nothing below the worktree's own src/hdl/private/ or src/hdl/enc/ (W5)" "" \
+    "$(wt_no_private; ls -d "$GW/src/hdl/enc" 2>/dev/null)"
+expect_eq "  the wrapper instantiates the top of the main checkout's u_t_wp_top.conf (W5)" 1 \
+    "$(grep -c '^    dev_core #($' "$GW/ip_projects/private/peripheral/t_wp/src/hdl/enc/v_src/t_wp_wrapper.v")"
+
+# ============================================================
+# Top Wrapper of ai and import IPs with Vivado (part S-3: W4, W5)
+# ============================================================
+# The top information of an ai or import IP comes from its sources in
+# place (common/tcl/hdl_top_info.tcl through run_vivado.sh). Vivado of
+# the real machine configuration; only these three values are read.
+# Each run takes about one minute.
+VV_ENABLE=0
+VV_ROOT=""
+VV_VERSION=""
+if [[ -f "$RTL_ROOT/local/env.sh" ]]; then
+    VV_CFG="$( (source "$RTL_ROOT/local/env.sh" >/dev/null 2>&1
+        printf '%s\n%s\n%s\n' "${ENABLE_VIVADO:-0}" "${VIVADO_ROOT:-}" "${VIVADO_VERSION:-}") )"
+    VV_ENABLE="$(printf '%s\n' "$VV_CFG" | sed -n 1p)"
+    VV_ROOT="$(printf '%s\n' "$VV_CFG" | sed -n 2p)"
+    VV_VERSION="$(printf '%s\n' "$VV_CFG" | sed -n 3p)"
+fi
+if [[ "$VV_ENABLE" == 1 && "$VV_VERSION" == 2023.1 && -f "$VV_ROOT/settings64.sh" && -x "$VV_ROOT/bin/vivado" ]]; then
+    WV="$TMP/ws_wrap_vivado"
+    m5_ws "$WV" yes
+    {
+        printf 'export ENABLE_VIVADO=1\nexport VIVADO_ROOT=%q\nexport VIVADO_VERSION=%s\n' "$VV_ROOT" "$VV_VERSION"
+        if [[ "$WVL_ENABLE" == 1 && -n "$WVL_BIN" ]] && command -v "$WVL_BIN" >/dev/null 2>&1; then
+            printf 'export ENABLE_VERILATOR=1\nexport RTL_VERILATOR_BIN=%q\n' "$WVL_BIN"
+        fi
+    } >> "$WV/local/env.sh"
+    VA="$WV/src/hdl/ai/v_src/peripheral/t_va"
+    VC="$WV/src/hdl/ai/v_src/peripheral/common"
+    mkdir -p "$VA/include" "$VC"
+    # Fixture: a SystemVerilog top with a header of its include/, a
+    # packed array port, and a module of its category's common/.
+    cat > "$VA/include/t_va_defs.svh" <<'EOF'
+`ifndef T_VA_DEFS_SVH
+`define T_VA_DEFS_SVH
+`define T_VA_INIT 8'h5a
+`endif
+EOF
+    cat > "$VC/c_inc.sv" <<'EOF'
+`timescale 1ns/1ps
+`default_nettype none
+module c_inc (
+    input  wire logic [7:0] a_i,
+    output logic      [7:0] y_o
+);
+    assign y_o = a_i + 8'd1;
+endmodule
+`default_nettype wire
+EOF
+    cat > "$VA/t_va.sv" <<'EOF'
+`timescale 1ns/1ps
+`include "t_va_defs.svh"
+`default_nettype none
+module t_va #(
+    parameter int unsigned N    = 4,
+    parameter logic [7:0]  INIT = `T_VA_INIT
+) (
+    input  wire logic         clk,
+    input  wire logic         rstn,
+    output logic [N-1:0][7:0] q_o,
+    output logic [7:0]        v_o
+);
+    logic [7:0] nxt_v;
+    c_inc u_c_inc (.a_i(v_o), .y_o(nxt_v));
+    always_ff @(posedge clk)
+        if (!rstn) v_o <= INIT;
+        else       v_o <= nxt_v;
+    for (genvar i = 0; i < N; i++) begin : g_q
+        assign q_o[i] = v_o + 8'(i);
+    end
+endmodule
+`default_nettype wire
+EOF
+    VA_W="$VA/t_va_wrapper.v"
+    VA_MK="$WV/ip_projects/ai/peripheral/t_va/Makefile"
+    mkdir -p "$TMP/wv_tmpdir"
+    VSB="$(tree_checksum "$VA"; tree_checksum "$VC")"
+    WV_TOP="$(ls -A "$WV" | grep -v -x -e ip_projects -e local)"
+    expect_ok "vivado: make ip NAME=t_va KIND=ai with its sources in place (W4, W5)" \
+        env TMPDIR="$TMP/wv_tmpdir" make -C "$WV" --no-print-directory ip NAME=t_va CATEGORY=peripheral KIND=ai
+    cp "$OUT" "$TMP/wv_out1.txt"
+    expect_eq "  the wrapper is written in the IP's source directory (W5)" 1 \
+        "$(count_line "$TMP/wv_out1.txt" '[INFO] Wrapper written: src/hdl/ai/v_src/peripheral/t_va/t_va_wrapper.v (top t_va). make ip writes it new at every run: a hand edit is lost.')"
+    expect_eq "  the sources are unchanged, only the wrapper is added (W5)" "$VSB" \
+        "$(tree_checksum "$VA" | grep -v 't_va_wrapper\.v'; tree_checksum "$VC")"
+    expect_eq "  the first line is the mark, the Engineer <engineer> (W5)" "$WMARK|1" \
+        "$(sed -n 1p "$VA_W")|$(count_line "$VA_W" '// Engineer     : <engineer>')"
+    expect_eq "  INIT open with its value, N fixed and named, q_o split with element 0 least significant (W5)" "1 1 1 1" \
+        "$(count_line "$VA_W" "    parameter [7:0] INIT = 8'd90") $(count_line "$VA_W" '    // Parameters not passed on (the top keeps its default): N') $(count_line "$VA_W" '    output wire [7:0] q_o_3,') $(count_line "$VA_W" '        .q_o({q_o_3, q_o_2, q_o_1, q_o_0}),')"
+    expect_eq "  the temporary directory is removed, the Vivado log is in local/logs/vivado/ (W4)" "|1" \
+        "$(ls -A "$TMP/wv_tmpdir")|$(ls "$WV/local/logs/vivado" | grep -c '^wrapper_t_va_.*\.log$')"
+    expect_eq "  nothing of Vivado at the workspace root (its files stay in the temporary directory) (W4)" \
+        "$WV_TOP" "$(ls -A "$WV" | grep -v -x -e ip_projects -e local)"
+    if [[ "$WVL_ENABLE" == 1 && -n "$WVL_BIN" ]] && command -v "$WVL_BIN" >/dev/null 2>&1; then
+        wv_lint() {
+            (cd "$TMP/wr_vl" && "$WV/common/scripts/run_verilator.sh" --lint-only -Wall +1364-2001ext+v \
+                +1800-2017ext+sv --top-module t_va_wrapper "-I$VA/include" "$VA_W" "$VA/t_va.sv" "$VC/c_inc.sv")
+        }
+        expect_ok "  the wrapper passes the lint with the sources, -Wall, Verilog-2001 (W5)" wv_lint
+    else
+        echo "[NOT TESTED] Lint of the wrapper of t_va: Verilator is not enabled in local/env.sh."
+    fi
+    # Review CR-22009: Vivado elaborates the generated wrapper over its
+    # top (synth_design -rtl, on the first part of the installation);
+    # no port width mismatch (Synth 8-689, 8-7023).
+    mkdir -p "$TMP/wv_rtl"
+    lines '# fake fixture: elaborate the generated wrapper over its top' \
+        'read_verilog [lindex $argv 0]' 'read_verilog -sv [lrange $argv 2 end]' \
+        'synth_design -rtl -top t_va_wrapper -part [lindex [get_parts] 0] -include_dirs [list [lindex $argv 1]]' \
+        'puts "WV_RTL_DONE"' > "$TMP/wv_rtl/rtl.tcl"
+    wv_rtl() {
+        (cd "$TMP/wv_rtl" && "$WV/common/scripts/run_vivado.sh" -mode batch -notrace -log "$TMP/wv_rtl/rtl.log" \
+            -journal "$TMP/wv_rtl/rtl.jou" -source "$TMP/wv_rtl/rtl.tcl" \
+            -tclargs "$VA_W" "$VA/include" "$VC/c_inc.sv" "$VA/t_va.sv")
+    }
+    WV_T0="$SECONDS"
+    expect_ok "vivado: synth_design -rtl of t_va_wrapper.v over t_va (review CR-22009)" wv_rtl
+    echo "[INFO] synth_design -rtl of the wrapper: $((SECONDS - WV_T0)) s"
+    expect_eq "  elaborated, no port width mismatch (review CR-22009)" "1|0" \
+        "$(grep -c '^WV_RTL_DONE' "$OUT")|$(grep -c -E 'Synth 8-(689|7023)' "$TMP/wv_rtl/rtl.log")"
+    # The user makes the wrapper the top: the next run takes the top from
+    # the generated wrapper (review CR-22004) and reads the sources
+    # without the wrapper.
+    VAS="$(cksum < "$VA_W")"
+    cp "$VA_MK" "$TMP/wv_mk"
+    { grep -v '^include ' "$TMP/wv_mk"; echo 'HDL_TOP := t_va_wrapper'; grep '^include ' "$TMP/wv_mk"; } > "$VA_MK"
+    expect_ok "vivado: make ip NAME=t_va again with HDL_TOP := t_va_wrapper (W4, W5)" \
+        mk_in "$WV" ip NAME=t_va CATEGORY=peripheral KIND=ai STEP=wrapper
+    cp "$OUT" "$TMP/wv_out2.txt"
+    expect_eq "  the wrapper does not wrap itself: unchanged, top t_va (W5)" "1|$VAS" \
+        "$(count_line "$TMP/wv_out2.txt" '[INFO] Wrapper unchanged: src/hdl/ai/v_src/peripheral/t_va/t_va_wrapper.v (top t_va).')|$(cksum < "$VA_W")"
+    { grep -v '^include ' "$TMP/wv_mk"; echo 'HDL_TOP := t_none'; grep '^include ' "$TMP/wv_mk"; } > "$VA_MK"
+    expect_fail "vivado: make ip NAME=t_va with an HDL_TOP that is no module: the run fails (W4, D9)" \
+        '^\[ERROR\] No wrapper was made: ' mk_in "$WV" ip NAME=t_va CATEGORY=peripheral KIND=ai STEP=wrapper
+    cp "$OUT" "$TMP/wv_out3.txt"
+    expect_grep "  no wrapper: the reason says what to set, and names the log (W4)" \
+        '^\[ERROR\] No wrapper was made: HDL_TOP := t_none names no module or entity of the design files in src/hdl/ai/v_src/peripheral/t_va/ \(the other language directory and src/hdl/ai/\{v_src,vhd_src\}/peripheral/common/ do not count\): set HDL_TOP := <module> in ip_projects/ai/peripheral/t_va/Makefile\. Log of the run: local/logs/vivado/wrapper_t_va_[0-9_]+\.log\.$' \
+        "$TMP/wv_out3.txt"
+    expect_eq "  the wrapper made before stays, the last line says that the project was continued (W5, D9)" \
+        "$VAS|$(wr_fail_line continued 'make ip NAME=t_va CATEGORY=peripheral KIND=ai STEP=wrapper')" \
+        "$(cksum < "$VA_W")|$(wr_last "$TMP/wv_out3.txt")"
+    cp "$TMP/wv_mk" "$VA_MK"
+else
+    echo "[NOT TESTED] Wrapper of an ai IP from its sources with Vivado: no Vivado 2023.1 in local/env.sh."
+fi
 
 # ============================================================
 # Summary
