@@ -41,7 +41,8 @@ trap cleanup EXIT
 "$SCRIPT_DIR/test_preflight.sh" "$TMP" || exit 1
 
 unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
-unset CATEGORY KIND NAME PART LOCAL FILE ENC_ARG_FILE ENC_ARG_NAME RTL_VIVADO_LOG_DIR
+unset CATEGORY KIND NAME PART LOCAL ENC STEP FILE TOP DEPS ENC_ARG_FILE ENC_ARG_NAME ENC_ARG_TOP ENC_ARG_DEPS \
+      RTL_VIVADO_LOG_DIR
 unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_NAMESPACE \
       GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_OBJECT_DIRECTORY \
       GIT_ALTERNATE_OBJECT_DIRECTORIES
@@ -143,6 +144,20 @@ fake_runs() {
     local n=0
     [[ -f "$FAKE/runs" ]] && n="$(wc -l < "$FAKE/runs" | tr -d ' ')"
     printf '%s' "$n"
+}
+
+# Number of fake runs of the top information so far.
+top_runs() {
+    local n=0
+    [[ -f "$FAKE/top_runs" ]] && n="$(wc -l < "$FAKE/top_runs" | tr -d ' ')"
+    printf '%s' "$n"
+}
+
+# Files with a line of a source (MARK_SRC) at the places a run writes
+# outside its work directory: the results, the projects, the logs.
+plain_outside() {
+    (cd "$WS" && find src/hdl/enc ip_projects local -type f -print0 2>/dev/null |
+        xargs -0 grep -lF MARK_SRC 2>/dev/null | LC_ALL=C sort)
 }
 
 # Names of everything below the sources and the projects, with file
@@ -318,12 +333,62 @@ fi
 #   appended     an envelope with text after the data method
 #   wrapper      as pass; while it runs, a plain file is written to
 #                the path named in $FAKE/wrap_target
+# The run of the top information (common/tcl/hdl_top_info.tcl) is
+# counted in $FAKE/top_runs instead; the fake keeps its arguments
+# ($FAKE/top_cmd) and its argument file ($FAKE/top_args), prints
+# MARK_SRC on stdout and stderr, and acts by
+# the word in $FAKE/topmode:
+#   none   no file (exit 2), the reason of no top candidate
+#   write  $FAKE/top_conf becomes the file (exit 0); the messages hold
+#          an [INFO] line, a [WARNING] line with an ESC byte, and a
+#          line of another form
+#   plant  as write; while it runs, a plain file is written to the
+#          path named in $FAKE/wrap_target
+#   error  no file (exit 1), an error line
+#   crash  no file and no messages (exit 7)
 : > "$FAKE/root/settings64.sh"
 cat > "$FAKE/root/bin/vivado" <<EOF
 #!/usr/bin/env bash
 FAKE="$FAKE"
 EOF
 cat >> "$FAKE/root/bin/vivado" <<'EOF'
+if printf '%s\n' "$@" | grep -q '/hdl_top_info\.tcl$'; then
+    echo run >> "$FAKE/top_runs"
+    printf '%s\n' "$@" > "$FAKE/top_cmd"
+    argf=""
+    while [[ $# -gt 0 ]]; do
+        if [[ "$1" == -tclargs ]]; then argf="$2"; break; fi
+        shift
+    done
+    cp "$argf" "$FAKE/top_args"
+    out="$(sed -n 's/^out //p' "$argf")"
+    msgs="$(sed -n 's/^messages //p' "$argf")"
+    echo "tool output MARK_SRC"
+    echo "tool message MARK_SRC" >&2
+    topmode="$(cat "$FAKE/topmode")"
+    case "$topmode" in
+        none)
+            echo '[RESULT] not_written: no top candidate among the files of the run: give TOP=<module>' > "$msgs"
+            exit 2 ;;
+        write|plant)
+            cp "$FAKE/top_conf" "$out"
+            {
+                echo '[INFO] Top t_x: 0 parameter(s) open, 0 fixed, 1 port(s); 1 elaboration(s).'
+                printf '[WARNING] Parameter P is fixed (the wrapper leaves its default): ESC \033[31m here.\n'
+                echo 'MARK_SRC a line of another form'
+                echo '[RESULT] written'
+            } > "$msgs"
+            if [[ "$topmode" == plant ]]; then
+                echo '// plain file written during the run' > "$(cat "$FAKE/wrap_target")"
+            fi
+            exit 0 ;;
+        error)
+            echo '[RESULT] error: the tool failed (see the log of the run)' > "$msgs"
+            exit 1 ;;
+        *)
+            exit 7 ;;
+    esac
+fi
 echo run >> "$FAKE/runs"
 printf '%s\n' "$@" > "$FAKE/args"
 lang=""; list=""; work=""
@@ -413,6 +478,7 @@ exit 0
 EOF
 chmod +x "$FAKE/root/bin/vivado"
 echo pass > "$FAKE/mode"
+echo none > "$FAKE/topmode"
 write_env 1 "$FAKE/root"
 
 for spec in "t_enc private" "t_imp import" "t_ai ai" "t_bare private"; do
@@ -642,6 +708,37 @@ expect_eq "partial: one file, the other results are kept (S4)" \
     "$(tag_of "$DN/u_t_num_001.sv") $(tag_of "$DN/u_t_num_005.v") $(results_of "$DN" | wc -l | tr -d ' ')"
 expect_eq "partial: no warning while the destination holds no more numbered results than design files (CR-20010)" \
     "0" "$(grep -c '^\[WARNING\]' "$LAST")"
+# SR-20101: an entry of the destination whose name holds a line feed
+# (x<LF>u_t_num_999.sv), and a directory with a numbered name, are no
+# numbered results: no warning.
+NL_NAME="x"$'\n'"u_t_num_999.sv"
+if cp "$DN/u_t_num_001.sv" "$DN/$NL_NAME" 2>/dev/null; then
+    expect_ok "partial: a destination entry whose name holds a line feed" "FILE=$PN/a_core.sv"
+    expect_eq "partial: a name with a line feed is not counted, no warning (SR-20101)" \
+        "0" "$(grep -c '^\[WARNING\]' "$LAST")"
+    rm -f "$DN/$NL_NAME"
+else
+    echo "[NOT TESTED] partial: a name with a line feed is not counted (SR-20101): the file system refuses the name"
+    SKIP=$((SKIP+1))
+fi
+# CR-20302: an entry whose name starts with a numbered name and a line
+# feed (u_t_num_999.sv<LF>x) is no numbered result either: the names
+# are read whole.
+NL_NAME2="u_t_num_999.sv"$'\n'"x"
+if cp "$DN/u_t_num_001.sv" "$DN/$NL_NAME2" 2>/dev/null; then
+    expect_ok "partial: a destination entry whose name starts with a numbered name and a line feed" "FILE=$PN/a_core.sv"
+    expect_eq "partial: a name that starts with a numbered name and a line feed is not counted, no warning (CR-20302)" \
+        "0" "$(grep -c '^\[WARNING\]' "$LAST")"
+    rm -f "$DN/$NL_NAME2"
+else
+    echo "[NOT TESTED] partial: a name that starts with a numbered name and a line feed is not counted (CR-20302): the file system refuses the name"
+    SKIP=$((SKIP+1))
+fi
+mkdir "$DN/u_t_num_009.v"
+expect_ok "partial: a directory with a numbered name in the destination" "FILE=$PN/a_core.sv"
+expect_eq "partial: a directory with a numbered name is not counted, no warning (SR-20101)" \
+    "0" "$(grep -c '^\[WARNING\]' "$LAST")"
+rmdir "$DN/u_t_num_009.v"
 expect_ok "partial: subdirectory" "FILE=$PN/sub"
 expect_eq "partial: subdirectory, its design file has number 005 and its header keeps its path (S4)" \
     "$PASS2_DATA $PASS2_DATA" "$(tag_of "$DN/u_t_num_005.v") $(tag_of "$DN/sub/z_h.svh")"
@@ -662,9 +759,9 @@ expect_ok "partial: a run on a part with a leftover in the destination" "FILE=$P
 expect_envelope "partial: the leftover stays (S4)" "$DN/u_t_num_008.v"
 # CR-20010: six numbered results (004.sv, 008.v left) for five design
 # files: a warning, and the run goes on. CR-20101: it names both
-# remedies.
-expect_grep "partial: more numbered results than design files give a warning with both remedies (CR-20010, CR-20101)" \
-    "^\[WARNING\] src/hdl/enc/v_src/peripheral/t_num/ holds 6 numbered result\(s\) for 5 design file\(s\), 1 numbered above 005: .*When a design file was removed, a run on the whole IP directory \(FILE=$PN\) renumbers and removes them; when another IP has the name t_num, give that IP or this one another NAME instead \(a run on the whole IP directory would remove the results of the other IP\)\.\$" \
+# remedies. CR-20202: its first clause fits both causes.
+expect_grep "partial: more numbered results than design files give a warning with both remedies (CR-20010, CR-20101, CR-20202)" \
+    "^\[WARNING\] src/hdl/enc/v_src/peripheral/t_num/ holds 6 numbered result\(s\) for 5 design file\(s\), 1 numbered above 005: some are not results of the present numbering of this IP \(a design file was removed, or another IP has the name t_num\)\. When a design file was removed, a run on the whole IP directory \(FILE=$PN\) renumbers and removes them; when another IP has the name t_num, give that IP or this one another NAME instead \(a run on the whole IP directory would remove the results of the other IP\)\.\$" \
     "$LAST"
 
 # S4: a run on the whole IP directory removes the leftovers that are
@@ -698,6 +795,17 @@ expect_refused "whole: a leftover that is no protected envelope stops the run be
 rm -f "$DN/u_t_num_009.sv"
 expect_ok "whole: after the plain leftover was removed by hand" "FILE=$PN"
 expect_eq "whole: a file of another name in the destination stays" "notes" "$(cat "$DN/notes.txt" 2>/dev/null)"
+# CR-20302: a run on the whole IP directory takes such an entry for no
+# leftover: it neither stops at it nor removes it.
+if cp "$DN/u_t_num_001.sv" "$DN/$NL_NAME2" 2>/dev/null; then
+    expect_ok "whole: a destination entry whose name starts with a numbered name and a line feed (CR-20302)" "FILE=$PN"
+    expect_eq "whole: such an entry is no leftover and stays (CR-20302)" "yes" \
+        "$([[ -f "$DN/$NL_NAME2" ]] && echo yes)"
+    rm -f "$DN/$NL_NAME2"
+else
+    echo "[NOT TESTED] whole: an entry that starts with a numbered name and a line feed is no leftover (CR-20302): the file system refuses the name"
+    SKIP=$((SKIP+1))
+fi
 
 # CR-20010: a result numbered above the count of design files is left
 # from an earlier numbering, also when there are not more results
@@ -710,6 +818,19 @@ expect_grep "partial: a result numbered above the design files gives a warning (
     "$LAST"
 expect_ok "whole: the IP directory again after the warning" "FILE=$PN"
 expect_eq "whole: the result numbered above the design files is removed" \
+    "$(printf '%s\n' include/x_defs.svh notes.txt sub/z_h.svh u_t_num_001.sv u_t_num_002.v u_t_num_003.v \
+        u_t_num_004.v)" "$(results_of "$DN")"
+# CR-20201: more numbered results than design files and none numbered
+# above their count (as when another IP with the name has a number with
+# the other design extension): 003.sv beside 003.v for four design
+# files.
+cp "$DN/u_t_num_001.sv" "$DN/u_t_num_003.sv"
+expect_ok "partial: a run on a part with more results than design files, none above" "FILE=$PN/Sub2"
+expect_grep "partial: more results than design files and none numbered above give a warning (CR-20201)" \
+    "^\[WARNING\] src/hdl/enc/v_src/peripheral/t_num/ holds 5 numbered result\(s\) for 4 design file\(s\), 0 numbered above 004: " \
+    "$LAST"
+expect_ok "whole: the IP directory again after the second warning" "FILE=$PN"
+expect_eq "whole: the result with the other extension is removed" \
     "$(printf '%s\n' include/x_defs.svh notes.txt sub/z_h.svh u_t_num_001.sv u_t_num_002.v u_t_num_003.v \
         u_t_num_004.v)" "$(results_of "$DN")"
 
@@ -1164,6 +1285,432 @@ expect_refused "refused: the root that holds src/hdl/enc/ cannot be told (S1, CR
 rm -f "$WS/.git"
 
 # ============================================================
+# Top Information (fake tool)
+# ============================================================
+# T1 to T4, T9, T10 as far as run_encrypt.sh carries them: the
+# argument file that it gives to common/tcl/hdl_top_info.tcl, the
+# checks of the file that the tool writes, and each result of the
+# tool. The tool itself is tested by make test-enc-top. The IP t_top
+# (private, no IP project) has a line in the form of a comment of the
+# file; the shared code of the rows above (src/hdl/private/v_src/
+# common/t_shared.v) is still there.
+TT="$WS/src/hdl/private/v_src/peripheral/t_top"
+TT_VHD="$WS/src/hdl/private/vhd_src/peripheral/t_top"
+PT="src/hdl/private/v_src/peripheral/t_top"
+DT="$ENC/v_src/peripheral/t_top"
+RT="src/hdl/enc/v_src/peripheral/t_top"
+CONF_T="$DT/u_t_top_top.conf"
+CAT_COMMON="$WS/src/hdl/private/v_src/peripheral/common"
+mkdir -p "$TT/include" "$TT_VHD" "$CAT_COMMON/include" "$WS/src/hdl/private/v_src/common/include"
+cat > "$TT/t_top.sv" <<'EOF'
+// MARK_SRC t_top
+# MARK_SRC a line in the form of a comment of the file
+module t_top (input wire logic a_i, output logic b_o);
+`include "t_top_defs.svh"
+    assign b_o = a_i;
+endmodule
+EOF
+echo '// MARK_SRC t_top_defs' > "$TT/include/t_top_defs.svh"
+echo '-- MARK_SRC t_top_v' > "$TT_VHD/t_top_v.vhd"
+echo '// MARK_SRC c_cat' > "$CAT_COMMON/c_cat.sv"
+echo '// MARK_SRC c_cat_defs' > "$CAT_COMMON/include/c_cat.svh"
+echo '// MARK_SRC c_defs' > "$WS/src/hdl/private/v_src/common/include/c_defs.svh"
+# (Headers keep their names in the results, so t_top_defs is named.)
+SRC_NAMES="$SRC_NAMES t_top.sv t_top_v.vhd c_cat"
+cat > "$FAKE/top_conf" <<'EOF'
+# u_t_top_top.conf (fake tool)
+top t_top
+port input a_i - -
+port output b_o - -
+EOF
+cp "$FAKE/top_conf" "$TMP/top_conf.valid"
+WORKRE="$WS/src/hdl/private/enc_work\\.[A-Za-z0-9]+"
+
+echo none > "$FAKE/topmode"
+truns="$(top_runs)"
+expect_ok "top: a run on the whole IP directory, no top candidate: the run passes (T2)" "FILE=$PT"
+expect_eq "top: the tool of the top information runs once in a run on the whole IP directory (T1)" \
+    "$((truns+1))" "$(top_runs)"
+expect_envelope "top: no candidate, the results are written (T2)" "$DT/u_t_top_001.sv"
+expect_absent "top: no candidate, no u_t_top_top.conf (T2)" "$CONF_T"
+expect_grep "top: no candidate, one warning with the reason, what to give, and the log (T2)" \
+    "^\[WARNING\] u_t_top_top\.conf was not written: no top candidate among the files of the run: give TOP=<module>\. The encrypted results are written all the same\. Log of the elaboration \(it can name modules and files of the design and of the shared code read in place\): $WS/local/logs/vivado/top_info_[0-9_]+\.log\$" \
+    "$LAST"
+expect_eq "top: no candidate, exactly one warning (T2)" "1" "$(grep -c '^\[WARNING\]' "$LAST")"
+expect_eq "top: the argument file gives the language directory of the run (T4)" "lang v_src" \
+    "$(grep '^lang ' "$FAKE/top_args")"
+expect_grep "top: the argument file gives the plain copy of the design file in the work directory (T4)" \
+    "^file $WORKRE/plain/u_t_top_001\.sv\$" "$FAKE/top_args"
+expect_eq "top: one file line per design file of the run (T4)" "1" "$(grep -c '^file ' "$FAKE/top_args")"
+expect_eq "top: the include directories: the shared code, the category, then the header copies of the IP (T9)" \
+    "$(printf '%s\n' "incdir $WS/src/hdl/private/v_src/common/include" "incdir $CAT_COMMON/include" \
+        "incdir @WORK@/plain/include")" \
+    "$(grep '^incdir ' "$FAKE/top_args" | sed -E "s,^incdir $WORKRE/,incdir @WORK@/,")"
+expect_grep "top: the shared code is read in place (T9)" \
+    "^source $WS/src/hdl/private/v_src/common/t_shared\.v\$" "$FAKE/top_args"
+expect_grep "top: the shared code of the category is read in place (T9)" \
+    "^source $CAT_COMMON/c_cat\.sv\$" "$FAKE/top_args"
+expect_grep "top: the other language directory of the IP is read in place (T9)" \
+    "^source $TT_VHD/t_top_v\.vhd\$" "$FAKE/top_args"
+expect_eq "top: no top, old, or part line without TOP and an earlier file (T2, T8)" "0" \
+    "$(grep -c -E '^(top|old|part)( |$)' "$FAKE/top_args")"
+expect_grep "top: the tool writes the file into the work directory" \
+    "^out $WORKRE/top/u_t_top_top\.conf\$" "$FAKE/top_args"
+expect_grep "top: the messages of the tool name the file u_t_top_top.conf" '^label u_t_top_top\.conf$' \
+    "$FAKE/top_args"
+expect_no_names "top: the output names no source design file (T10)" "$LAST" t_top.sv t_top_v.vhd t_shared.v c_cat.sv
+expect_no_fixed "top: nothing that the tool prints reaches the output (T10)" "MARK_SRC" "$LAST"
+
+echo write > "$FAKE/topmode"
+expect_ok "top: the tool writes the file: the run passes (T1)" "FILE=$PT"
+expect_eq "top: the file is moved into the destination as the tool wrote it (T1)" \
+    "$(cat "$TMP/top_conf.valid")" "$(cat "$CONF_T" 2>/dev/null)"
+expect_grep "top: the output names the file (T1)" "^\[OK\] $RT/u_t_top_top\.conf\$" "$LAST"
+if bash "$WS/common/scripts/enc_top.sh" check "$CONF_T" >"$OUT" 2>&1; then
+    report ok "top: the reader accepts the file in the destination (T3)"
+else
+    report fail "top: the reader accepts the file in the destination (T3)"
+fi
+expect_grep "top: the [INFO] lines of the tool are passed on (T7)" '^\[INFO\] Top t_x: ' "$LAST"
+expect_grep "top: the [WARNING] lines of the tool are passed on, an ESC byte as ? (T7, T10)" \
+    '^\[WARNING\] Parameter P is fixed \(the wrapper leaves its default\): ESC \?\[31m here\.$' "$LAST"
+expect_eq "top: no ESC byte in the output (T10)" "0" "$(LC_ALL=C grep -c "$(printf '\033')" "$LAST")"
+expect_eq "top: no warning of a file that was not written (T1)" "0" "$(grep -c 'was not written' "$LAST")"
+expect_no_fixed "top: a line of another form in the messages is not passed on (T10)" "MARK_SRC" "$LAST"
+expect_ok "top: again, with the file of the earlier run" "FILE=$PT"
+expect_eq "top: the earlier file is given to the tool (T8)" "old $CONF_T" "$(grep '^old ' "$FAKE/top_args")"
+expect_eq "top: the temporary directory of Vivado of the top information lies in the work directory (one -tempDir)" "1|1" \
+    "$(grep -c -x -e '-tempDir' "$FAKE/top_cmd")|$(sed -n '/^-tempDir$/{n;p;}' "$FAKE/top_cmd" | grep -c -E "^$WORKRE/top/tool/tmp\$")"
+expect_eq "top: the temporary directory of Vivado of the encryption lies in the work directory (one -tempDir)" "1|1" \
+    "$(grep -c -x -e '-tempDir' "$FAKE/args")|$(sed -n '/^-tempDir$/{n;p;}' "$FAKE/args" | grep -c -E "^$WORKRE/tmp\$")"
+
+truns="$(top_runs)"
+conf_sum="$(cksum < "$CONF_T")"
+expect_ok "top: a run on a part" "FILE=$PT/t_top.sv"
+expect_eq "top: a run on a part does not run the tool and leaves the file (T1)" "$truns $conf_sum" \
+    "$(top_runs) $(cksum < "$CONF_T")"
+expect_grep "top: a run on a part says that the file is left as it is (T1)" \
+    "^\[INFO\] A run on a part does not read the top: $RT/u_t_top_top\.conf is left as it is\.\$" "$LAST"
+expect_ok "top: TOP on a run on a part" "FILE=$PT/t_top.sv" TOP=t_top
+expect_grep "top: a run on a part says that TOP and DEPS apply to a run on the whole IP directory" \
+    '^\[INFO\] TOP and DEPS are used by a run on the whole IP directory only\.$' "$LAST"
+expect_eq "top: TOP on a run on a part, the tool does not run" "$truns" "$(top_runs)"
+expect_ok "top: a run on a part of an IP without the file" "FILE=src/hdl/private/v_src/peripheral/t_enc/t_enc.sv"
+expect_grep "top: a run on a part says that a run on the whole IP directory writes the file (T1)" \
+    "^\[INFO\] A run on a part does not read the top: $R/u_t_enc_top\.conf does not exist yet; a run on the whole IP directory \(FILE=$P\) writes it\.\$" \
+    "$LAST"
+
+echo none > "$FAKE/topmode"
+expect_ok "top: no candidate and an earlier file: the run passes (T2)" "FILE=$PT"
+expect_eq "top: no candidate, the earlier file is kept (T2)" "$conf_sum" "$(cksum < "$CONF_T")"
+expect_grep "top: no candidate, the earlier file is named as possibly stale (T2)" \
+    "^\[WARNING\] u_t_top_top\.conf was not written: no top candidate .* $RT/u_t_top_top\.conf of an earlier run is left as it is and may be stale\. Log " \
+    "$LAST"
+expect_ok "top: TOP on the command line" "FILE=$PT" TOP=t_top
+expect_eq "top: TOP is given to the tool (T2)" "top t_top" "$(grep '^top ' "$FAKE/top_args")"
+
+# VHDL: the other language directory is v_src/ with its headers.
+expect_ok "top: a run on the whole VHDL directory" "FILE=src/hdl/private/vhd_src/peripheral/t_top"
+expect_eq "top: VHDL, the language directory and the plain copy (T4)" \
+    "lang vhd_src|file @WORK@/plain/u_t_top_001.vhd" \
+    "$(grep -E '^(lang|file) ' "$FAKE/top_args" | sed -E "s,^file $WORKRE/,file @WORK@/," | tr '\n' '|' | sed 's/|$//')"
+expect_grep "top: VHDL, the design file of v_src/ is read in place (T9)" "^source $TT/t_top\.sv\$" "$FAKE/top_args"
+expect_grep "top: VHDL, the include directory of v_src/ is read in place (T9)" "^incdir $TT/include\$" "$FAKE/top_args"
+rm -rf "$ENC/vhd_src/peripheral/t_top"
+
+# A link in a place that is read in place: the place is left out.
+ln -s "$TMP_P/outside" "$CAT_COMMON/lnk"
+expect_ok "top: a symbolic link below the shared code of the category" "FILE=$PT"
+expect_grep "top: that place is left out with a line (no link is followed)" \
+    '^\[INFO\] Not read for u_t_top_top\.conf \(a symbolic link, or a directory that cannot be read\): src/hdl/private/v_src/peripheral/common/$' \
+    "$LAST"
+expect_eq "top: no file of that place is given to the tool" "0" "$(grep -c "^source $CAT_COMMON/" "$FAKE/top_args")"
+rm -f "$CAT_COMMON/lnk"
+
+# TOP and DEPS: from the command line only, and checked before any
+# change.
+truns="$(top_runs)"
+runs="$(fake_runs)"
+for v in TOP DEPS; do
+    if [[ "$v" == TOP ]]; then val=t_top; else val=peripheral/t_dep; fi
+    if env "$v=$val" make -C "$WS" --no-print-directory encryption "FILE=$PT" >"$LAST" 2>&1 </dev/null; then
+        cp "$LAST" "$OUT"
+        report fail "top: $v from the environment is refused (unexpected success)"
+    else
+        expect_grep "top: $v from the environment is refused, with the remedy (T2, T9)" \
+            "$v is not from the command line \\(origin: environment\\): .*unset $v in the shell .*or give $v=" "$LAST"
+    fi
+    cat "$LAST" >> "$ALL_OUT"
+done
+expect_eq "top: TOP and DEPS from the environment, no tool is started" "$runs $truns" "$(fake_runs) $(top_runs)"
+expect_refused "top: TOP that is no module name is refused (T2)" '^\[ERROR\] TOP must be a module name' "FILE=$PT" TOP=1x
+expect_refused "top: TOP with a blank is refused (T2)" '^\[ERROR\] TOP must be a module name' "FILE=$PT" "TOP=a b"
+expect_refused "top: TOP with a line feed is refused (T2)" '^\[ERROR\] TOP must be a module name' "FILE=$PT" \
+    "TOP=t_top"$'\n'"part x"
+
+# DEPS: an encrypted IP t_dep in both language directories, with a
+# header and a file of another name.
+DD="$ENC/v_src/peripheral/t_dep"
+mkdir -p "$DD/include" "$ENC/vhd_src/peripheral/t_dep"
+cp "$DT/u_t_top_001.sv" "$DD/u_t_dep_001.sv"
+cp "$DT/u_t_top_001.sv" "$DD/include/t_dep.svh"
+cp "$DT/u_t_top_001.sv" "$ENC/vhd_src/peripheral/t_dep/u_t_dep_001.vhd"
+cp "$TMP/top_conf.valid" "$DD/u_t_dep_top.conf"
+expect_ok "deps: DEPS with an encrypted IP (T9)" "FILE=$PT" DEPS=peripheral/t_dep
+expect_eq "deps: its numbered results of both language directories are given to the tool (T9)" \
+    "$(printf 'dep %s\n' "$DD/u_t_dep_001.sv" "$ENC/vhd_src/peripheral/t_dep/u_t_dep_001.vhd")" \
+    "$(grep '^dep ' "$FAKE/top_args")"
+expect_grep "deps: the directory of its headers is an include directory (T9)" "^incdir $DD/include\$" "$FAKE/top_args"
+expect_ok "deps: two entries" "FILE=$PT" "DEPS=peripheral/t_dep peripheral/t_enc"
+expect_eq "deps: two entries, the results of both (T9)" "2" \
+    "$(grep -c -x -F -e "dep $DD/u_t_dep_001.sv" -e "dep $DV/u_t_enc_002.sv" "$FAKE/top_args")"
+for spec in "peripheral|DEPS takes entries <category>/<name>" \
+    "peripheral/t_dep/x|DEPS takes entries <category>/<name>" \
+    "analog/t_dep|DEPS: not a category of common/scripts/hdl_categories\.conf: analog/t_dep" \
+    "peripheral/9x|DEPS: the name must be a letter" \
+    "peripheral/common|DEPS: the name must be a letter" \
+    "peripheral/t_dep peripheral/t_dep|DEPS names peripheral/t_dep twice" \
+    "peripheral/t_top|DEPS names the results of this IP itself: peripheral/t_top" \
+    "peripheral/t_nodep|DEPS peripheral/t_nodep: no encrypted design file"; do
+    expect_refused "deps: DEPS=${spec%%|*} is refused before any change (T9)" "${spec#*|}" "FILE=$PT" "DEPS=${spec%%|*}"
+done
+echo '// MARK_SRC plain file' > "$DD/u_t_dep_002.v"
+expect_refused "deps: a numbered file of DEPS that is no envelope is refused before any change (T9)" \
+    "DEPS peripheral/t_dep: not an encrypted file: src/hdl/enc/v_src/peripheral/t_dep/u_t_dep_002\.v\$" \
+    "FILE=$PT" DEPS=peripheral/t_dep
+rm -f "$DD/u_t_dep_002.v"
+echo '// MARK_SRC plain header' > "$DD/include/t_x.svh"
+expect_refused "deps: a header of DEPS that is no envelope is refused before any change (T9)" \
+    "DEPS peripheral/t_dep: not an encrypted file: src/hdl/enc/v_src/peripheral/t_dep/include/t_x\.svh\$" \
+    "FILE=$PT" DEPS=peripheral/t_dep
+rm -f "$DD/include/t_x.svh"
+ln -s "$DD/u_t_dep_001.sv" "$DD/u_t_dep_003.sv"
+expect_refused "deps: a symbolic link below a place of DEPS is refused (T9)" \
+    'DEPS peripheral/t_dep: symbolic link below src/hdl/enc/v_src/peripheral/t_dep/' "FILE=$PT" DEPS=peripheral/t_dep
+rm -f "$DD/u_t_dep_003.sv"
+ln -s "$DD" "$ENC/v_src/peripheral/t_dlnk"
+expect_refused "deps: a place of DEPS that is a symbolic link is refused (T9)" \
+    'DEPS peripheral/t_dlnk: symbolic link or file on the way to src/hdl/enc/v_src/peripheral/t_dlnk/' \
+    "FILE=$PT" DEPS=peripheral/t_dlnk
+rm -f "$ENC/v_src/peripheral/t_dlnk"
+# A file of DEPS that becomes plain while the tool runs: DEPS is
+# checked again before the first move; the file of the tool is not
+# moved, the results are.
+echo write > "$FAKE/topmode"
+expect_ok "deps: a run that writes the file, before the change of DEPS" "FILE=$PT" DEPS=peripheral/t_dep
+conf_sum="$(cksum < "$CONF_T")"
+echo plant > "$FAKE/topmode"
+echo "$DD/u_t_dep_001.sv" > "$FAKE/wrap_target"
+expect_ok "deps: a file of DEPS made plain during the run: the run passes" "FILE=$PT" DEPS=peripheral/t_dep
+expect_grep "deps: a file of DEPS made plain during the run: the results are moved" \
+    "^\[OK\] $RT/u_t_top_001\.sv\$" "$LAST"
+expect_eq "deps: a file of DEPS made plain during the run: the file of the tool is not moved, the earlier file stays" \
+    "$conf_sum|0" "$(cksum < "$CONF_T")|$(grep -c "^\[OK\] $RT/u_t_top_top\.conf\$" "$LAST")"
+expect_grep "deps: a file of DEPS made plain during the run: one warning says why" \
+    "^\[WARNING\] u_t_top_top\.conf was not written: a file of DEPS failed its checks after the tool had read it \(a run of make encryption with the same DEPS names it\)\. The encrypted results are written all the same\. $RT/u_t_top_top\.conf of an earlier run is left as it is and may be stale\. " \
+    "$LAST"
+cp "$DT/u_t_top_001.sv" "$DD/u_t_dep_001.sv"
+echo none > "$FAKE/topmode"
+
+# T4: a file of the name u_t_top_top.conf in the destination is
+# replaced only when the reader accepts it; anything else stops a run
+# on the whole IP directory before any change.
+cp "$CONF_T" "$TMP/conf_kept"
+echo '// MARK_SRC plain file' > "$CONF_T"
+expect_refused "conf: a plain file named u_t_top_top.conf stops a run on the whole IP directory before any change (T4)" \
+    "Not replaced, it is not a top information file that common/scripts/enc_top\.sh accepts: $RT/u_t_top_top\.conf" \
+    "FILE=$PT"
+expect_ok "conf: a run on a part leaves that plain file" "FILE=$PT/t_top.sv"
+expect_eq "conf: the plain file is unchanged" "// MARK_SRC plain file" "$(cat "$CONF_T")"
+printf 'top t_top\ntop t_top\n' > "$CONF_T"
+expect_refused "conf: a file that the reader refuses (two top lines) stops the run before any change (T3, T4)" \
+    "Not replaced, it is not a top information file .*: $RT/u_t_top_top\.conf" "FILE=$PT"
+rm -f "$CONF_T"
+mkdir "$CONF_T"
+expect_refused "conf: a directory named u_t_top_top.conf stops the run before any change (T4)" \
+    "Not replaced, it is not a top information file .*: $RT/u_t_top_top\.conf" "FILE=$PT"
+rmdir "$CONF_T"
+ln -s "$TMP/conf_kept" "$CONF_T"
+expect_refused "conf: a symbolic link named u_t_top_top.conf stops the run before any change (T4)" \
+    "Not replaced, it is not a top information file .*: $RT/u_t_top_top\.conf" "FILE=$PT"
+rm -f "$CONF_T"
+# A plain file that appears there while the tool runs stops the run
+# before the first move (mode pass2: a moved result would show it).
+echo pass2 > "$FAKE/mode"
+echo plant > "$FAKE/topmode"
+echo "$CONF_T" > "$FAKE/wrap_target"
+if enc "FILE=$PT" >"$LAST" 2>&1; then
+    cp "$LAST" "$OUT"
+    report fail "conf: a plain file written there during the run stops the run (unexpected success)"
+else
+    expect_grep "conf: a plain file written there during the run stops the run before the first move (T4)" \
+        "Not replaced, it is not a top information file .*: $RT/u_t_top_top\.conf" "$LAST"
+fi
+cat "$LAST" >> "$ALL_OUT"
+expect_eq "conf: that file is kept, no result is moved, no work directory (T4)" \
+    "// plain file written during the run|QUJDREVGR0g=|0" \
+    "$(cat "$CONF_T")|$(tag_of "$DT/u_t_top_001.sv")|$(work_dirs)"
+cp "$TMP/conf_kept" "$CONF_T"
+conf_sum="$(cksum < "$CONF_T")"
+
+# T3, T4: a file that the tool wrote is moved only when the reader
+# accepts it and no line of a plain copy is in it.
+echo write > "$FAKE/topmode"
+printf 'top t_top\ntop t_top\n' > "$FAKE/top_conf"
+expect_ok "check: a file of the tool that the reader refuses: the run passes (T3)" "FILE=$PT"
+expect_eq "check: that file is not moved, the earlier file stays, the results are moved (T3)" \
+    "$conf_sum|$PASS2_DATA" "$(cksum < "$CONF_T")|$(tag_of "$DT/u_t_top_001.sv")"
+expect_grep "check: one warning says why and names the earlier file (T3)" \
+    "^\[WARNING\] u_t_top_top\.conf was not written: the file that the tool wrote failed the checks \(the reader, or a line of a source in it\)\. The encrypted results are written all the same\. $RT/u_t_top_top\.conf of an earlier run is left as it is and may be stale\. " \
+    "$LAST"
+{ echo '# MARK_SRC a line in the form of a comment of the file'; cat "$TMP/top_conf.valid"; } > "$FAKE/top_conf"
+expect_ok "check: a file of the tool that holds a line of a source: the run passes (T4)" "FILE=$PT"
+expect_eq "check: that file is not moved, the earlier file stays (T4)" "$conf_sum" "$(cksum < "$CONF_T")"
+expect_grep "check: one warning says why (T4)" \
+    '^\[WARNING\] u_t_top_top\.conf was not written: the file that the tool wrote failed the checks' "$LAST"
+expect_no_fixed "check: no line of a source in the file of the destination (T4)" "MARK_SRC" "$CONF_T"
+# The same with a line of a design file that the tool read in place
+# (the shared code of the category).
+cp "$CAT_COMMON/c_cat.sv" "$TMP/c_cat.kept"
+echo '# MARK_SRC a line of the shared code in the form of a comment' >> "$CAT_COMMON/c_cat.sv"
+{ echo '# MARK_SRC a line of the shared code in the form of a comment'; cat "$TMP/top_conf.valid"; } > "$FAKE/top_conf"
+expect_ok "check: a file of the tool that holds a line of a source read in place: the run passes (T4)" "FILE=$PT"
+expect_eq "check: that file is not moved, the earlier file stays (a source read in place, T4)" "$conf_sum" "$(cksum < "$CONF_T")"
+expect_grep "check: one warning says why (a source read in place, T4)" \
+    '^\[WARNING\] u_t_top_top\.conf was not written: the file that the tool wrote failed the checks' "$LAST"
+cp "$TMP/c_cat.kept" "$CAT_COMMON/c_cat.sv"
+cp "$TMP/top_conf.valid" "$FAKE/top_conf"
+
+# T2: a tool that fails never blocks or loses the results and leaves
+# nothing plain outside the work directory.
+for spec in "error|the tool failed \(exit status 1: the tool failed \(see the log of the run\)\)" \
+    "crash|the tool failed \(exit status 7\)"; do
+    m="${spec%%|*}"
+    echo "$m" > "$FAKE/topmode"
+    echo pass > "$FAKE/mode"
+    expect_ok "failure ($m): the run passes (T2)" "FILE=$PT"
+    expect_eq "failure ($m): the results are moved, the earlier file stays (T2)" \
+        "QUJDREVGR0g=|$conf_sum" "$(tag_of "$DT/u_t_top_001.sv")|$(cksum < "$CONF_T")"
+    expect_grep "failure ($m): one warning with the exit status and the earlier file (T2)" \
+        "^\[WARNING\] u_t_top_top\.conf was not written: ${spec#*|}\. The encrypted results are written all the same\. $RT/u_t_top_top\.conf of an earlier run is left as it is and may be stale\. " \
+        "$LAST"
+    expect_eq "failure ($m): no work directory, nothing plain outside it (T2, T4)" "0|" \
+        "$(work_dirs)|$(plain_outside)"
+done
+echo none > "$FAKE/topmode"
+echo pass > "$FAKE/mode"
+rm -rf "$TT" "$TT_VHD" "$CAT_COMMON" "$DT" "$ENC/v_src/peripheral/t_dep" "$ENC/vhd_src/peripheral/t_dep" \
+    "$WS/src/hdl/private/v_src/common/include/c_defs.svh"
+
+# ============================================================
+# Generated Top Wrapper (fake tool)
+# ============================================================
+# The top wrapper that make ip generates (<ip_name>_wrapper.v directly
+# in the v_src/ directory of the IP, first line the mark of
+# common/scripts/make_wrapper.sh) is no design file of the run: not
+# copied, encrypted, numbered, counted for the warning of a run on a
+# part, or given to the top information; one line says so: [INFO] for
+# the kind import, [WARNING] for the kind private, where make ip never
+# writes a wrapper (review SR-22002). A FILE that names it is refused. A
+# file of that name without the mark is a design file like any other.
+# The IP t_wrp (private): t_wrp.sv (001), t_wrp_wrapper.v, t_wrp_x.sv
+# (002 when the wrapper is left out, 003 when it counts).
+TW="$WS/src/hdl/private/v_src/peripheral/t_wrp"
+TW_VHD="$WS/src/hdl/private/vhd_src/peripheral/t_wrp"
+PW="src/hdl/private/v_src/peripheral/t_wrp"
+DW="$ENC/v_src/peripheral/t_wrp"
+RW="src/hdl/enc/v_src/peripheral/t_wrp"
+WMARK='// Generated by make ip (common/scripts/make_wrapper.sh): do not edit, a hand edit is lost at the next make ip.'
+mkdir -p "$TW/sub" "$TW_VHD"
+echo '// MARK_SRC t_wrp' > "$TW/t_wrp.sv"
+echo '// MARK_SRC t_wrp_x' > "$TW/t_wrp_x.sv"
+echo '-- MARK_SRC t_wrp_v' > "$TW_VHD/t_wrp_v.vhd"
+{ printf '%s\n' "$WMARK"; echo '// MARK_SRC t_wrp_wrapper'; } > "$TW/t_wrp_wrapper.v"
+cp "$TW/t_wrp_wrapper.v" "$TMP/wrp_marked.v"
+SRC_NAMES="$SRC_NAMES t_wrp.sv t_wrp_x.sv t_wrp_v.vhd"
+LEFT_LINE="^\[WARNING\] Left out: $PW/t_wrp_wrapper\.v has the mark of the top wrapper that make ip generates, but make ip never writes a wrapper below src/hdl/private/ \(a copy, or one that make ip-private carried along\): it is not encrypted, numbered, or read for the top information; remove it\.\$"
+if bash "$WS/common/scripts/make_wrapper.sh" generated "$TW/t_wrp_wrapper.v"; then
+    report ok "wrapper: fixture: make_wrapper.sh generated accepts the wrapper of t_wrp"
+else
+    echo "the first line is not the mark of make_wrapper.sh" >"$OUT"
+    report fail "wrapper: fixture: make_wrapper.sh generated accepts the wrapper of t_wrp"
+fi
+echo tag > "$FAKE/mode"
+echo none > "$FAKE/topmode"
+
+expect_ok "wrapper: a run on the whole IP directory with the generated wrapper" "FILE=$PW"
+expect_eq "wrapper: no result of the wrapper, the numbers count the design files without it" \
+    "$(printf '%s\n' u_t_wrp_001.sv u_t_wrp_002.sv)" "$(results_of "$DW")"
+expect_eq "wrapper: u_t_wrp_002.sv is the result of t_wrp_x.sv" "$(src_sum "$TW/t_wrp_x.sv")" \
+    "$(tag_of "$DW/u_t_wrp_002.sv")"
+expect_eq "wrapper: the wrapper is not copied or encrypted (two files in the list of the tool)" "2" \
+    "$(wc -l < "$FAKE/list" | tr -d ' ')"
+expect_eq "wrapper: one [WARNING] line says that it was left out and is to be removed (review SR-22002)" "1|0" \
+    "$(grep -c -E "$LEFT_LINE" "$LAST")|$(grep -c '^\[INFO\] Left out: ' "$LAST")"
+expect_grep "wrapper: the numbers count two design files" "of the 2 design file\(s\) below $PW/" "$LAST"
+expect_eq "wrapper: the wrapper is not given to the top information (two file lines, no source line of it)" "2|0" \
+    "$(grep -c '^file ' "$FAKE/top_args")|$(grep -c 't_wrp_wrapper' "$FAKE/top_args")"
+
+# A run on a part: the number of t_wrp_x.sv, and the warning of a run on
+# a part counts two design files (a third numbered result is above).
+cp "$DW/u_t_wrp_001.sv" "$DW/u_t_wrp_003.sv"
+expect_ok "wrapper: a run on a part next to the generated wrapper" "FILE=$PW/t_wrp_x.sv"
+expect_eq "wrapper: a run on a part, the number does not count the wrapper" "$(src_sum "$TW/t_wrp_x.sv")" \
+    "$(tag_of "$DW/u_t_wrp_002.sv")"
+expect_grep "wrapper: the warning of a run on a part counts two design files" \
+    "^\[WARNING\] $RW/ holds 3 numbered result\(s\) for 2 design file\(s\), 1 numbered above 002: " "$LAST"
+expect_eq "wrapper: a run on a part warns once that the wrapper was left out (review SR-22002)" "1" "$(grep -c -E "$LEFT_LINE" "$LAST")"
+rm -f "$DW/u_t_wrp_003.sv"
+
+expect_refused "wrapper: FILE naming the generated wrapper is refused before any change" \
+    "^\[ERROR\] $PW/t_wrp_wrapper\.v is the top wrapper that make ip generates \(its first line is the mark of common/scripts/make_wrapper\.sh\): it is no design file of the IP and is not encrypted\. Give a design file, or the IP directory \(FILE=$PW\)\.\$" \
+    "FILE=$PW/t_wrp_wrapper.v"
+
+# VHDL: v_src/ of the IP is read in place, without the wrapper.
+expect_ok "wrapper: a run on the whole VHDL directory of the IP" "FILE=src/hdl/private/vhd_src/peripheral/t_wrp"
+expect_eq "wrapper: VHDL, the design files of v_src/ are read in place, the wrapper is not" "2|0" \
+    "$(grep -c -E "^source $TW/t_wrp(_x)?\.sv\$" "$FAKE/top_args")|$(grep -c 't_wrp_wrapper' "$FAKE/top_args")"
+expect_eq "wrapper: VHDL, one [WARNING] line says that it was left out (review SR-22002)" "1" "$(grep -c -E "$LEFT_LINE" "$LAST")"
+rm -rf "$ENC/vhd_src/peripheral/t_wrp"
+
+# The mark alone does not leave a file out: the name and the place
+# decide.
+cp "$TMP/wrp_marked.v" "$TW/sub/t_wrp_wrapper.v"
+expect_ok "wrapper: a marked file of the wrapper's name in a subdirectory" "FILE=$PW"
+expect_eq "wrapper: that file is a design file (numbered), the wrapper of the IP directory is not" \
+    "$(printf '%s\n' u_t_wrp_001.v u_t_wrp_002.sv u_t_wrp_003.sv)|$(src_sum "$TW/sub/t_wrp_wrapper.v")" \
+    "$(results_of "$DW")|$(tag_of "$DW/u_t_wrp_001.v")"
+rm -f "$TW/sub/t_wrp_wrapper.v"
+
+# A file of the wrapper's name without the mark is a design file.
+sed '1s|.*|// written by hand|' "$TMP/wrp_marked.v" > "$TW/t_wrp_wrapper.v"
+expect_ok "wrapper: a file of the wrapper's name without the mark" "FILE=$PW"
+expect_eq "wrapper: without the mark it is encrypted and numbered like any design file" \
+    "$(printf '%s\n' u_t_wrp_001.sv u_t_wrp_002.v u_t_wrp_003.sv)|$(src_sum "$TW/t_wrp_wrapper.v")" \
+    "$(results_of "$DW")|$(tag_of "$DW/u_t_wrp_002.v")"
+expect_eq "wrapper: without the mark no line says that it was left out" "0" \
+    "$(grep -c -E '^\[(INFO|WARNING)\] Left out: ' "$LAST")"
+expect_ok "wrapper: FILE naming a file of the wrapper's name without the mark" "FILE=$PW/t_wrp_wrapper.v"
+expect_grep "wrapper: that file is encrypted under its number" "^\[OK\] $RW/u_t_wrp_002\.v\$" "$LAST"
+cp "$TMP/wrp_marked.v" "$TW/t_wrp_wrapper.v"
+expect_ok "wrapper: the mark back, a run on the whole IP directory" "FILE=$PW"
+expect_eq "wrapper: the results are numbered without the wrapper again, the result of the wrapper removed" \
+    "$(printf '%s\n' u_t_wrp_001.sv u_t_wrp_002.sv)" "$(results_of "$DW")"
+
+# The kind import: the same.
+TWI="$WS/src/hdl/import/v_src/peripheral/t_wrpi"
+mkdir -p "$TWI"
+echo '// MARK_SRC t_wrpi' > "$TWI/t_wrpi.v"
+{ printf '%s\n' "$WMARK"; echo '// MARK_SRC t_wrpi_wrapper'; } > "$TWI/t_wrpi_wrapper.v"
+SRC_NAMES="$SRC_NAMES t_wrpi.v"
+expect_ok "wrapper: an imported IP with its generated wrapper" "FILE=src/hdl/import/v_src/peripheral/t_wrpi"
+expect_eq "wrapper: import, only the design file is encrypted, and an [INFO] line says so (review SR-22002)" \
+    "u_t_wrpi_001.v|1|0" \
+    "$(results_of "$ENC/v_src/peripheral/t_wrpi")|$(grep -c '^\[INFO\] Left out: src/hdl/import/v_src/peripheral/t_wrpi/t_wrpi_wrapper\.v is the top wrapper that make ip generates (its first line is the mark): it is not encrypted, numbered, or read for the top information\.$' "$LAST")|$(grep -c '^\[WARNING\] Left out: ' "$LAST")"
+echo pass > "$FAKE/mode"
+rm -rf "$TW" "$TW_VHD" "$TWI" "$DW" "$ENC/v_src/peripheral/t_wrpi"
+
+# ============================================================
 # Failed runs (nothing is put into enc/, no work directory stays)
 # ============================================================
 
@@ -1297,14 +1844,44 @@ if [[ "$HAVE_VV" != 1 ]]; then
         "vivado: no source text in the logs" "vivado: rights of the results" \
         "vivado: empty source file fails" "vivado: the encrypted IP is synthesized" \
         "vivado: the encrypted IP is simulated with xsim" \
-        "vivado: what xsim shows of an encrypted module"; do
+        "vivado: what xsim shows of an encrypted module" \
+        "vivado: u_t_enc_top.conf is written and accepted (T1, T3)" \
+        "vivado: u_t_enc_top.conf, top and port (T6)" "vivado: u_t_enc_top.conf holds no source line (T4, T10)" \
+        "vivado: a right hand edit survives the next run (T8)" \
+        "vivado: TOP chooses, DEPS gives an encrypted IP (T2, T9)"; do
         not_tested "$name"
     done
 else
     write_env 1 "$VV_ROOT" "$VV_VERSION"
-    rm -rf "$ENC/v_src" "$ENC/vhd_src" "$WS/local/logs"
+    # The shared code of the refused rows defines a module of t_enc
+    # again, and the top information reads the shared code in place.
+    rm -rf "$ENC/v_src" "$ENC/vhd_src" "$WS/local/logs" "$WS/src/hdl/private/v_src/common"
     : > "$ALL_OUT"
     expect_ok "vivado: IP directory is encrypted" "FILE=$P"
+    # T1 to T7, T10 with the tool: t_enc has the parameter W, which
+    # changes the widths of d_i and q_o.
+    CONF_E="$DV/u_t_enc_top.conf"
+    if bash "$WS/common/scripts/enc_top.sh" check "$CONF_E" >"$OUT" 2>&1; then
+        report ok "vivado: a run on the whole IP directory writes u_t_enc_top.conf, which the reader accepts (T1, T3)"
+    else
+        report fail "vivado: a run on the whole IP directory writes u_t_enc_top.conf, which the reader accepts (T1, T3)"
+    fi
+    bash "$WS/common/scripts/enc_top.sh" records "$CONF_E" > "$TMP/conf_e.txt" 2>&1
+    expect_grep "vivado: u_t_enc_top.conf names the top t_enc (T2, T6)" '^top t_enc$' "$TMP/conf_e.txt"
+    expect_grep "vivado: u_t_enc_top.conf holds the port d_i at the default width (T6)" \
+        '^port input d_i 7 0$' "$TMP/conf_e.txt"
+    expect_grep "vivado: W changes port widths, so it is fixed (T6, T7)" \
+        "^param W vector 32'd8 fixed\$" "$TMP/conf_e.txt"
+    expect_grep "vivado: the run asks for the hand edit of W (T7)" \
+        '^\[INFO\] To pass on a fixed parameter that changes port widths: in u_t_enc_top\.conf write ' "$LAST"
+    cat "$PRV/t_enc.sv" "$PRV/sub/t_enc_sub.v" "$PRV/include/t_enc_func.svh" "$PRV_VHD/t_enc_v.vhd" \
+        > "$TMP/enc_src.txt"
+    expect_eq "vivado: no line of a source in u_t_enc_top.conf (T4, T10)" "" \
+        "$(awk '{ sub(/\r$/, ""); gsub(/^[ \t]+|[ \t]+$/, "") }
+            FILENAME == ARGV[1] { if ($0 != "") s[$0] = 1; next } ($0 in s) { print }' \
+            "$TMP/enc_src.txt" "$CONF_E")"
+    expect_no_names "vivado: u_t_enc_top.conf names no other module and no source file (T10)" "$CONF_E" \
+        t_enc_sub t_enc_v t_enc.sv MARK_SRC
     ok=1
     for f in u_t_enc_002.sv include/t_enc_func.svh u_t_enc_001.v; do
         is_envelope "$DV/$f" || ok=0
@@ -1313,6 +1890,62 @@ else
     expect_ok "vivado: VHDL file is encrypted" \
         "FILE=src/hdl/private/vhd_src/peripheral/t_enc/t_enc_v.vhd"
     expect_envelope "vivado: VHDL result is an envelope" "$DH/u_t_enc_001.vhd"
+
+    # T8 end to end: a right hand edit (W open, the widths of d_i and
+    # q_o as expressions of W) survives the next run on the whole IP
+    # directory.
+    sed -e "s/^param W vector 32'd8 fixed/param W vector 32'd8 open/" \
+        -e 's/^port input d_i 7 0$/port input d_i (W-1) 0/' \
+        -e 's/^port output q_o 7 0$/port output q_o (W-1) 0/' "$CONF_E" > "$TMP/conf_edit.txt"
+    cp "$TMP/conf_edit.txt" "$CONF_E"
+    expect_ok "vivado: the IP directory again after a hand edit of u_t_enc_top.conf (T8)" "FILE=$P"
+    bash "$WS/common/scripts/enc_top.sh" records "$CONF_E" > "$TMP/conf_e2.txt" 2>&1
+    expect_eq "vivado: a right hand edit survives the next run (T8)" \
+        "param W vector 32'd8 open|port input d_i (W-1) 0|port output q_o (W-1) 0" \
+        "$(grep -E '^(param W |port input d_i |port output q_o )' "$TMP/conf_e2.txt" | tr '\n' '|' | sed 's/|$//')"
+
+    # T2, T9 end to end: the IP t_use has two top candidates, uses t_enc
+    # (encrypted above, through DEPS, with its encrypted header) and a
+    # shared module with a header (read in place); TOP chooses.
+    USE="$WS/src/hdl/private/v_src/peripheral/t_use"
+    mkdir -p "$USE" "$WS/src/hdl/private/v_src/common/include"
+    cat > "$USE/t_use.sv" <<'EOF'
+// MARK_SRC t_use
+`timescale 1ns/1ps
+module t_use (
+    input  wire logic       clk,
+    input  wire logic [7:0] a_i,
+    output logic [7:0]      b_o,
+    output logic            z_o
+);
+    t_enc u_enc (.clk(clk), .d_i(a_i), .q_o(b_o));
+    c_inv u_inv (.x_i(a_i[0]), .y_o(z_o));
+endmodule
+EOF
+    cat > "$USE/t_use_aux.sv" <<'EOF'
+// MARK_SRC t_use_aux
+module t_use_aux (input wire logic x_i, output logic y_o);
+    assign y_o = ~x_i;
+endmodule
+EOF
+    cat > "$WS/src/hdl/private/v_src/common/c_inv.sv" <<'EOF'
+// MARK_SRC c_inv
+module c_inv (input wire logic x_i, output logic y_o);
+`include "c_inv_defs.svh"
+    assign y_o = x_i ^ C_INV_ONE;
+endmodule
+EOF
+    echo "localparam logic C_INV_ONE = 1'b1; // MARK_SRC c_inv_defs" \
+        > "$WS/src/hdl/private/v_src/common/include/c_inv_defs.svh"
+    expect_ok "vivado: TOP and DEPS on the command line" "FILE=src/hdl/private/v_src/peripheral/t_use" \
+        TOP=t_use DEPS=peripheral/t_enc
+    bash "$WS/common/scripts/enc_top.sh" records "$ENC/v_src/peripheral/t_use/u_t_use_top.conf" \
+        > "$TMP/conf_use.txt" 2>&1
+    expect_eq "vivado: TOP chooses, DEPS gives an encrypted IP (T2, T9)" \
+        "top t_use|port input a_i 7 0|port output b_o 7 0|port input clk - -|port output z_o - -" \
+        "$(tr '\n' '|' < "$TMP/conf_use.txt" | sed 's/|$//')"
+    expect_no_names "vivado: u_t_use_top.conf names no other module (T10)" \
+        "$ENC/v_src/peripheral/t_use/u_t_use_top.conf" t_use_aux t_enc c_inv MARK_SRC
     expect_no_fixed "vivado: no source text in the results" "MARK_SRC" "$ENC"
     expect_no_fixed "vivado: no module name in the results" "t_enc_sub" "$ENC"
     expect_no_fixed "vivado: no source text in the output" "MARK_SRC" "$ALL_OUT"

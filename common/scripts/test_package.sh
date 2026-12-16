@@ -40,7 +40,7 @@ trap cleanup EXIT
 "$SCRIPT_DIR/test_preflight.sh" "$TMP" || exit 1
 
 unset HDL_TOP HDL_FILES MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
-unset HDL_KIND HDL_CATEGORY CATEGORY KIND NAME PART LOCAL
+unset HDL_KIND HDL_CATEGORY CATEGORY KIND NAME PART LOCAL ENC STEP
 unset PKG_ARG_PROJECT PKG_ARG_KIND PKG_ARG_CATEGORY PKG_ARG_TOP PKG_ARG_FILES
 unset RTL_PKG_TOP RTL_PKG_FILES RTL_PKG_HEADERS RTL_PKG_FW_DIR RTL_PKG_SUMMARY
 unset RTL_PKG_IP_NAME RTL_PKG_IP_VERSION RTL_VIVADO_LOG_DIR
@@ -692,6 +692,30 @@ ln -s "$TMP/outside" "$IP/vivado/build"
 expect_fail "output: vivado/build is a symbolic link" "must not be a symbolic link" package
 rm -f "$IP/vivado/build"
 expect_eq "output: Vivado did not run for refused outputs" "$before" "$(fake_runs)"
+
+# W7 (part S-3): the packaged top is a plain Verilog wrapper: HDL_FILES
+# must hold a file named <HDL_TOP>.v (the kinds ai and import; private
+# is refused as before). Refused before Vivado runs; nothing changes.
+mkdir -p "$SRC/svtop"
+cp "$SRC/t_pkg_cnt.sv" "$SRC/svtop/t_pkg.sv"
+W7_BEFORE="$(tree_sum "$IP"; tree_sum "$IMP")"
+expect_fail "top (ai): a SystemVerilog top refused, the message says what to do (W7)" \
+    "HDL_FILES holds no file t_pkg_cnt\.v of HDL_TOP: the packaged top is a plain Verilog wrapper\. make ip NAME=t_pkg CATEGORY=peripheral KIND=ai STEP=wrapper generates t_pkg_wrapper\.v; then set HDL_TOP := t_pkg_wrapper and add that file to HDL_FILES in the project Makefile\." \
+    package HDL_TOP=t_pkg_cnt "HDL_FILES=$SRC/t_pkg_cnt.sv"
+expect_fail "top (ai): HDL_FILES without the file of HDL_TOP refused (W7)" "HDL_FILES holds no file t_pkg\.v of HDL_TOP" \
+    package "HDL_FILES=$SRC/t_pkg_cnt.sv"
+expect_fail "top (ai): <HDL_TOP>.sv instead of <HDL_TOP>.v refused (W7)" "HDL_FILES holds no file t_pkg\.v of HDL_TOP" \
+    package "HDL_FILES=$SRC/t_pkg_cnt.sv $SRC/svtop/t_pkg.sv"
+# make release takes only the package of a passed make package run
+# (its summary): after a refused top there is none to release.
+expect_fail "top (ai): after a refused top make release finds no passed package (W7)" \
+    "does not report a passed integrity check" release HDL_TOP=t_pkg_cnt "HDL_FILES=$SRC/t_pkg_cnt.sv"
+expect_fail "top (import): a top without its .v file refused (W7)" \
+    "HDL_FILES holds no file t_imp_core\.v of HDL_TOP: .* make ip NAME=t_imp CATEGORY=peripheral KIND=import STEP=wrapper generates t_imp_wrapper\.v" \
+    make -C "$IMP" --no-print-directory package HDL_TOP=t_imp_core
+expect_eq "top: Vivado did not run for a refused top (W7)" "$before" "$(fake_runs)"
+expect_eq "top: nothing changed in the projects (W7)" "$W7_BEFORE" "$(tree_sum "$IP"; tree_sum "$IMP")"
+rm -rf "$SRC/svtop"
 
 # ============================================================
 # Package with the fake Vivado

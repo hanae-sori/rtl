@@ -45,6 +45,12 @@ plain `set` line:
 - Design files: `HDL_TOP` and `HDL_FILES` of the project
   Makefile, the list that `make lint` checks. Run `make lint`
   before `make package`.
+- Top: the plain Verilog wrapper `<ip_name>_wrapper.v` that
+  `make ip ... STEP=wrapper` generates (`DESIGN_RULES.md`,
+  Source Tree): `HDL_TOP := <ip_name>_wrapper`, and the file
+  in `HDL_FILES` (`make ip` then takes the top of the wrapper
+  from the wrapper itself). `make package` refuses an
+  `HDL_FILES` that holds no file `<HDL_TOP>.v`.
 - Headers: the `.vh` and `.svh` files directly in the IP's
   `include/`; Vivado packages those that the design includes.
 - No symbolic links: not on the way to the IP's `include/`

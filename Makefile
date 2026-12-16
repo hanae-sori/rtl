@@ -12,7 +12,7 @@ SCRIPT_DIR := $(COMMON_DIR)/scripts
 LOCAL_DIR  := $(RTL_ROOT)/local
 ENV_FILE   := $(LOCAL_DIR)/env.sh
 
-export NAME BOARD PART CATEGORY KIND LOCAL MSG FORCE
+export NAME BOARD PART CATEGORY KIND LOCAL MSG FORCE ENC STEP
 
 # ============================================================
 # Git Environment Isolation
@@ -44,7 +44,7 @@ GIT_WORKFLOW := "$(SCRIPT_DIR)/git_workflow.sh"
 .PHONY: test-package test-project-flow test-sim
 .PHONY: check-hdl-tree test-hdl-tree test-private-root
 .PHONY: ip-private test-ip-private
-.PHONY: encryption test-encryption
+.PHONY: encryption test-encryption test-enc-top
 .PHONY: env-init env env-show
 .PHONY: env-cpu env-vivado env-verilator clean-local
 .PHONY: git-status git-check git-branch git-pull
@@ -78,6 +78,12 @@ help:
 	@echo "                            default part: xc7z020clg484-1)"
 	@echo "                            NAME=common: shared project of the category,"
 	@echo "                            no src/fw/"
+	@echo "                            On an existing project: creates what is"
+	@echo "                            missing and the wrapper <name>_wrapper.v"
+	@echo "                            [ENC=\"<category>/<name> ...\"]: encrypted results"
+	@echo "                            of a private IP (default <category>/<name>)"
+	@echo "                            [STEP=wrapper]: end after the wrapper (the build"
+	@echo "                            step is NOT IMPLEMENTED)"
 	@echo " make ip-private NAME=<name>"
 	@echo "                          : Move IP <name> of the kind ai or import to the"
 	@echo "                            kind private, one way: its HDL to src/hdl/private/"
@@ -95,13 +101,19 @@ help:
 	@echo "                            regression test"
 	@echo " make test-project-flow   : Run system flow (make bitstream, make vitis,"
 	@echo "                            make run) regression test"
-	@echo " make encryption [FILE=<path>] [NAME=<name>]"
+	@echo " make encryption [FILE=<path>] [NAME=<name>] [TOP=<module>]"
+	@echo "                 [DEPS=\"<category>/<name> ...\"]"
 	@echo "                          : Encrypt HDL of a private or imported IP with"
 	@echo "                            Vivado into src/hdl/enc/<lang>/<category>/<name>/"
 	@echo "                            of the main checkout (not tracked; design files"
 	@echo "                            become u_<name>_<NNN>.<ext>; NAME: default the"
 	@echo "                            IP directory name; asks for the path without FILE)"
+	@echo "                            A run on the whole IP directory also writes"
+	@echo "                            u_<name>_top.conf (top, parameters, ports; TOP:"
+	@echo "                            its top module, DEPS: encrypted IPs it needs)"
 	@echo " make test-encryption     : Run HDL encryption regression test"
+	@echo " make test-enc-top        : Run top information (u_<name>_top.conf)"
+	@echo "                            regression test (about 25 minutes with Vivado)"
 	@echo " make check-hdl-tree      : List HDL files outside the src/hdl source tree"
 	@echo " make test-hdl-tree       : Run HDL tree check regression test"
 	@echo " make test-private-root   : Run private root regression test"
@@ -154,17 +166,19 @@ project:
 	@$(if $(filter environment,$(firstword $(origin LOCAL))),$(error LOCAL comes from the environment: make project takes LOCAL from its command line only; unset LOCAL in the shell or give LOCAL=1 on the make command line))
 	@"$(SCRIPT_DIR)/create_project.sh" project "$$NAME" "$$BOARD" "" "" "$$LOCAL"
 
-# CATEGORY and KIND come from the command line only (also through
-# the MAKEFLAGS of a calling make): a value from the environment,
-# for example a leftover export, stops make ip before the generator
-# runs. Limit: make counts a definition in MAKEFLAGS or GNUMAKEFLAGS
-# from the environment as command line, and one in a makefile named
-# by MAKEFILES as a file; those pass.
+# CATEGORY, KIND, ENC and STEP come from the command line only (also
+# through the MAKEFLAGS of a calling make): a value from the
+# environment, for example a leftover export, stops make ip before the
+# generator runs. Limit: make counts a definition in MAKEFLAGS or
+# GNUMAKEFLAGS from the environment as command line, and one in a
+# makefile named by MAKEFILES as a file; those pass.
 ip:
 	@$(if $(strip $(LOCAL)),$(error LOCAL applies to make project only: an IP is kept local by its kind (KIND=import, not named in the import list), see make help and README.md, Source Tree))
 	@$(if $(filter environment,$(firstword $(origin CATEGORY))),$(error CATEGORY comes from the environment: make ip takes CATEGORY and KIND from its command line only; unset CATEGORY in the shell or give CATEGORY=<category> on the make command line))
 	@$(if $(filter environment,$(firstword $(origin KIND))),$(error KIND comes from the environment: make ip takes CATEGORY and KIND from its command line only; unset KIND in the shell or give KIND=<kind> on the make command line))
-	@"$(SCRIPT_DIR)/create_project.sh" ip "$$NAME" "$$PART" "$$CATEGORY" "$$KIND"
+	@$(if $(filter environment,$(firstword $(origin ENC))),$(error ENC comes from the environment: make ip takes ENC from its command line only; unset ENC in the shell or give ENC="<category>/<name> ..." on the make command line))
+	@$(if $(filter environment,$(firstword $(origin STEP))),$(error STEP comes from the environment: make ip takes STEP from its command line only; unset STEP in the shell or give STEP=wrapper on the make command line))
+	@"$(SCRIPT_DIR)/create_project.sh" ip "$$NAME" "$$PART" "$$CATEGORY" "$$KIND" "" "$$ENC" "$$STEP"
 
 # Move one IP of the kind ai or import to the kind private
 # (common/scripts/ip_private.sh; one way, no other variable). NAME
@@ -204,18 +218,30 @@ test-project-flow:
 # (IEEE 1735) into the shared place src/hdl/enc/<lang>/<category>/
 # <name>/ of the main checkout (not tracked; no IP project needed).
 # <name> is NAME, else the name of the IP directory. Without FILE the
-# script asks for the path. FILE and NAME come from the command line
-# only. The export line above gives an unset NAME the origin file and
-# an empty value, so NAME is refused when it does not come from the
-# command line and is not empty (from the environment, or from a
-# makefile named in MAKEFILES).
+# script asks for the path. A run on the whole IP directory also
+# writes u_<name>_top.conf there: TOP names its top module, DEPS the
+# encrypted IPs that its elaboration needs (<category>/<name> ...).
+# FILE, NAME, TOP, and DEPS come from the command line only. The
+# export line above gives an unset NAME the origin file and an empty
+# value, so NAME is refused when it does not come from the command
+# line and is not empty (from the environment, or from a makefile
+# named in MAKEFILES); TOP and DEPS are refused in the same way.
 encryption:
 	@$(if $(filter-out undefined command,$(firstword $(origin FILE))),$(error FILE is given on the make command line only (from: $(origin FILE))))
 	@$(if $(filter-out command,$(firstword $(origin NAME))),$(if $(value NAME),$(error NAME is not from the command line (origin: $(origin NAME)): make encryption takes NAME from its command line only; unset NAME in the shell (or remove it from the makefile that sets it) or give NAME=<name> on the make command line)))
-	@ENC_ARG_FILE="$$FILE" ENC_ARG_NAME="$$NAME" "$(SCRIPT_DIR)/run_encrypt.sh"
+	@$(if $(filter-out command,$(firstword $(origin TOP))),$(if $(value TOP),$(error TOP is not from the command line (origin: $(origin TOP)): make encryption takes TOP from its command line only; unset TOP in the shell (or remove it from the makefile that sets it) or give TOP=<module> on the make command line)))
+	@$(if $(filter-out command,$(firstword $(origin DEPS))),$(if $(value DEPS),$(error DEPS is not from the command line (origin: $(origin DEPS)): make encryption takes DEPS from its command line only; unset DEPS in the shell (or remove it from the makefile that sets it) or give DEPS="<category>/<name> ..." on the make command line)))
+	@ENC_ARG_FILE="$$FILE" ENC_ARG_NAME="$$NAME" ENC_ARG_TOP="$$TOP" ENC_ARG_DEPS="$$DEPS" "$(SCRIPT_DIR)/run_encrypt.sh"
 
 test-encryption:
 	@"$(SCRIPT_DIR)/test_encrypt.sh"
+
+# Regression test of the top information u_<name>_top.conf
+# (common/scripts/enc_top.sh, common/tcl/hdl_top_info.tcl); about 25
+# minutes with Vivado. common/scripts/test_enc_top.sh <part> runs one
+# part (reader, sv, cand, deps, vhdl, edit).
+test-enc-top:
+	@"$(SCRIPT_DIR)/test_enc_top.sh"
 
 # List HDL files outside the source tree of
 # common/rules/DESIGN_RULES.md (Source Tree). Names only.
