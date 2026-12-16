@@ -76,6 +76,7 @@
 │   │   ├── check_hdl_tree.sh
 │   │   ├── create_env.sh
 │   │   ├── create_project.sh
+│   │   ├── enc_top.sh
 │   │   ├── git_workflow.sh
 │   │   ├── hdl_categories.conf
 │   │   ├── hdl_categories.sh
@@ -96,6 +97,7 @@
 │   │   ├── run_xsct.sh
 │   │   ├── test_check_hdl_tree.sh
 │   │   ├── test_create_project.sh
+│   │   ├── test_enc_top.sh
 │   │   ├── test_encrypt.sh
 │   │   ├── test_git_workflow.sh
 │   │   ├── test_ip_private.sh
@@ -114,6 +116,7 @@
 │   │   ├── create_project.tcl
 │   │   ├── create_vitis.tcl
 │   │   ├── encrypt_hdl.tcl
+│   │   ├── hdl_top_info.tcl
 │   │   ├── package_ip.tcl
 │   │   ├── rtl_common.tcl
 │   │   └── run_app.tcl
@@ -178,5 +181,5 @@
     └── tb
         └── common
 
-82 directories, 93 files
+82 directories, 96 files
 ~~~

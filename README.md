@@ -1296,7 +1296,11 @@ make encryption                   # Asks for the path (workspace root)
 make encryption FILE=<path>       # A design file or an IP directory
 make encryption FILE=<path> NAME=<name>
                                   # The same, results under <name>
+make encryption FILE=<IP directory> TOP=<module> DEPS="<category>/<name> ..."
+                                  # The top module and the encrypted IPs
+                                  # for u_<name>_top.conf (below)
 make test-encryption              # Encryption regression test
+make test-enc-top                 # Top information regression test
 ```
 
 - `make encryption` encrypts design files of one IP with the
@@ -1486,7 +1490,8 @@ make test-encryption              # Encryption regression test
   (other versions are NOT TESTED). Do not take the encrypted
   files as a defence against a determined attacker.
 - The target prints file names and verdicts, never a line of
-  a source and never the output of the tool; in the names
+  a source and never the output of the tool (of the top
+  information only the lines described below); in the names
   that it prints while the list of a run is made, each byte
   outside printable ASCII is shown as `?`. The Vivado log
   is `local/logs/vivado/encrypt_<time>_<pid>.log`; it holds
@@ -1510,7 +1515,11 @@ make test-encryption              # Encryption regression test
   more numbered results lie there than the IP has design
   files, or one numbered above that count); two runs on one
   destination are not serialized, so run one at a time per
-  destination in the whole workspace; the names of the
+  destination in the whole workspace, and let nothing else
+  write there during a run (a file put at the place of a
+  result or of `u_<name>_top.conf` after the last check is
+  overwritten, and a link to a directory put there gets the
+  file); the names of the
   headers and of their directories stay visible; a result
   whose source is gone or renumbered stays until a run on
   the whole IP directory removes it; the tools that
@@ -1538,9 +1547,215 @@ make test-encryption              # Encryption regression test
 - `make test-encryption` runs the checks with a stand-in for
   Vivado (also from a linked worktree of a scratch
   repository) and, when Vivado is enabled in
-  `local/env.sh`, the encryption itself, the synthesis, and
-  the simulation (about three minutes); without Vivado that
-  part is NOT TESTED.
+  `local/env.sh`, the encryption itself, the top information,
+  the synthesis, and the simulation (about six minutes);
+  without Vivado that part is NOT TESTED.
+
+### Top Information (u_<name>_top.conf)
+
+- A run on the whole IP directory also writes
+  `u_<name>_top.conf` into the destination, beside the
+  results: the top module, its parameters, and its ports, so
+  that a wrapper can be written without the sources. The
+  file holds the top name, the parameters, and the ports as
+  plain text, in the shared place that is not tracked.
+  `common/tcl/hdl_top_info.tcl` writes it in the same target,
+  with Vivado, after the results passed their checks and
+  before they are moved, from the plain copies of the work
+  directory. `common/scripts/enc_top.sh` is its only reader
+  and checker: `enc_top.sh check <file>` (exit 0, or one
+  `[ERROR]` line) and `enc_top.sh records <file>` (the records
+  without comments); every tool reads the file through it.
+- An example as the tool writes it (the first lines are
+  comments of the file; the comment of a parameter names its
+  test values and the ports they change):
+
+      # u_dev_top.conf: top module, parameters, and ports of the encrypted files of this directory.
+      # (four more lines of comments)
+      top dev_core
+      param DW vector 32'd16 fixed  # tested at 32'd8 and 32'd32: changes arr_o, d_i
+      param EN vector 1'd1 open  # tested at 1'd0: no port changes
+      param MODE string "fast" open  # tested at "a" and "bb": no port changes
+      param T_HOLD real 2.500000 open  # tested at 5.000000 and 3.500000: no port changes
+      port output arr_o 15 0 4
+      port input clk - -
+      port output cube_o 3 0 2x3
+      port input d_i 15 0
+      port input rstn - -
+
+- Records, one per line; `#` starts a comment; fields are
+  separated by spaces or tabs; printable ASCII only, at most
+  1000 characters a line and 8192 lines; a regular file, no
+  symbolic link:
+  - `top <module>`: exactly one.
+  - `param <name> <type> <default> <open|fixed>`. `open`: the
+    wrapper has the parameter and passes it on; `fixed`: the
+    wrapper leaves the default of the top. Types: `integer`
+    (32-bit signed), `real`, `vector` (unsigned: `<W>'d<N>` up
+    to 32 bits, for example `int unsigned` as `32'd<N>`, else
+    `<W>'h...`; signed: `<W>'sh...`; with `x` or `z` bits:
+    `<W>'b...` or `<W>'sb...`; a SystemVerilog enumeration
+    parameter is a vector of its width, as Vivado shows it),
+    `string` (`"<text>"`, no blank, `"`, `\`, or `#` in the
+    text), `other` (a type the wrapper cannot pass on, always
+    `fixed`, default always `-`). The default `-` means it
+    cannot be written (`fixed` only).
+  - `port <input|output|inout> <name> <left> <right>
+    [<counts>]`: `- -` for a scalar; otherwise integers or
+    expressions of `open` parameters (integers, names,
+    `+ - * /`, parentheses, no blanks; for example `(DW-1)`).
+    `<counts>` marks a packed multi-dimensional port: the
+    element counts of its outer dimensions, outermost first,
+    1 to 3 integers from 1 to 4096 joined by `x` (`4`, `2x3`);
+    `<left> <right>` are then those of one element, and each
+    outer dimension is `[<count>-1:0]`. A packed port with an
+    outer dimension in another order (for example `[0:n-1]` or
+    `[n:1]`) is written as one vector of its total width with
+    a `[WARNING]`; the wrapper keeps it whole.
+  - Names are Verilog identifiers and no keyword of Verilog
+    (IEEE 1364-2005, compared with letter case); a parameter
+    or port name appears once (compared without letter case).
+    The reader refuses anything else, also an expression that
+    names a parameter that is missing or `fixed`.
+- The top: `TOP=<module>`, a module or entity that a design
+  file of the run defines (a module of the code read in place
+  or of `DEPS` gives no file); without it the top that Vivado
+  finds among the design files of the run alone (`find_top`):
+  the only module or entity that none of them instantiates. A
+  package of the run beside the top is no candidate; a run
+  with a package alone gives no file (measured). Both ways
+  also take a top that needs the code read in place: a macro
+  or a function of its headers in a port width, a package of
+  it in the header of the module or entity, an instance of one
+  of its modules (measured). A VHDL entity is written under
+  the name it declares, also when `TOP` gives it in another
+  letter case.
+  `TOP` and `DEPS` come from the make command line only, like
+  `NAME`, and are used by a run on the whole IP directory only.
+- SystemVerilog or Verilog top: the tool elaborates
+  (`synth_design -rtl`) a generated module that instantiates
+  the top; the ports and the parameters are those of that
+  instance. It elaborates again with two test values of each
+  parameter (one for a 1-bit parameter); a parameter is
+  `fixed` when such an elaboration fails or a port changes its
+  direction, width, or element counts, else `open`. VHDL top:
+  the generics and the width expressions come from the IP
+  packager (`ipx::infer_core`), checked at the defaults; when
+  the packager cannot read the top, the top has a port of an
+  array type, or the result of the packager differs from the
+  elaboration (another entity, other ports, or other bounds of
+  a port without a width expression, for example a port
+  `integer range 0 to G`, which the packager gives 32 bits),
+  the generics are measured as for a SystemVerilog top (an
+  `[INFO]` line says so); a generic that Vivado shows there as
+  a vector, of an `unsigned` or an enumeration type for
+  example, is a `vector` (the bits; the position of the
+  literal), which a Verilog wrapper passes on (measured).
+- What the tool reads in place (never copied, never into the
+  file): the other language directory of the same IP; the
+  shared code of `src/hdl/private/{v_src,vhd_src}/common/` and
+  of `src/hdl/<kind>/{v_src,vhd_src}/<category>/common/` (the
+  modules, and the directories of the headers as include
+  directories), as far as they exist; a place with a symbolic
+  link on the way or below is left out with an `[INFO]` line.
+  For each entry of `DEPS="<category>/<name> ..."` the
+  numbered results (and the directories of the headers) of
+  `src/hdl/enc/{v_src,vhd_src}/<category>/<name>/` below the
+  root that `common/scripts/private_root.sh` names, so that a
+  top that instantiates another encrypted IP elaborates. An
+  entry is a category of the list and a name of the rule of
+  `NAME`; each of its numbered results and headers must be a
+  regular file and a protected envelope, with no link on the
+  way or below. A bad entry, an entry given twice, the IP
+  itself, or an entry without a numbered result stops the run
+  before any change. The elaboration takes the first part of
+  the installation and compiles the files in the order of
+  their dependencies (a package before the code that imports
+  it).
+- The file is moved with the results only when the reader
+  accepts it, no non-blank line of a copy of the run or of a
+  design file read in place appears in it, and the files of
+  `DEPS` pass their checks again after the tool read them.
+  When the tool writes no file (no top
+  candidate, several, an elaboration that fails, a port that
+  the file cannot hold) or fails, the results are moved all
+  the same, one `[WARNING]` says why and what to give (`TOP=`,
+  `DEPS=`), an earlier file stays and is named as possibly
+  stale, and the exit status is 0. A file of that name in the
+  destination is replaced only when the reader accepts it; a
+  plain file, a directory, a link, or a file that the reader
+  refuses there stops a run on the whole IP directory before
+  any change (`enc_top.sh check` on it tells why). A run on a
+  part does not read the top: one `[INFO]` line says that the
+  file is left as it is, or that it does not exist yet. The
+  removal of leftovers never removes it.
+- Fixed parameters and hand edits: for each `fixed`
+  parameter a `[WARNING]` line says why. When one changes
+  port widths (a SystemVerilog or Verilog top), an `[INFO]`
+  line asks for the hand edit: write the widths of those ports
+  as expressions of it, set it to `open`, run
+  `make encryption` on the whole IP directory again, then
+  `make ip`. For the example above:
+
+      param DW vector 32'd16 open
+      port output arr_o (DW-1) 0 4
+      port input d_i (DW-1) 0
+
+  The next run takes over a port line whose bound is an
+  expression, and the `open` state of a parameter, when every
+  expression gives the measured bounds (of one element for a
+  packed port, whose counts must be the measured ones) at the
+  default and at both test values of each parameter that it
+  names, and every port agrees at both test values of a
+  parameter set `open`; an edit that fails is dropped with a
+  `[WARNING]` that names the line. A VHDL top is always
+  written new.
+- Output and logs: the target passes on the `[INFO]` and
+  `[WARNING]` lines of the tool, which name the top, its
+  parameters, and its ports and nothing else of the design
+  (each byte outside printable ASCII as `?`; the type of a
+  VHDL generic that the wrapper cannot pass on is named only
+  when it is a standard type of VHDL). The Vivado log of the
+  elaboration, `local/logs/vivado/top_info_<time>_<pid>.log`,
+  and its journal (`.jou`) name modules and files of the
+  design and of the code read in place, also of the shared
+  code below `src/hdl/private/`, which every run on the whole
+  IP directory reads, whatever the kind of the IP. They stay
+  local with the other logs of the target and are not opened
+  by anyone who must not read that code, like the raw logs of
+  `make lint` and `make sim`; the same holds for the
+  temporary directory of Vivado of the run, which lies in the
+  work directory and goes with it (a killed run can leave it
+  there). The `[WARNING]` of a file that was not written
+  names the log.
+- Limits: a parameter whose name is a property of every cell
+  in Vivado (for example `ID`, `NAME`, `TYPE`, in any letter
+  case) is not found, nor is a string parameter with an empty
+  default: the wrapper leaves their defaults. Whether a
+  parameter changes a width is tested at two values only. The
+  ports are in alphabetical order, and so are the parameters
+  except those of a VHDL top read through the packager, which
+  keep the order of the declaration. Real defaults are
+  written as Vivado shows them (`2.500000`). A top or a port
+  whose name holds a `$` or is escaped gets no file (the
+  reader refuses such names). Packed ports: at most 3 outer
+  dimensions and
+  4096 elements in each; the order of the elements is checked
+  at the defaults only. For a VHDL top the width expressions
+  of the packager are checked at the defaults only, and
+  VHDL-2008 is not set for the elaboration. Unpacked array,
+  interface, and struct ports, Vivado 2019.1 and 2025.2, a
+  real IP, and a macOS host are NOT TESTED. A run on the
+  whole IP directory takes 1 to 3 minutes more, longer with
+  many parameters.
+- `make test-enc-top` tests the reader (without Vivado) and,
+  with Vivado, the tool: SystemVerilog tops with packed ports,
+  top candidates and `TOP`, an encrypted dependency, VHDL tops
+  through the packager and its fallback, and hand edits (about
+  25 minutes; `common/scripts/test_enc_top.sh <part>` runs one
+  of the parts reader, sv, cand, deps, vhdl, edit). `make
+  test-encryption` tests how the target carries the file, with
+  a stand-in for the tool and, with Vivado, end to end.
 
 ### Encrypted Files in the Vivado Simulator
 

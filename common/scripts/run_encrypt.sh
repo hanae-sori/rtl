@@ -24,6 +24,18 @@ set -euo pipefail
 #                  include, enc, instance, rtl_common) in any letter
 #                  case. An IP directory name that does not fit is
 #                  refused with a message that asks for NAME=<name>.
+#   ENC_ARG_TOP    The top module for the top information below (TOP
+#                  of make): a letter or _, then letters, digits, _.
+#                  Empty: the choice of the tool among the design
+#                  files of the run.
+#   ENC_ARG_DEPS   Encrypted IPs that the elaboration of the top needs
+#                  (DEPS of make): "<category>/<name> ...", each the
+#                  results of an earlier run in
+#                  src/hdl/enc/{v_src,vhd_src}/<category>/<name>/
+#                  below the root that private_root.sh names. Every
+#                  numbered result there must be a protected envelope,
+#                  with no link on the way or below; else the run
+#                  stops before any change.
 #
 # Encrypts the HDL files (.v .sv .vh .svh in v_src/, .vhd .vhdl in
 # vhd_src/; the extension in any letter case) with the encrypt
@@ -88,6 +100,30 @@ set -euo pipefail
 # byte outside printable ASCII shown as ?);
 # it never prints a line of a source or the output of the tool (it
 # names the log).
+#
+# Top information: a run on the whole IP directory also writes
+# u_<name>_top.conf into the destination: the top module, its
+# parameters, and its ports, as records that
+# common/scripts/enc_top.sh reads (it is their only reader). After
+# every check of the results passed and before the first move,
+# common/tcl/hdl_top_info.tcl elaborates the plain copies of the work
+# directory with Vivado, with the other language directory of the IP,
+# the shared code (src/hdl/private/{v_src,vhd_src}/common/ and
+# src/hdl/<kind>/{v_src,vhd_src}/<category>/common/), and the results
+# of DEPS, read in place; the elaboration takes the first part of the
+# installation. The file is moved with the results only when the reader
+# accepts it and no non-blank line of a copy appears in it. When the
+# tool writes no file or fails, the results are moved all the same,
+# one [WARNING] says why (and asks for TOP= or DEPS= where that
+# helps), an earlier file stays and is named as possibly stale, and
+# the exit status is 0. A file of that name in the destination is
+# replaced only when the reader accepts it; anything else there stops
+# a run on the whole IP directory before any change. The script
+# passes on only the [INFO] and [WARNING] lines of the tool (names of
+# the top, its parameters, and its ports), each byte outside printable
+# ASCII as ?; the Vivado log of the elaboration names modules and
+# files of the design and stays with the other logs. A run on a part
+# does not read the top and leaves the file as it is.
 # Compatible with macOS Bash 3.2.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -116,7 +152,7 @@ shown() {
     printf '%s' "$1" | tr -c ' -~' '?'
 }
 
-[[ $# -eq 0 ]] || die "Usage: run 'make encryption [FILE=<path>] [NAME=<name>]' at the workspace root."
+[[ $# -eq 0 ]] || die "Usage: run 'make encryption [FILE=<path>] [NAME=<name>] [TOP=<module>] [DEPS=\"<category>/<name> ...\"]' at the workspace root."
 
 # ============================================================
 # Input path
@@ -236,6 +272,41 @@ ENC_REL="src/hdl/enc/$LANG_DIR/$CATEGORY/$ENC_NAME"
 DEST="$ENC_ROOT/$ENC_REL"
 LEFTOVER_RULE="^u_${ENC_NAME}_[0-9][0-9][0-9]\\.($DESIGN_ALT)\$"
 
+# The top information and its inputs: TOP is one line of the argument
+# file of the tool, so only a name passes; each DEPS entry is a
+# category of the list and a name of the rule of NAME.
+CONF_NAME="u_${ENC_NAME}_top.conf"
+CONF="$DEST/$CONF_NAME"
+CHECKER="$SCRIPT_DIR/enc_top.sh"
+TOP_NAME="${ENC_ARG_TOP:-}"
+TOP_RULE='^[A-Za-z_][A-Za-z0-9_]*$'
+if [[ -n "$TOP_NAME" && ! "$TOP_NAME" =~ $TOP_RULE ]]; then
+    die "TOP must be a module name: a letter or _, then letters, digits, _."
+fi
+DEPS_LIST=()
+for entry in ${ENC_ARG_DEPS:-}; do
+    dep_cat="${entry%%/*}"
+    dep_name="${entry#*/}"
+    if [[ "$entry" != */* || "$dep_name" == */* ]]; then
+        die "DEPS takes entries <category>/<name>, separated by spaces: $(shown "$entry")"
+    fi
+    found=0
+    while IFS= read -r line; do
+        if [[ "$line" == "$dep_cat" ]]; then found=1; fi
+    done <<< "$CATEGORIES"
+    [[ "$found" == 1 ]] ||
+        die "DEPS: not a category of common/scripts/hdl_categories.conf: $(shown "$entry")"
+    name_ok "$dep_name" ||
+        die "DEPS: the name must be a letter, then letters, digits, _, and no reserved name of the tree: $(shown "$entry")"
+    for seen in ${DEPS_LIST[@]+"${DEPS_LIST[@]}"}; do
+        [[ "$seen" != "$entry" ]] || die "DEPS names $entry twice."
+    done
+    if [[ "$dep_cat" == "$CATEGORY" && "$dep_name" == "$ENC_NAME" ]]; then
+        die "DEPS names the results of this IP itself: $entry"
+    fi
+    DEPS_LIST+=("$entry")
+done
+
 # plain_below <root> <relative directory>: every existing directory
 # from <root> down to the relative one is a directory, not a link.
 plain_below() {
@@ -353,24 +424,40 @@ check_number() {
 # find_leftovers: in a run on the whole IP directory, LEFTOVERS lists
 # the files u_<name>_<NNN>.<design extension> directly in the
 # destination that are not results of the run; each must be a
-# protected envelope.
+# protected envelope. The names are read whole (find -print0), so a
+# name with a line feed is no numbered name; the numbered names, which
+# hold no line feed, are then taken in sorted order.
 LEFTOVERS=()
 find_leftovers() {
     local path base
     LEFTOVERS=()
     [[ "$WHOLE" == 1 && -d "$DEST" ]] || return 0
-    find "$DEST" -mindepth 1 -maxdepth 1 > "$WORK/dest.txt" 2>/dev/null ||
+    find "$DEST" -mindepth 1 -maxdepth 1 -print0 > "$WORK/dest.txt" 2>/dev/null ||
         die "Cannot read the destination $ENC_REL/."
-    sort "$WORK/dest.txt" > "$WORK/dest_sorted.txt"
-    while IFS= read -r path; do
+    : > "$WORK/dest_names.txt"
+    while IFS= read -r -d '' path; do
         base="${path#"$DEST"/}"
         [[ "$base" != "$path" && "$base" != */* ]] || continue
         [[ "$base" =~ $LEFTOVER_RULE ]] || continue
         [[ "$RESULT_SET" != *" $base "* ]] || continue
-        is_envelope "$path" ||
+        printf '%s\n' "$base" >> "$WORK/dest_names.txt"
+    done < "$WORK/dest.txt"
+    sort "$WORK/dest_names.txt" > "$WORK/dest_sorted.txt"
+    while IFS= read -r base; do
+        is_envelope "$DEST/$base" ||
             die "Not removed, it is not an encrypted file: $ENC_REL/$base (a run on the whole IP directory removes the results that no design file has any more)"
         LEFTOVERS+=("$base")
     done < "$WORK/dest_sorted.txt"
+}
+
+# check_conf: in a run on the whole IP directory, a file at the place
+# of u_<name>_top.conf is replaced only when the reader accepts it (its
+# message is not shown: the file may hold anything).
+check_conf() {
+    [[ "$WHOLE" == 1 ]] || return 0
+    if [[ -e "$CONF" || -L "$CONF" ]] && ! bash "$CHECKER" check "$CONF" >/dev/null 2>&1; then
+        die "Not replaced, it is not a top information file that common/scripts/enc_top.sh accepts: $ENC_REL/$CONF_NAME (run common/scripts/enc_top.sh check on it to see why; correct it or move it away)"
+    fi
 }
 
 # is_design <path below the IP directory>: a design file of the
@@ -381,6 +468,230 @@ is_design() {
         vhd_src/*.[vV][hH][dD]|vhd_src/*.[vV][hH][dD][lL]) return 0 ;;
     esac
     return 1
+}
+
+# ============================================================
+# Top information: inputs and the run of the tool
+# ============================================================
+
+# check_deps: in a run on the whole IP directory, DEP_FILES lists the
+# numbered results u_<name>_<NNN>.<design extension> directly in
+# src/hdl/enc/{v_src,vhd_src}/<category>/<name>/ of each entry of DEPS
+# (below the root that private_root.sh names), and DEP_INCS the
+# directories there that hold headers (.vh .svh, which the encrypted
+# files may include). Each of these files is a regular file and a
+# protected envelope, no link lies on the way or below, and an entry
+# has a numbered result; else the run stops before any change.
+DEP_FILES=()
+DEP_INCS=()
+check_deps() {
+    local entry lang rel dir path base rule numbered
+    DEP_FILES=()
+    DEP_INCS=()
+    [[ "$WHOLE" == 1 ]] || return 0
+    for entry in ${DEPS_LIST[@]+"${DEPS_LIST[@]}"}; do
+        numbered=0
+        for lang in v_src vhd_src; do
+            rel="src/hdl/enc/$lang/$entry"
+            dir="$ENC_ROOT/$rel"
+            plain_below "$ENC_ROOT" "$rel" ||
+                die "DEPS $entry: symbolic link or file on the way to $rel/"
+            [[ -d "$dir" ]] || continue
+            find "$dir" -type l > "$WORK/dep_links.txt" 2>/dev/null ||
+                die "DEPS $entry: cannot read every directory below $rel/."
+            [[ ! -s "$WORK/dep_links.txt" ]] || die "DEPS $entry: symbolic link below $rel/"
+            find "$dir" -type f -print0 > "$WORK/dep_found.txt" 2>/dev/null ||
+                die "DEPS $entry: cannot read every directory below $rel/."
+            if [[ "$lang" == v_src ]]; then
+                rule="^u_${entry#*/}_[0-9][0-9][0-9]\\.(v|sv)\$"
+            else
+                rule="^u_${entry#*/}_[0-9][0-9][0-9]\\.(vhd|vhdl)\$"
+            fi
+            : > "$WORK/dep_files.txt"
+            : > "$WORK/dep_incs.txt"
+            while IFS= read -r -d '' path; do
+                base="${path#"$dir"/}"
+                if [[ "$base" =~ $rule ]]; then
+                    is_envelope "$path" || die "DEPS $entry: not an encrypted file: $rel/$base"
+                    printf '%s\n' "$path" >> "$WORK/dep_files.txt"
+                elif [[ "$lang" == v_src && ( "$base" == *.[vV][hH] || "$base" == *.[sS][vV][hH] ) ]]; then
+                    if [[ ! "$base" =~ $FILE_PATTERN || "$base" == *//* || "/$base/" == */../* ]]; then
+                        die "DEPS $entry: header name with other characters than A-Z a-z 0-9 _ . - below $rel/"
+                    fi
+                    is_envelope "$path" || die "DEPS $entry: not an encrypted file: $rel/$base"
+                    printf '%s\n' "$(dirname -- "$path")" >> "$WORK/dep_incs.txt"
+                fi
+            done < "$WORK/dep_found.txt"
+            sort "$WORK/dep_files.txt" > "$WORK/dep_sorted.txt"
+            while IFS= read -r path; do
+                DEP_FILES+=("$path")
+                numbered=$((numbered+1))
+            done < "$WORK/dep_sorted.txt"
+            sort -u "$WORK/dep_incs.txt" > "$WORK/dep_sorted.txt"
+            while IFS= read -r path; do
+                DEP_INCS+=("$path")
+            done < "$WORK/dep_sorted.txt"
+        done
+        [[ "$numbered" -gt 0 ]] ||
+            die "DEPS $entry: no encrypted design file u_${entry#*/}_<NNN>.<ext> in src/hdl/enc/v_src/$entry/ or src/hdl/enc/vhd_src/$entry/ (run make encryption on the whole directory of that IP first)."
+    done
+}
+
+# add_inc <directory>: adds it to INC_DIRS once.
+SRC_FILES=()
+INC_DIRS=()
+add_inc() {
+    local d
+    for d in ${INC_DIRS[@]+"${INC_DIRS[@]}"}; do
+        [[ "$d" != "$1" ]] || return 0
+    done
+    INC_DIRS+=("$1")
+}
+
+# read_place <root> <relative directory>: adds the design files (.v
+# .sv .vhd .vhdl) below the directory to SRC_FILES and the directories
+# that hold headers (.vh .svh) to INC_DIRS; the tool reads them in
+# place. A directory with a link on the way or below, or with an HDL
+# file name of other characters, is left out with an [INFO] line (it
+# never stops the run).
+read_place() {
+    local root="$1" rel="$2" dir="$1/$2" path name
+    [[ -e "$dir" || -L "$dir" ]] || return 0
+    if ! plain_below "$root" "$rel" || [[ ! -d "$dir" ]] ||
+        ! find "$dir" -type l > "$WORK/place_links.txt" 2>/dev/null ||
+        [[ -s "$WORK/place_links.txt" ]] ||
+        ! find "$dir" -type f -print0 > "$WORK/place_found.txt" 2>/dev/null; then
+        echo "[INFO] Not read for $CONF_NAME (a symbolic link, or a directory that cannot be read): $(shown "$rel")/"
+        return 0
+    fi
+    : > "$WORK/place_files.txt"
+    : > "$WORK/place_incs.txt"
+    while IFS= read -r -d '' path; do
+        name="${path#"$dir"/}"
+        case "$name" in
+            *.[vV]|*.[sS][vV]|*.[vV][hH][dD]|*.[vV][hH][dD][lL]|*.[vV][hH]|*.[sS][vV][hH]) ;;
+            *) continue ;;
+        esac
+        if [[ ! "$name" =~ $FILE_PATTERN || "$name" == *//* || "/$name/" == */../* ]]; then
+            echo "[INFO] Not read for $CONF_NAME (an HDL file name with other characters than A-Z a-z 0-9 _ . -): $(shown "$rel")/"
+            return 0
+        fi
+        case "$name" in
+            *.[vV][hH]|*.[sS][vV][hH]) printf '%s\n' "$(dirname -- "$path")" >> "$WORK/place_incs.txt" ;;
+            *) printf '%s\n' "$path" >> "$WORK/place_files.txt" ;;
+        esac
+    done < "$WORK/place_found.txt"
+    sort "$WORK/place_files.txt" > "$WORK/place_sorted.txt"
+    while IFS= read -r path; do
+        SRC_FILES+=("$path")
+    done < "$WORK/place_sorted.txt"
+    sort -u "$WORK/place_incs.txt" > "$WORK/place_sorted.txt"
+    while IFS= read -r path; do
+        add_inc "$path"
+    done < "$WORK/place_sorted.txt"
+}
+
+# conf_clean <file>: no non-blank line of a plain copy of the run, or
+# of a design file that the tool read in place (SRC_FILES), is a line
+# of the file.
+conf_clean() {
+    local result path
+    for result in "${RESULTS[@]}"; do
+        source_line_in "$WORK/plain/$result" "$1" || return 1
+    done
+    for path in ${SRC_FILES[@]+"${SRC_FILES[@]}"}; do
+        source_line_in "$path" "$1" || return 1
+    done
+}
+
+# top_info: runs common/tcl/hdl_top_info.tcl on the plain copies of
+# the work directory. TOP_STATE becomes written when the file that it
+# wrote ($WORK/top/u_<name>_top.conf) passed the reader and the check
+# for source lines; else TOP_WHY holds the reason. The [INFO] and
+# [WARNING] lines of the tool are printed, each byte outside printable
+# ASCII as ?. It never stops the run.
+TOP_STATE=""
+TOP_WHY=""
+TOP_LOG=""
+top_info() {
+    local dir="$WORK/top" args="$WORK/top/args.txt" other result inc path status=0 last=""
+    if [[ "$designs" == 0 ]]; then
+        TOP_WHY="the run has no design file"
+        return 0
+    fi
+    mkdir "$dir" "$dir/tool"
+    if [[ "$LANG_DIR" == v_src ]]; then other=vhd_src; else other=v_src; fi
+    SRC_FILES=()
+    INC_DIRS=()
+    # In the order of the include paths of DESIGN_RULES.md (Shared RTL
+    # Sources): the shared code, that of the category, then the IP.
+    read_place "$ENC_ROOT" "src/hdl/private/v_src/common"
+    read_place "$ENC_ROOT" "src/hdl/private/vhd_src/common"
+    read_place "$RTL_ROOT" "src/hdl/$KIND/v_src/$CATEGORY/common"
+    read_place "$RTL_ROOT" "src/hdl/$KIND/vhd_src/$CATEGORY/common"
+    read_place "$RTL_ROOT" "src/hdl/$KIND/$other/$CATEGORY/$IP_NAME"
+    for result in "${RESULTS[@]}"; do
+        if [[ "$RESULT_SET" != *" $result "* ]]; then
+            inc="$WORK/plain"
+            [[ "$result" != */* ]] || inc="$WORK/plain/${result%/*}"
+            add_inc "$inc"
+        fi
+    done
+    for inc in ${DEP_INCS[@]+"${DEP_INCS[@]}"}; do
+        add_inc "$inc"
+    done
+    {
+        printf 'lang %s\n' "$LANG_DIR"
+        for result in "${RESULTS[@]}"; do
+            if [[ "$RESULT_SET" == *" $result "* ]]; then
+                printf 'file %s\n' "$WORK/plain/$result"
+            fi
+        done
+        for path in ${SRC_FILES[@]+"${SRC_FILES[@]}"}; do
+            printf 'source %s\n' "$path"
+        done
+        for path in ${DEP_FILES[@]+"${DEP_FILES[@]}"}; do
+            printf 'dep %s\n' "$path"
+        done
+        for inc in ${INC_DIRS[@]+"${INC_DIRS[@]}"}; do
+            printf 'incdir %s\n' "$inc"
+        done
+        if [[ -n "$TOP_NAME" ]]; then printf 'top %s\n' "$TOP_NAME"; fi
+        if [[ -f "$CONF" ]]; then printf 'old %s\n' "$CONF"; fi
+        printf 'out %s\n' "$dir/$CONF_NAME"
+        printf 'label %s\n' "$CONF_NAME"
+        printf 'work %s\n' "$dir/tool"
+        printf 'messages %s\n' "$dir/messages.txt"
+    } > "$args"
+
+    TOP_LOG="$LOG_DIR/top_info_$(date +%Y%m%d_%H%M%S)_$$"
+    echo "[INFO] Reading the top of $SRC_REL for $CONF_NAME with Vivado $VIVADO_VERSION (elaborated on the first part of the installation)"
+    # The temporary files of Vivado stay in the work directory, which
+    # is removed at the end.
+    (cd "$dir/tool" && exec env "${TOOL_LOCALE[@]}" "$SCRIPT_DIR/run_vivado.sh" -mode batch -notrace \
+        -log "$TOP_LOG.log" -journal "$TOP_LOG.jou" -tempDir "$dir/tool/tmp" \
+        -source "$RTL_ROOT/common/tcl/hdl_top_info.tcl" \
+        -tclargs "$args") >"$dir/tool.out" 2>&1 || status=$?
+    if [[ -f "$dir/messages.txt" && ! -L "$dir/messages.txt" ]]; then
+        { grep -a -E '^\[(INFO|WARNING)\] ' "$dir/messages.txt" || true; } | tr -c ' -~\n' '?'
+        last="$({ grep -a -E '^\[RESULT\] ' "$dir/messages.txt" || true; } | tail -n 1 | tr -c ' -~\n' '?')"
+    fi
+    case "$status:$last" in
+        "0:[RESULT] written")
+            path="$dir/$CONF_NAME"
+            if [[ -f "$path" && ! -L "$path" ]] && bash "$CHECKER" check "$path" >/dev/null 2>&1 &&
+                conf_clean "$path"; then
+                TOP_STATE=written
+            else
+                TOP_WHY="the file that the tool wrote failed the checks (the reader, or a line of a source in it)"
+            fi ;;
+        "2:[RESULT] not_written: "*)
+            TOP_WHY="${last#"[RESULT] not_written: "}" ;;
+        *"[RESULT] error: "*)
+            TOP_WHY="the tool failed (exit status $status: ${last#"[RESULT] error: "})" ;;
+        *)
+            TOP_WHY="the tool failed (exit status $status)" ;;
+    esac
 }
 
 # No copy is made on a machine that cannot encrypt.
@@ -501,20 +812,22 @@ for result in "${RESULTS[@]}"; do
     fi
 done
 find_leftovers
+check_conf
+check_deps
 
 # A run on a part cannot tell an old number from a new one. More
 # numbered results in the destination than design files of the IP,
 # or a result numbered above that count, means that some are not
 # results of the present numbering of this IP (left from an earlier
 # one, or another IP has the name): a warning, the run goes on.
-# Regular files directly in the destination only; a line that is not
-# a whole path (a name with a line feed) is skipped, as in
-# find_leftovers.
+# Regular files directly in the destination only; the names are read
+# whole (find -print0), so a name with a line feed is no numbered
+# name, as in find_leftovers.
 if [[ "$WHOLE" != 1 && -d "$DEST" ]] &&
-    find "$DEST" -mindepth 1 -maxdepth 1 -type f > "$WORK/dest_part.txt" 2>/dev/null; then
+    find "$DEST" -mindepth 1 -maxdepth 1 -type f -print0 > "$WORK/dest_part.txt" 2>/dev/null; then
     numbered=0
     above=0
-    while IFS= read -r path; do
+    while IFS= read -r -d '' path; do
         entry="${path#"$DEST"/}"
         [[ "$entry" != "$path" && "$entry" != */* ]] || continue
         if [[ "$entry" =~ $LEFTOVER_RULE ]]; then
@@ -576,7 +889,7 @@ LOG_NOTE="Log (it may name files of the design): $LOG.log"
 echo "[INFO] Encrypting ${#FILES[@]} file(s) of $SRC_REL with Vivado $VIVADO_VERSION"
 status=0
 env "${TOOL_LOCALE[@]}" "$SCRIPT_DIR/run_vivado.sh" -mode batch -notrace \
-    -log "$LOG.log" -journal "$LOG.jou" \
+    -log "$LOG.log" -journal "$LOG.jou" -tempDir "$WORK/tmp" \
     -source "$RTL_ROOT/common/tcl/encrypt_hdl.tcl" \
     -tclargs "$LANG_DIR" "$LIST" "$WORK" >"$WORK/tool.out" 2>&1 || status=$?
 if [[ "$status" != 0 ]]; then
@@ -624,10 +937,33 @@ done
     die "$bad file(s) failed the checks; nothing was put into $ENC_REL/. $LOG_NOTE"
 
 # ============================================================
+# Top information (a run on the whole IP directory)
+# ============================================================
+
+# The tool reads the plain copies in $WORK/plain/, the copies that the
+# checks above compared with the results: the encryption ran on the
+# copies in $WORK/enc/ only, so these are still the plain sources.
+if [[ "$WHOLE" == 1 ]]; then
+    top_info
+fi
+# DEPS are checked again after the tool read them: a file there that
+# fails the checks now drops the top information, never the results.
+if [[ "$TOP_STATE" == written ]]; then
+    set +e
+    ( set -e; check_deps ) >/dev/null 2>&1
+    status=$?
+    set -e
+    if [[ "$status" != 0 ]]; then
+        TOP_STATE=""
+        TOP_WHY="a file of DEPS failed its checks after the tool had read it (a run of make encryption with the same DEPS names it)"
+    fi
+fi
+
+# ============================================================
 # Move the results, then remove the leftovers
 # ============================================================
 
-# The places are checked again: the run of the tool took time.
+# The places are checked again: the runs of the tools took time.
 for result in "${RESULTS[@]}"; do
     check_target "$result"
     if [[ "$WHOLE" != 1 && "$RESULT_SET" == *" $result "* ]]; then
@@ -635,6 +971,7 @@ for result in "${RESULTS[@]}"; do
     fi
 done
 find_leftovers
+check_conf
 moved=0
 partly() {
     if [[ "$moved" == 0 ]]; then
@@ -652,6 +989,17 @@ for result in "${RESULTS[@]}"; do
     moved=$((moved+1))
     echo "[OK] $ENC_REL/$result"
 done
+# The top information follows the results; a file that cannot be
+# moved leaves the results as they are (a warning below).
+if [[ "$TOP_STATE" == written ]]; then
+    if [[ -d "$CONF" || -L "$CONF" ]] ||
+        ! mv -f -- "$WORK/top/$CONF_NAME" "$CONF" 2>/dev/null; then
+        TOP_STATE=""
+        TOP_WHY="it could not be moved into $ENC_REL/"
+    else
+        echo "[OK] $ENC_REL/$CONF_NAME"
+    fi
+fi
 removed=0
 for base in ${LEFTOVERS[@]+"${LEFTOVERS[@]}"}; do
     rm -f -- "$DEST/$base" 2>/dev/null ||
@@ -659,12 +1007,33 @@ for base in ${LEFTOVERS[@]+"${LEFTOVERS[@]}"}; do
     removed=$((removed+1))
     echo "[OK] Removed $ENC_REL/$base (not a result of this run)"
 done
+if [[ "$WHOLE" == 1 && "$TOP_STATE" != written ]]; then
+    stale=""
+    if [[ -e "$CONF" || -L "$CONF" ]]; then
+        stale=" $ENC_REL/$CONF_NAME of an earlier run is left as it is and may be stale."
+    fi
+    log_note=""
+    if [[ -n "$TOP_LOG" ]]; then
+        log_note=" Log of the elaboration (it can name modules and files of the design and of the shared code read in place): $TOP_LOG.log"
+    fi
+    echo "[WARNING] $CONF_NAME was not written: $TOP_WHY. The encrypted results are written all the same.$stale$log_note"
+fi
 if [[ "$skipped" != 0 ]]; then
     echo "[INFO] $skipped file(s) without an HDL extension of $LANG_DIR/ were not encrypted."
 fi
 echo "[INFO] ${#FILES[@]} file(s) encrypted into $ENC_REL/ ($designs design file(s) under numbers, $((${#FILES[@]} - designs)) header(s) under their names); the sources are unchanged."
 if [[ "$removed" != 0 ]]; then
     echo "[INFO] $removed leftover file(s) removed from $ENC_REL/."
+fi
+if [[ "$WHOLE" != 1 ]]; then
+    if [[ -e "$CONF" || -L "$CONF" ]]; then
+        echo "[INFO] A run on a part does not read the top: $ENC_REL/$CONF_NAME is left as it is."
+    else
+        echo "[INFO] A run on a part does not read the top: $ENC_REL/$CONF_NAME does not exist yet; a run on the whole IP directory (FILE=$SRC_REL) writes it."
+    fi
+    if [[ -n "$TOP_NAME" || -n "${DEPS_LIST[0]+set}" ]]; then
+        echo "[INFO] TOP and DEPS are used by a run on the whole IP directory only."
+    fi
 fi
 if [[ "$ENC_ROOT" != "$RTL_ROOT" ]]; then
     echo "[INFO] Destination (main checkout): $DEST/"

@@ -421,7 +421,8 @@ Upload lists below).
   encrypted files. `make encryption` writes nothing into a
   project's own `src/hdl/enc/`; that directory holds only a
   wrapper of the project, where one exists.
-- `make encryption [FILE=<path>] [NAME=<name>]` (workspace
+- `make encryption [FILE=<path>] [NAME=<name>] [TOP=<module>]
+  [DEPS="<category>/<name> ..."]` (workspace
   root) is that script, for the kinds `private` and `import`:
   it takes one design file, or the directory of an IP or a
   directory in it (below
@@ -459,6 +460,27 @@ Upload lists below).
   version of the target in a project's `src/hdl/enc/<lang>/`
   are not moved: remove them by hand. Its work directory is
   `src/hdl/<kind>/enc_work.<random>/`.
+  A run on the whole IP directory also writes
+  `u_<name>_top.conf` there: the top module (`TOP`, else the
+  choice of the tool), its parameters (`open`: a wrapper
+  passes it on; `fixed`: a wrapper leaves its default), and
+  its ports, as plain text in that untracked shared place.
+  Vivado elaborates the plain copies of the work directory for
+  it, with the other language directory of the IP, the shared
+  code, and the encrypted IPs named in `DEPS` read in place;
+  `common/scripts/enc_top.sh` is the only reader of the file.
+  The Vivado log of that elaboration
+  (`local/logs/vivado/top_info_*.log`), its `.jou`, and the
+  temporary directory of Vivado of the run name modules and
+  files, also of the shared code below `src/hdl/private/`,
+  for every kind: they stay local and are not opened by
+  anyone who must not read that code.
+  When the tool writes no file, the results are moved all the
+  same with a `[WARNING]`; a file there that the reader refuses
+  stops such a run before any change. Ports whose widths a
+  `fixed` parameter changes can be written by hand as
+  expressions of it; the next run keeps the edit when it
+  checks out (`README.md`, HDL Encryption, Top Information).
   It refuses a source that holds a protect pragma (the tool
   can take one as a directive) or a NUL byte. It also
   checks that each result is one protected envelope from its

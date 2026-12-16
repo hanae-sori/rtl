@@ -649,6 +649,28 @@ else
     report fail "misplaced: workspace: upper case extension below src/hdl/enc/ with BASHOPTS=nocasematch exported (SR-20102)"
 fi
 rm -f "$WS/$WH/enc/v_src/cpu/t_ip/u_t_ip_001.SV"
+# CR-20301: an exported SHELLOPTS with noglob does not turn off the
+# patterns of the loops over the projects (bash reads SHELLOPTS at
+# startup; it is read-only in this shell, so env passes it).
+mk_file "$PS/x.v"
+env SHELLOPTS=noglob "$CHK" >"$RUN" 2>&1
+RC=$?
+msg_run "expected exit 1 and output:" "MISPLACED: $PS/x.v" "$(summary_line 1)"
+if [[ "$RC" == 1 && "$(cat "$RUN")" == "MISPLACED: $PS/x.v"$'\n'"$(summary_line 1)" ]]; then
+    report ok "misplaced: system project HDL directly below src/hdl with SHELLOPTS=noglob exported (CR-20301)"
+else
+    report fail "misplaced: system project HDL directly below src/hdl with SHELLOPTS=noglob exported (CR-20301)"
+fi
+rm -f "$WS/$PS/x.v"
+# S-2: the top information u_<name>_top.conf that make encryption
+# writes beside the results is no HDL file and is not listed.
+mk_file "$WH/enc/v_src/cpu/t_ip/u_t_ip_top.conf"
+mk_file "$WH/enc/vhd_src/bus/t_ip/u_t_ip_top.conf"
+run_chk
+expect_rc "workspace: u_<name>_top.conf below src/hdl/enc/<lang>/<category>/<name>/ is not listed: exit 0 (S-2)" 0
+expect_out "workspace: u_<name>_top.conf below src/hdl/enc/<lang>/<category>/<name>/ is not listed: summary only (S-2)" \
+    "$(summary_line 0)"
+rm -f "$WS/$WH/enc/v_src/cpu/t_ip/u_t_ip_top.conf" "$WS/$WH/enc/vhd_src/bus/t_ip/u_t_ip_top.conf"
 misplaced_case "workspace: instance is not a workspace kind" "$WH/instance/v_src/cpu/t_ip/n.v"
 misplaced_case "workspace: former kind name review/" "$WH/review/v_src/cpu/t_ip/r.sv"
 misplaced_case "workspace: src/hdl/include" "$WH/include/x.svh"
